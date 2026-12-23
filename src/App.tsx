@@ -1,0 +1,279 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Coins,
+  Home,
+  Layers,
+  Library,
+  Shield,
+  ShoppingBag,
+  Sparkles,
+} from 'lucide-react';
+import { AppTab, RARITY_META } from './types/game';
+import { calculateTeamPowerAndTier } from './engine/cardMath';
+import { useGameStore } from './store/useGameStore';
+import { ThemeProvider, useDesignTheme } from './themes/ThemeContext';
+import { ClubCrest } from './components/club/ClubCrest';
+import { DesignStudioModal } from './components/design/DesignStudioModal';
+import { OnboardingScreen } from './components/screens/OnboardingScreen';
+import { HomeScreen } from './components/screens/HomeScreen';
+import { LineupScreen } from './components/screens/LineupScreen';
+import { CardsScreen } from './components/screens/CardsScreen';
+import { ShopScreen } from './components/screens/ShopScreen';
+import { ClubScreen } from './components/screens/ClubScreen';
+import { sound } from './utils/sound';
+
+const NAV_ITEMS: Array<{
+  id: AppTab;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+}> = [
+  { id: 'HOME', label: 'Přehled', icon: Home },
+  { id: 'LINEUP', label: 'Sestava', icon: Layers },
+  { id: 'CARDS', label: 'Karty', icon: Library },
+  { id: 'SHOP', label: 'Obchod', icon: ShoppingBag },
+  { id: 'CLUB', label: 'Klub', icon: Shield },
+];
+
+function AppInner() {
+  const { themeId, themeMeta, openStudio } = useDesignTheme();
+  const {
+    profile,
+    createClub,
+    updateClubIdentity,
+    assignCardToSlot,
+    autoOptimizeLineup,
+    openPack,
+    addCoins,
+    resetClub,
+  } = useGameStore();
+
+  const [tab, setTab] = useState<AppTab>('HOME');
+  const mainRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    mainRef.current?.scrollTo({ top: 0 });
+  }, [tab]);
+
+  const power = useMemo(() => {
+    if (!profile) return null;
+    return calculateTeamPowerAndTier(profile);
+  }, [profile]);
+
+  if (!profile || !power) {
+    return (
+      <div data-theme={themeId} className="t-outer-bg min-h-dvh">
+        <OnboardingScreen onCreateClub={createClub} />
+        <DesignStudioModal />
+      </div>
+    );
+  }
+
+  const tierMeta = RARITY_META[power.tier];
+  const navMode = themeMeta.navPlacement;
+
+  return (
+    <div
+      data-theme={themeId}
+      className="t-outer-bg min-h-dvh w-full flex items-center justify-center sm:p-4"
+    >
+      <div className="t-app-shell w-full max-w-[430px] h-dvh sm:h-[868px] sm:max-h-[95dvh] sm:rounded-[30px] flex flex-col overflow-hidden relative">
+        {/* Sticky Header */}
+        <header className="t-header shrink-0 pt-safe z-20">
+          <div className="px-4 h-[56px] flex items-center justify-between gap-2">
+            <button
+              onClick={() => {
+                sound.playClick();
+                setTab('CLUB');
+              }}
+              className="flex items-center gap-2.5 min-w-0 text-left"
+            >
+              <ClubCrest
+                crest={profile.crest}
+                primaryColor={profile.primaryColor}
+                secondaryColor={profile.secondaryColor}
+                size={32}
+              />
+              <div className="min-w-0">
+                <p className="font-heading text-[15px] font-bold t-text truncate leading-tight">
+                  {profile.clubName}
+                </p>
+                <p className="text-[11px] t-text-muted leading-none mt-0.5 font-mono-num">
+                  {tierMeta.label} · OVR {power.avgOvr || '—'}
+                </p>
+              </div>
+            </button>
+
+            <div className="shrink-0 flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  sound.playClick();
+                  openStudio();
+                }}
+                className="inline-flex items-center gap-1 rounded-full t-accent-pill px-2.5 py-1.5 text-[11px] font-semibold hover:opacity-90 transition"
+                title="Zobrazit 5 nových sérií karet"
+              >
+                <Sparkles className="w-3 h-3" />
+                <span>5 sérií</span>
+              </button>
+
+              <button
+                onClick={() => {
+                  sound.playClick();
+                  setTab('SHOP');
+                }}
+                className="inline-flex items-center gap-1.5 rounded-full t-panel-inset px-2.5 py-1.5 text-xs font-semibold t-text hover:opacity-90 transition"
+              >
+                <Coins className="w-3.5 h-3.5 t-accent-text" />
+                <span className="font-mono-num text-xs font-bold leading-none">
+                  {profile.coins.toLocaleString('cs-CZ')}
+                </span>
+              </button>
+            </div>
+          </div>
+
+          {/* 5th Theme Extra GM Status Strip in Header */}
+          {navMode === 'bottom-slab' && (
+            <div className="px-4 pb-2 flex items-center justify-between text-[10.5px] font-mono-num t-text-muted border-t border-[var(--border-color)] pt-1.5">
+              <span>Strop ${power.capUsed.toFixed(1)}M / ${power.capLimit.toFixed(1)}M</span>
+              <span>Sestava {power.assignedCount}/20</span>
+              <span className="t-accent-text font-semibold">Chemie +{power.totalChemistryPoints}</span>
+            </div>
+          )}
+
+          {/* 3rd Theme: TOP SEGMENTED NAVIGATION (Desktop Manager style!) */}
+          {navMode === 'top-segmented' && (
+            <div className="px-3 pb-2.5">
+              <div className="grid grid-cols-5 p-0.5 t-segmented">
+                {NAV_ITEMS.map(({ id, label }) => {
+                  const active = tab === id;
+                  return (
+                    <button
+                      key={id}
+                      onClick={() => {
+                        sound.playClick();
+                        setTab(id);
+                      }}
+                      className={`py-1.5 text-[11px] font-semibold rounded-[8px] transition truncate px-1 ${
+                        active ? 't-btn-primary' : 't-text-muted hover:opacity-80'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </header>
+
+        {/* Scrollable Screen Body */}
+        <main
+          ref={mainRef}
+          className={`flex-1 overflow-y-auto overflow-x-hidden ${
+            navMode === 'bottom-dock' ? 'pb-20' : ''
+          }`}
+        >
+          {tab === 'HOME' && (
+            <HomeScreen profile={profile} power={power} onNavigate={setTab} />
+          )}
+          {tab === 'LINEUP' && (
+            <LineupScreen
+              profile={profile}
+              onAssignSlot={assignCardToSlot}
+              onAutoOptimize={autoOptimizeLineup}
+            />
+          )}
+          {tab === 'CARDS' && <CardsScreen profile={profile} />}
+          {tab === 'SHOP' && (
+            <ShopScreen profile={profile} onOpenPack={openPack} onAddCoins={addCoins} />
+          )}
+          {tab === 'CLUB' && (
+            <ClubScreen
+              profile={profile}
+              onUpdateIdentity={updateClubIdentity}
+              onAddCoins={addCoins}
+              onResetClub={() => {
+                resetClub();
+                setTab('HOME');
+              }}
+            />
+          )}
+        </main>
+
+        {/* Navigation Variations for bottom layouts */}
+        {navMode === 'bottom-dock' ? (
+          /* Floating Pill Dock (Slate Command) */
+          <div className="absolute inset-x-3 bottom-3 pb-safe z-20 pointer-events-none">
+            <nav className="pointer-events-auto grid grid-cols-5 h-[54px] rounded-full border border-[var(--border-strong)] bg-[var(--nav-bg)] backdrop-blur-xl shadow-2xl px-1.5">
+              {NAV_ITEMS.map(({ id, label, icon: Icon }) => {
+                const active = tab === id;
+                return (
+                  <button
+                    key={id}
+                    onClick={() => {
+                      sound.playClick();
+                      setTab(id);
+                    }}
+                    className={`my-1.5 rounded-full flex flex-col items-center justify-center gap-0.5 transition ${
+                      active ? 't-btn-primary' : 't-text-muted'
+                    }`}
+                  >
+                    <Icon className="w-4 h-4" />
+                    <span className="text-[9px] font-semibold leading-none">{label}</span>
+                  </button>
+                );
+              })}
+            </nav>
+          </div>
+        ) : navMode !== 'top-segmented' ? (
+          /* Standard / Underlined / Slab Bottom Nav */
+          <nav className="t-nav shrink-0 pb-safe z-20">
+            <div className="grid grid-cols-5 h-[58px]">
+              {NAV_ITEMS.map(({ id, label, icon: Icon }) => {
+                const active = tab === id;
+                return (
+                  <button
+                    key={id}
+                    onClick={() => {
+                      sound.playClick();
+                      setTab(id);
+                    }}
+                    className={`relative flex flex-col items-center justify-center gap-1 transition ${
+                      active ? 't-text font-semibold' : 't-text-muted'
+                    }`}
+                  >
+                    {active && (
+                      <span
+                        className={`absolute ${
+                          navMode === 'bottom-underline' ? 'bottom-0 inset-x-4 h-[2.5px]' : 'top-0 inset-x-4 h-[2px]'
+                        }`}
+                        style={{ backgroundColor: 'var(--accent)' }}
+                      />
+                    )}
+                    <Icon
+                      className={`w-[18px] h-[18px] ${
+                        active && navMode === 'bottom-slab' ? 't-accent-text' : ''
+                      }`}
+                    />
+                    <span className="text-[10px] leading-none">{label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </nav>
+        ) : null}
+
+        <DesignStudioModal sampleTemplate={power.starTemplate} />
+      </div>
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <ThemeProvider>
+      <AppInner />
+    </ThemeProvider>
+  );
+}

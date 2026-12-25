@@ -1,6 +1,5 @@
 import React from 'react';
 import { CrestArchetype, Position } from '../../types/game';
-import { CLUB_LOGO_MAP, resolveCrestArchetype } from '../club/ClubCrest';
 
 export const JERSEY_DESIGN_LIST: Array<{ id: number; label: string }> = [
   { id: 1, label: 'Kodiak Yoke' },
@@ -398,7 +397,6 @@ export const PlayerKitGraphic: React.FC<PlayerKitGraphicProps> = ({
   primaryColor,
   secondaryColor,
   accentColor = '#F8FAFC',
-  crest,
   number,
   position = 'F',
   jerseyPattern = 1,
@@ -415,7 +413,6 @@ export const PlayerKitGraphic: React.FC<PlayerKitGraphicProps> = ({
     secondaryColor.toLowerCase() === primaryColor.toLowerCase() ? '#F8FAFC' : secondaryColor;
   const accent =
     accentColor.toLowerCase() === primaryColor.toLowerCase() ? '#F8FAFC' : accentColor;
-  const logoSrc = crest ? CLUB_LOGO_MAP[resolveCrestArchetype(crest)] : undefined;
 
   return (
     <svg
@@ -501,53 +498,23 @@ export const PlayerKitGraphic: React.FC<PlayerKitGraphicProps> = ({
         opacity="0.85"
       />
 
-      {/* Center Club Crest OR Jersey Number */}
-      {logoSrc ? (
-        <>
-          <image
-            href={logoSrc}
-            x={compact ? 42 : 41}
-            y={compact ? 46 : 45}
-            width={compact ? 36 : 38}
-            height={compact ? 36 : 38}
-            preserveAspectRatio="xMidYMid meet"
-            style={{ filter: 'drop-shadow(0 1px 2px rgba(0,0,0,0.65))' }}
-          />
-          {number !== undefined && !compact && (
-            <g transform="translate(88 86)">
-              <circle cx="9" cy="9" r="9" fill="#0F172A" stroke={stripe} strokeWidth="1.4" />
-              <text
-                x="9"
-                y="12.5"
-                textAnchor="middle"
-                fontFamily="'Barlow Condensed', sans-serif"
-                fontWeight="800"
-                fontSize="10.5"
-                fill="#F8FAFC"
-              >
-                {number}
-              </text>
-            </g>
-          )}
-        </>
-      ) : (
-        number !== undefined && (
-          <text
-            x="60"
-            y="74"
-            textAnchor="middle"
-            fontFamily="'Barlow Condensed', sans-serif"
-            fontWeight="800"
-            fontSize="34"
-            letterSpacing="-1"
-            fill={numFill}
-            stroke={numStroke}
-            strokeWidth="2.6"
-            paintOrder="stroke fill"
-          >
-            {number}
-          </text>
-        )
+      {/* Jersey Number (only when provided) */}
+      {number !== undefined && (
+        <text
+          x="60"
+          y="74"
+          textAnchor="middle"
+          fontFamily="'Barlow Condensed', sans-serif"
+          fontWeight="800"
+          fontSize="34"
+          letterSpacing="-1"
+          fill={numFill}
+          stroke={numStroke}
+          strokeWidth="2.6"
+          paintOrder="stroke fill"
+        >
+          {number}
+        </text>
       )}
 
       {/* Goalie mini mask badge at bottom corner */}

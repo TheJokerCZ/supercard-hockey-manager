@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import { CrestArchetype, PlayerTemplate } from '../../types/game';
-import { CLUB_LOGO_MAP, resolveCrestArchetype } from '../club/ClubCrest';
 
 import skaterRushImg from '../../assets/athletes/skater_rush.webp';
 import skaterSniperImg from '../../assets/athletes/skater_sniper.webp';
@@ -216,12 +215,9 @@ function clamp255(v: number): number {
 function getRecoloredPortraitUrl(
   pose: PoseConfig,
   primaryColor: string,
-  secondaryColor: string,
-  crest?: CrestArchetype | string,
-  mirror = false
+  secondaryColor: string
 ): Promise<string> {
-  const resolvedCrest = crest ? resolveCrestArchetype(crest) : '';
-  const key = `${pose.id}|${primaryColor.toLowerCase()}|${secondaryColor.toLowerCase()}|${resolvedCrest}|${mirror ? 'M' : 'N'}`;
+  const key = `${pose.id}|${primaryColor.toLowerCase()}|${secondaryColor.toLowerCase()}`;
 
   const cached = renderedUrlCache.get(key);
   if (cached) return Promise.resolve(cached);
@@ -229,11 +225,7 @@ function getRecoloredPortraitUrl(
   const inFlight = inFlightRenderCache.get(key);
   if (inFlight) return inFlight;
 
-  const logoSrc = resolvedCrest ? CLUB_LOGO_MAP[resolvedCrest as CrestArchetype] : null;
-  const p = Promise.all([
-    getDecodedPose(pose),
-    logoSrc ? loadImage(logoSrc) : Promise.resolve(null),
-  ]).then(([decoded, logoImg]) => {
+  const p = getDecodedPose(pose).then((decoded) => {
     const { width, height, basePixels, maskPixels } = decoded;
     const out = new Uint8ClampedArray(basePixels.length);
     const [pr, pg, pb] = parseHexRgb(primaryColor);
@@ -308,22 +300,6 @@ function getRecoloredPortraitUrl(
 
     ctx.putImageData(new ImageData(out, width, height), 0, 0);
 
-    if (logoImg) {
-      const { cx, cy, size, rotateDeg } = pose.chestLogo;
-      const drawSize = Math.round(width * size);
-      ctx.save();
-      ctx.translate(cx * width, cy * height);
-      // Pre-flip logo when CSS mirrors the athlete so the emblem always reads correctly
-      if (mirror) ctx.scale(-1, 1);
-      if (rotateDeg !== 0) {
-        ctx.rotate(((mirror ? rotateDeg : -rotateDeg) * Math.PI) / 180);
-      }
-      ctx.shadowColor = 'rgba(0,0,0,0.45)';
-      ctx.shadowBlur = 4;
-      ctx.drawImage(logoImg, -drawSize / 2, -drawSize / 2, drawSize, drawSize);
-      ctx.restore();
-    }
-
     const dataUrl = canvas.toDataURL('image/webp', 0.9);
     renderedUrlCache.set(key, dataUrl);
     inFlightRenderCache.delete(key);
@@ -353,7 +329,6 @@ export const AthletePortrait: React.FC<AthletePortraitProps> = ({
   template,
   primaryColor,
   secondaryColor,
-  crest,
   className = '',
   imgClassName = '',
   dropShadow = true,
@@ -361,9 +336,8 @@ export const AthletePortrait: React.FC<AthletePortraitProps> = ({
   const pose = POSE_CONFIGS[getAthletePoseId(template)];
   const mirror = template.position !== 'G' && template.hand === 'R';
   const hasClubTint = Boolean(primaryColor && secondaryColor);
-  const resolvedCrest = crest ? resolveCrestArchetype(crest) : '';
   const cacheKey = hasClubTint
-    ? `${pose.id}|${primaryColor!.toLowerCase()}|${secondaryColor!.toLowerCase()}|${resolvedCrest}|${mirror ? 'M' : 'N'}`
+    ? `${pose.id}|${primaryColor!.toLowerCase()}|${secondaryColor!.toLowerCase()}`
     : '';
 
   const [resolvedSrc, setResolvedSrc] = useState<string>(() => {
@@ -387,7 +361,7 @@ export const AthletePortrait: React.FC<AthletePortraitProps> = ({
     }
 
     let cancelled = false;
-    getRecoloredPortraitUrl(pose, primaryColor, secondaryColor, crest, mirror).then(
+    getRecoloredPortraitUrl(pose, primaryColor, secondaryColor).then(
       (url) => {
         if (!cancelled) setResolvedSrc(url);
       }
@@ -395,7 +369,7 @@ export const AthletePortrait: React.FC<AthletePortraitProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [cacheKey, crest, hasClubTint, mirror, pose, primaryColor, secondaryColor]);
+  }, [cacheKey, hasClubTint, pose, primaryColor, secondaryColor]);
 
   return (
     <div

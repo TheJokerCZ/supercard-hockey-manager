@@ -40,13 +40,21 @@ type PoseId =
   | 'goalie_butterfly';
 
 interface FaceSlotConfig {
-  cx: number;
-  cy: number;
-  rx: number;
-  ry: number;
+  /** Levý okraj viditelného obličeje (blízká tvář u 3/4 pohledu doprava) */
+  leftX: number;
+  /** Svislá osa nosu / středu obličeje */
+  centerX: number;
+  /** Pravý okraj viditelného obličeje (vzdálená tvář u 3/4 pohledu doprava) */
+  rightX: number;
+  /** Horní okraj čela těsně pod kšiltem helmy */
+  topY: number;
+  /** Spodní okraj brady nad podbradníkem */
+  bottomY: number;
   rotateDeg: number;
-  /** Mírné zkosení pro 3/4 pohled doprava (1.0 = čelní pohled) */
-  skewX?: number;
+  /** Svislá pozice spodního okraje čirého plexiskla ve středu obličeje */
+  visorBottomY: number;
+  /** Zvednutí okraje plexiskla směrem k bočním okrajům (px) */
+  visorCurveLift: number;
   /** Relativní výřez obličeje z 1:1 portrétu (bez uší a vlasů) */
   srcCrop: { x: number; y: number; w: number; h: number };
 }
@@ -80,11 +88,14 @@ const POSE_CONFIGS: Record<PoseId, PoseConfig> = {
     helmLumLo: 32,
     helmLumHi: 126,
     faceSlot: {
-      cx: 283,
-      cy: 78,
-      rx: 27,
-      ry: 33,
+      leftX: 256,
+      centerX: 290,
+      rightX: 305,
+      topY: 46,
+      bottomY: 107,
       rotateDeg: 10,
+      visorBottomY: 77,
+      visorCurveLift: 6,
       srcCrop: DEFAULT_HEADSHOT_CROP,
     },
   },
@@ -100,11 +111,14 @@ const POSE_CONFIGS: Record<PoseId, PoseConfig> = {
     helmLumLo: 25,
     helmLumHi: 119,
     faceSlot: {
-      cx: 279,
-      cy: 88,
-      rx: 27,
-      ry: 34,
-      rotateDeg: 6,
+      leftX: 249,
+      centerX: 286,
+      rightX: 304,
+      topY: 56,
+      bottomY: 120,
+      rotateDeg: 5,
+      visorBottomY: 88,
+      visorCurveLift: 7,
       srcCrop: DEFAULT_HEADSHOT_CROP,
     },
   },
@@ -120,11 +134,14 @@ const POSE_CONFIGS: Record<PoseId, PoseConfig> = {
     helmLumLo: 26,
     helmLumHi: 128,
     faceSlot: {
-      cx: 249,
-      cy: 81,
-      rx: 26,
-      ry: 32,
+      leftX: 219,
+      centerX: 253,
+      rightX: 271,
+      topY: 48,
+      bottomY: 111,
       rotateDeg: 4,
+      visorBottomY: 79,
+      visorCurveLift: 6,
       srcCrop: DEFAULT_HEADSHOT_CROP,
     },
   },
@@ -140,11 +157,14 @@ const POSE_CONFIGS: Record<PoseId, PoseConfig> = {
     helmLumLo: 26,
     helmLumHi: 143,
     faceSlot: {
-      cx: 194.5,
-      cy: 79.5,
-      rx: 26.5,
-      ry: 31.5,
+      leftX: 168,
+      centerX: 193.5,
+      rightX: 219,
+      topY: 48,
+      bottomY: 111,
       rotateDeg: 0,
+      visorBottomY: 79,
+      visorCurveLift: 6,
       srcCrop: DEFAULT_HEADSHOT_CROP,
     },
   },
@@ -413,115 +433,132 @@ function getRecoloredPortraitUrl(
         out.set(basePixels);
       }
 
-      // Composite individual player face inside helmet opening (under brim/visor, above chinstrap)
+      // Composite individual player face inside helmet opening using asymmetric 3/4 cylindrical mapping + crisp visor overlay
       if (portraitImg && pose.faceSlot) {
         const slot = pose.faceSlot;
-        const faceCanvas = document.createElement('canvas');
-        faceCanvas.width = width;
-        faceCanvas.height = height;
-        const fctx = faceCanvas.getContext('2d', { willReadFrequently: true });
-        if (fctx) {
+        const pw = 256;
+        const ph = 256;
+        const srcCanvas = document.createElement('canvas');
+        srcCanvas.width = pw;
+        srcCanvas.height = ph;
+        const sctx = srcCanvas.getContext('2d', { willReadFrequently: true });
+
+        if (sctx) {
           const sx = portraitImg.naturalWidth * slot.srcCrop.x;
           const sy = portraitImg.naturalHeight * slot.srcCrop.y;
           const sw = portraitImg.naturalWidth * slot.srcCrop.w;
           const sh = portraitImg.naturalHeight * slot.srcCrop.h;
+          sctx.imageSmoothingEnabled = true;
+          sctx.imageSmoothingQuality = 'high';
+          sctx.drawImage(portraitImg, sx, sy, sw, sh, 0, 0, pw, ph);
+          const pData = sctx.getImageData(0, 0, pw, ph).data;
 
-          fctx.save();
-          fctx.translate(slot.cx, slot.cy);
-          if (slot.rotateDeg) {
-            fctx.rotate((slot.rotateDeg * Math.PI) / 180);
-          }
-          if (slot.skewX) {
-            fctx.transform(1, 0, slot.skewX, 1, 0, 0);
-          }
-          fctx.drawImage(
-            portraitImg,
-            sx,
-            sy,
-            sw,
-            sh,
-            -slot.rx,
-            -slot.ry,
-            slot.rx * 2,
-            slot.ry * 2
-          );
-          fctx.restore();
+          const samplePortrait = (uSrc: number, vSrc: number): [number, number, number] => {
+            const fx = Math.max(0, Math.min(pw - 1.001, uSrc * (pw - 1)));
+            const fy = Math.max(0, Math.min(ph - 1.001, vSrc * (ph - 1)));
+            const ix = Math.floor(fx);
+            const iy = Math.floor(fy);
+            const tx = fx - ix;
+            const ty = fy - iy;
+            const i00 = (iy * pw + ix) * 4;
+            const i10 = i00 + 4;
+            const i01 = i00 + pw * 4;
+            const i11 = i01 + 4;
+            const w00 = (1 - tx) * (1 - ty);
+            const w10 = tx * (1 - ty);
+            const w01 = (1 - tx) * ty;
+            const w11 = tx * ty;
+            return [
+              pData[i00] * w00 + pData[i10] * w10 + pData[i01] * w01 + pData[i11] * w11,
+              pData[i00 + 1] * w00 + pData[i10 + 1] * w10 + pData[i01 + 1] * w01 + pData[i11 + 1] * w11,
+              pData[i00 + 2] * w00 + pData[i10 + 2] * w10 + pData[i01 + 2] * w01 + pData[i11 + 2] * w11,
+            ];
+          };
 
-          const facePixels = fctx.getImageData(0, 0, width, height).data;
+          const nearW = Math.max(8, slot.centerX - slot.leftX);
+          const farW = Math.max(8, slot.rightX - slot.centerX);
+          const centerY = (slot.topY + slot.bottomY) * 0.5;
+          const ry = Math.max(10, (slot.bottomY - slot.topY) * 0.5);
           const rad = (slot.rotateDeg * Math.PI) / 180;
           const cosA = Math.cos(-rad);
           const sinA = Math.sin(-rad);
 
-          const x0 = Math.max(0, Math.floor(slot.cx - slot.rx - 4));
-          const x1 = Math.min(width - 1, Math.ceil(slot.cx + slot.rx + 4));
-          const y0 = Math.max(0, Math.floor(slot.cy - slot.ry - 4));
-          const y1 = Math.min(height - 1, Math.ceil(slot.cy + slot.ry + 4));
+          const x0 = Math.max(0, Math.floor(slot.leftX - 8));
+          const x1 = Math.min(width - 1, Math.ceil(slot.rightX + 8));
+          const y0 = Math.max(0, Math.floor(slot.topY - 4));
+          const y1 = Math.min(height - 1, Math.ceil(slot.bottomY + 6));
 
-          // Compute average luminance of original skin vs portrait face for natural studio lighting match
+          // Compute clean bright cheek skin tone from original pose & portrait for gentle lighting match
           let origSumR = 0;
           let origSumG = 0;
           let origSumB = 0;
           let origCount = 0;
-          let faceSumR = 0;
-          let faceSumG = 0;
-          let faceSumB = 0;
-          let faceCount = 0;
           for (let y = y0; y <= y1; y++) {
             for (let x = x0; x <= x1; x++) {
               const idx = (y * width + x) * 4;
-              if (basePixels[idx + 3] < 180) continue;
-              if (
-                maskPixels[idx] > 18 ||
-                maskPixels[idx + 1] > 18 ||
-                maskPixels[idx + 2] > 18
-              ) {
-                continue;
-              }
-              const dx = x - slot.cx;
-              const dy = y - slot.cy;
+              if (basePixels[idx + 3] < 200) continue;
+              if (maskPixels[idx] > 14 || maskPixels[idx + 1] > 14 || maskPixels[idx + 2] > 14) continue;
+              const dx = x - slot.centerX;
+              const dy = y - centerY;
               const lx = dx * cosA - dy * sinA;
               const ly = dx * sinA + dy * cosA;
-              const d2 = (lx / slot.rx) ** 2 + (ly / slot.ry) ** 2;
-              if (d2 >= 0.72) continue;
-              const ol =
-                0.299 * basePixels[idx] +
-                0.587 * basePixels[idx + 1] +
-                0.114 * basePixels[idx + 2];
-              if (ol > 88) {
-                origSumR += basePixels[idx];
-                origSumG += basePixels[idx + 1];
-                origSumB += basePixels[idx + 2];
+              const u = lx < 0 ? lx / nearW : lx / farW;
+              const v = ly / ry;
+              if (Math.abs(u) > 0.72 || v < 0.05 || v > 0.65) continue;
+              const br = basePixels[idx];
+              const bg = basePixels[idx + 1];
+              const bb = basePixels[idx + 2];
+              const ol = 0.299 * br + 0.587 * bg + 0.114 * bb;
+              const chroma = Math.max(br, bg, bb) - Math.min(br, bg, bb);
+              if (ol > 95 && chroma > 18) {
+                origSumR += br;
+                origSumG += bg;
+                origSumB += bb;
                 origCount++;
-              }
-              const fl =
-                0.299 * facePixels[idx] +
-                0.587 * facePixels[idx + 1] +
-                0.114 * facePixels[idx + 2];
-              if (facePixels[idx + 3] > 200 && fl > 70) {
-                faceSumR += facePixels[idx];
-                faceSumG += facePixels[idx + 1];
-                faceSumB += facePixels[idx + 2];
-                faceCount++;
               }
             }
           }
+
+          let pSumR = 0;
+          let pSumG = 0;
+          let pSumB = 0;
+          let pCount = 0;
+          for (let py = Math.floor(ph * 0.42); py < Math.floor(ph * 0.72); py += 4) {
+            for (let px = Math.floor(pw * 0.18); px < Math.floor(pw * 0.82); px += 4) {
+              const pi = (py * pw + px) * 4;
+              const pr0 = pData[pi];
+              const pg0 = pData[pi + 1];
+              const pb0 = pData[pi + 2];
+              const pl = 0.299 * pr0 + 0.587 * pg0 + 0.114 * pb0;
+              const pch = Math.max(pr0, pg0, pb0) - Math.min(pr0, pg0, pb0);
+              if (pl > 95 && pch > 18) {
+                pSumR += pr0;
+                pSumG += pg0;
+                pSumB += pb0;
+                pCount++;
+              }
+            }
+          }
+
           const gainR =
-            origCount > 30 && faceCount > 30
-              ? Math.min(1.12, Math.max(0.78, (origSumR / origCount) / (faceSumR / faceCount)))
+            origCount > 20 && pCount > 20
+              ? Math.min(1.1, Math.max(0.76, origSumR / origCount / (pSumR / pCount)))
               : 0.94;
           const gainG =
-            origCount > 30 && faceCount > 30
-              ? Math.min(1.12, Math.max(0.78, (origSumG / origCount) / (faceSumG / faceCount)))
+            origCount > 20 && pCount > 20
+              ? Math.min(1.1, Math.max(0.76, origSumG / origCount / (pSumG / pCount)))
               : 0.92;
           const gainB =
-            origCount > 30 && faceCount > 30
-              ? Math.min(1.12, Math.max(0.78, (origSumB / origCount) / (faceSumB / faceCount)))
+            origCount > 20 && pCount > 20
+              ? Math.min(1.1, Math.max(0.76, origSumB / origCount / (pSumB / pCount)))
               : 0.9;
-          // Blend gain gently toward neutral so player's natural skin tone stays recognizable
           const toneR = 0.55 + 0.45 * gainR;
           const toneG = 0.55 + 0.45 * gainG;
           const toneB = 0.55 + 0.45 * gainB;
 
+          const isAsymmetric = Math.abs(nearW - farW) > 4;
+
+          // Pass 1: Asymmetric 3/4 cylindrical face replacement (zero inner-face ghost bleed)
           for (let y = y0; y <= y1; y++) {
             for (let x = x0; x <= x1; x++) {
               const idx = (y * width + x) * 4;
@@ -529,59 +566,145 @@ function getRecoloredPortraitUrl(
               if (origA < 128) continue;
 
               // Never paint over helmet shell, jersey collar, or stripes
-              const mp = maskPixels[idx];
-              const ms = maskPixels[idx + 1];
-              const mh = maskPixels[idx + 2];
-              if (mp > 18 || ms > 18 || mh > 18) continue;
+              if (maskPixels[idx] > 14 || maskPixels[idx + 1] > 14 || maskPixels[idx + 2] > 14) {
+                continue;
+              }
 
-              // Rotate pixel into face ellipse local coords
-              const dx = x - slot.cx;
-              const dy = y - slot.cy;
+              const dx = x - slot.centerX;
+              const dy = y - centerY;
               const lx = dx * cosA - dy * sinA;
               const ly = dx * sinA + dy * cosA;
-              const nx = lx / slot.rx;
-              const ny = ly / slot.ry;
-              const distSq = nx * nx + ny * ny;
-              if (distSq >= 1) continue;
+
+              const u = lx < 0 ? lx / nearW : lx / farW;
+              const v = ly / ry;
+
+              // Anatomical jaw taper on lower face
+              const jawWidth = v > 0.3 ? 1 - 0.2 * Math.pow((v - 0.3) / 0.7, 2) : 1;
+              const uJaw = u / Math.max(0.48, jawWidth);
+              const r = Math.sqrt(uJaw * uJaw + v * v);
+              if (r >= 1.0) continue;
 
               const origR = basePixels[idx];
               const origG = basePixels[idx + 1];
               const origB = basePixels[idx + 2];
               const origLum = 0.299 * origR + 0.587 * origG + 0.114 * origB;
+              const chroma = Math.max(origR, origG, origB) - Math.min(origR, origG, origB);
 
-              // Preserve dark helmet brim, black chinstrap, and deep side shadows
-              const darkPreserve = clamp01((origLum - 62) / 28);
-              if (darkPreserve <= 0.01) continue;
+              // Preserve clear plastic visor side-shields / ear brackets only on far outer temple edges
+              if (Math.abs(u) > 0.85 && v < 0.22 && chroma < 30 && origLum > 115) {
+                continue;
+              }
 
-              const fa = facePixels[idx + 3] / 255;
-              if (fa < 0.05) continue;
+              // Outer edge feather
+              const edgeW = clamp01((1 - r) / 0.2);
 
-              // Soft feathered elliptical mask
-              const edgeW = clamp01((1 - distSq) * 2.5);
-              const w = edgeW * darkPreserve * fa;
+              // ZERO inner-face bleed-through: only preserve dark helmet brim & chinstrap on outer perimeter
+              let perimeterKeep = 1.0;
+              if (r >= 0.82 || v >= 0.78 || v <= -0.82) {
+                const darkMask = clamp01((origLum - 48) / 38);
+                const radialT = clamp01((r - 0.82) / 0.12);
+                const chinT = clamp01((v - 0.78) / 0.1);
+                const brimT = clamp01((-0.82 - v) / 0.1);
+                const borderT = Math.max(radialT, chinT, brimT);
+                perimeterKeep = 1 - borderT * (1 - darkMask);
+              }
+
+              const w = edgeW * perimeterKeep;
               if (w <= 0.01) continue;
 
-              // Relight face subtly: helmet-brim shadow near top + clear visor sheen across upper band
-              const normY = (ny + 1) * 0.5; // 0 = top (brim), 1 = bottom (chin)
-              const brimShade = normY < 0.28 ? 0.7 + (normY / 0.28) * 0.3 : 1.0;
-              // Soft polycarbonate visor reflection over eyes (normY ~ 0.14..0.46)
-              const visorBand =
-                normY > 0.12 && normY < 0.46
-                  ? Math.max(0, 1 - Math.abs(normY - 0.29) / 0.17) *
-                    (0.5 + 0.5 * clamp01(1 - Math.abs(nx - 0.15) * 1.1)) *
-                    16
-                  : 0;
+              // Cylindrical portrait sampling (natural foreshortening for face curvature)
+              const uSrc = 0.5 + 0.5 * Math.sign(u) * Math.pow(Math.min(1, Math.abs(u)), 0.92);
+              const vSrc = 0.5 + 0.5 * Math.max(-1, Math.min(1, v));
+              const [sr, sg, sb] = samplePortrait(uSrc, vSrc);
 
-              // Slight side shadow for depth inside helmet shell
-              const sideShade = 1 - Math.pow(Math.abs(nx), 2.4) * 0.2;
+              // Helmet-brim cast shadow on forehead
+              const brimShade = v < -0.5 ? 0.6 + ((v + 1.0) / 0.5) * 0.4 : 1.0;
+              // Cylindrical 3D side shading (darker far cheek on 3/4 poses)
+              const farShade =
+                isAsymmetric && u > 0.45 ? 1 - clamp01((u - 0.45) / 0.55) * 0.18 : 1.0;
+              const sideShade = 1 - Math.pow(Math.min(1, Math.abs(u)), 2.8) * 0.1;
+              // Soft under-chin shadow
+              const chinShade = v > 0.78 ? 1 - clamp01((v - 0.78) / 0.22) * 0.15 : 1.0;
+              const totalShade = brimShade * farShade * sideShade * chinShade;
 
-              const fr = clamp255(facePixels[idx] * toneR * brimShade * sideShade + visorBand);
-              const fg = clamp255(facePixels[idx + 1] * toneG * brimShade * sideShade + visorBand);
-              const fb = clamp255(facePixels[idx + 2] * toneB * brimShade * sideShade + visorBand * 1.08);
+              const fr = clamp255(sr * toneR * totalShade);
+              const fg = clamp255(sg * toneG * totalShade);
+              const fb = clamp255(sb * toneB * totalShade);
 
               out[idx] = clamp255(out[idx] * (1 - w) + fr * w);
               out[idx + 1] = clamp255(out[idx + 1] * (1 - w) + fg * w);
               out[idx + 2] = clamp255(out[idx + 2] * (1 - w) + fb * w);
+            }
+          }
+
+          // Pass 2: Crisp translucent polycarbonate hockey visor overlay (sheen + curved lower rim)
+          for (let y = y0; y <= y1; y++) {
+            for (let x = x0; x <= x1; x++) {
+              const idx = (y * width + x) * 4;
+              if (basePixels[idx + 3] < 128) continue;
+              // Do not tint the solid helmet shell above the brim
+              if (maskPixels[idx + 2] > 28) continue;
+
+              const dx = x - slot.centerX;
+              const dy = y - centerY;
+              const lx = dx * cosA - dy * sinA;
+              const u = lx < 0 ? lx / nearW : lx / farW;
+              if (Math.abs(u) > 1.08) continue;
+
+              const rimY = slot.visorBottomY - slot.visorCurveLift * (u * u);
+              const distBelowRim = y - rimY;
+              const distRim = Math.abs(distBelowRim);
+
+              // Fade visor edge smoothly at the extreme temple brackets
+              const spanFade = clamp01((1.08 - Math.abs(u)) / 0.22);
+
+              if (y <= rimY) {
+                const origR = basePixels[idx];
+                const origG = basePixels[idx + 1];
+                const origB = basePixels[idx + 2];
+                const origLum = 0.299 * origR + 0.587 * origG + 0.114 * origB;
+                const chroma = Math.max(origR, origG, origB) - Math.min(origR, origG, origB);
+
+                // Preserve real bright polycarbonate reflections from original pose
+                const origSpec =
+                  clamp01((origLum - 160) / 85) * clamp01((36 - chroma) / 26) * 0.55;
+
+                // Crisp diagonal glass glare streak across upper-side visor shield
+                const vVisor = (y - slot.topY) / Math.max(10, slot.visorBottomY - slot.topY);
+                if (vVisor < -0.05) continue;
+                const diag = u * 0.8 + vVisor * 0.55;
+                const streak1 = Math.max(0, 1 - Math.abs(diag - 0.12) / 0.26) * 0.22;
+                const streak2 = Math.max(0, 1 - Math.abs(diag + 0.52) / 0.18) * 0.16;
+                const sideGloss = clamp01((Math.abs(u) - 0.55) / 0.45) * 0.12;
+                const glareA = Math.min(0.45, (streak1 + streak2 + sideGloss + origSpec) * spanFade);
+
+                // Very subtle cool polycarbonate tint + contrast soften
+                let r = out[idx] * 0.96 + 4;
+                let g = out[idx + 1] * 0.96 + 6;
+                let b = out[idx + 2] * 0.97 + 10;
+
+                r = r * (1 - glareA) + 235 * glareA;
+                g = g * (1 - glareA) + 244 * glareA;
+                b = b * (1 - glareA) + 255 * glareA;
+
+                out[idx] = clamp255(r);
+                out[idx + 1] = clamp255(g);
+                out[idx + 2] = clamp255(b);
+              }
+
+              // Crisp translucent ice-white lower visor rim edge
+              if (distRim <= 1.4) {
+                const rimA = 0.44 * (1 - distRim / 1.4) * spanFade;
+                out[idx] = clamp255(out[idx] * (1 - rimA) + 235 * rimA);
+                out[idx + 1] = clamp255(out[idx + 1] * (1 - rimA) + 245 * rimA);
+                out[idx + 2] = clamp255(out[idx + 2] * (1 - rimA) + 255 * rimA);
+              } else if (distBelowRim > 1.1 && distBelowRim < 2.6) {
+                // Subtle dark refraction line right beneath the visor edge
+                const refA = 0.13 * (1 - Math.abs(distBelowRim - 1.85) / 0.75) * spanFade;
+                out[idx] = clamp255(out[idx] * (1 - refA));
+                out[idx + 1] = clamp255(out[idx + 1] * (1 - refA));
+                out[idx + 2] = clamp255(out[idx + 2] * (1 - refA));
+              }
             }
           }
         }

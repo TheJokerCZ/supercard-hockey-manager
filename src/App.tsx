@@ -13,6 +13,9 @@ import { calculateTeamPowerAndTier } from './engine/cardMath';
 import { useGameStore } from './store/useGameStore';
 import { ThemeProvider, useDesignTheme } from './themes/ThemeContext';
 import { ClubCrest } from './components/club/ClubCrest';
+import { HockeyCard } from './components/card/HockeyCard';
+import { PLAYER_PORTRAITS } from './components/card/AthletePortrait';
+import { getPlayerById } from './data/players';
 import { DesignStudioModal } from './components/design/DesignStudioModal';
 import { OnboardingScreen } from './components/screens/OnboardingScreen';
 import { HomeScreen } from './components/screens/HomeScreen';
@@ -310,10 +313,71 @@ function AppInner() {
   );
 }
 
+const DEMO_PLAYER_IDS = ['plr-hkd-01', 'plr-nfb-01', 'plr-fdt-01', 'plr-gbs-01'];
+
+function CardsDemoShowcase() {
+  const players = DEMO_PLAYER_IDS.map((id) => getPlayerById(id)).filter(
+    (p): p is NonNullable<typeof p> => Boolean(p)
+  );
+
+  return (
+    <div className="min-h-dvh w-full bg-slate-950 text-slate-100 flex flex-col items-center justify-center px-6 py-8">
+      <div className="w-full max-w-[1400px]">
+        <div className="mb-6 flex flex-wrap items-end justify-between gap-4 border-b border-slate-800 pb-4">
+          <div>
+            <div className="text-[11px] font-bold uppercase tracking-[0.18em] text-sky-400">
+              Prime Ice League · Živý náhled karet
+            </div>
+            <h1 className="text-2xl font-extrabold tracking-tight text-white mt-1">
+              Karty po přiřazení vlastních obličejů pod helmu
+            </h1>
+          </div>
+          <div className="text-xs text-slate-400">
+            Dynamický canvas composite přes <code>PLAYER_PORTRAITS</code> v{' '}
+            <code>AthletePortrait.tsx</code>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 justify-items-center">
+          {players.map((p) => {
+            const portrait = PLAYER_PORTRAITS[p.id];
+            return (
+              <div key={p.id} className="flex flex-col items-center gap-3">
+                <HockeyCard template={p} size="hero" />
+                <div className="flex items-center gap-3 rounded-full bg-slate-900/90 border border-slate-700/80 pl-1.5 pr-4 py-1.5 shadow-lg">
+                  {portrait && (
+                    <img
+                      src={portrait}
+                      alt={p.fullName}
+                      className="w-10 h-10 rounded-full object-cover object-top bg-white border border-slate-600"
+                    />
+                  )}
+                  <div className="leading-tight">
+                    <div className="text-xs font-bold text-white">
+                      {p.fullName}
+                    </div>
+                    <div className="text-[10px] text-slate-400 uppercase tracking-wider">
+                      #{p.number} · {p.slot} · {p.nation} · OVR {p.baseOvr}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function App() {
+  const isCardsDemo =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('preview') === 'cards-demo';
+
   return (
     <ThemeProvider>
-      <AppInner />
+      {isCardsDemo ? <CardsDemoShowcase /> : <AppInner />}
     </ThemeProvider>
   );
 }

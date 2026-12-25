@@ -30,7 +30,10 @@ interface PoseConfig {
   chestLogo: { cx: number; cy: number; size: number; rotateDeg: number };
   clothLumLo: number;
   clothLumHi: number;
-  invertedSecondary?: boolean;
+  secLumLo: number;
+  secLumHi: number;
+  helmLumLo: number;
+  helmLumHi: number;
 }
 
 const POSE_CONFIGS: Record<PoseId, PoseConfig> = {
@@ -39,49 +42,72 @@ const POSE_CONFIGS: Record<PoseId, PoseConfig> = {
     baseSrc: skaterSniperImg,
     maskSrc: skaterSniperMask,
     chestLogo: { cx: 0.48, cy: 0.315, size: 0.19, rotateDeg: 8 },
-    clothLumLo: 10,
-    clothLumHi: 72,
+    clothLumLo: 16,
+    clothLumHi: 87,
+    secLumLo: 114,
+    secLumHi: 204,
+    helmLumLo: 32,
+    helmLumHi: 126,
   },
   skater_rush: {
     id: 'skater_rush',
     baseSrc: skaterRushImg,
     maskSrc: skaterRushMask,
     chestLogo: { cx: 0.5, cy: 0.35, size: 0.2, rotateDeg: -10 },
-    clothLumLo: 12,
-    clothLumHi: 78,
+    clothLumLo: 15,
+    clothLumHi: 93,
+    secLumLo: 128,
+    secLumHi: 200,
+    helmLumLo: 25,
+    helmLumHi: 119,
   },
   skater_playmaker: {
     id: 'skater_playmaker',
     baseSrc: skaterPlaymakerImg,
     maskSrc: skaterPlaymakerMask,
     chestLogo: { cx: 0.5, cy: 0.33, size: 0.19, rotateDeg: 2 },
-    clothLumLo: 10,
-    clothLumHi: 72,
+    clothLumLo: 13,
+    clothLumHi: 86,
+    secLumLo: 140,
+    secLumHi: 199,
+    helmLumLo: 26,
+    helmLumHi: 128,
   },
   skater_defense: {
     id: 'skater_defense',
     baseSrc: skaterDefenseImg,
     maskSrc: skaterDefenseMask,
     chestLogo: { cx: 0.47, cy: 0.36, size: 0.21, rotateDeg: 0 },
-    clothLumLo: 75,
-    clothLumHi: 162,
-    invertedSecondary: true,
+    clothLumLo: 16,
+    clothLumHi: 106,
+    secLumLo: 141,
+    secLumHi: 209,
+    helmLumLo: 26,
+    helmLumHi: 143,
   },
   goalie_ready: {
     id: 'goalie_ready',
     baseSrc: goalieReadyImg,
     maskSrc: goalieReadyMask,
     chestLogo: { cx: 0.48, cy: 0.37, size: 0.22, rotateDeg: 0 },
-    clothLumLo: 16,
-    clothLumHi: 86,
+    clothLumLo: 13,
+    clothLumHi: 98,
+    secLumLo: 121,
+    secLumHi: 203,
+    helmLumLo: 6,
+    helmLumHi: 111,
   },
   goalie_butterfly: {
     id: 'goalie_butterfly',
     baseSrc: goalieButterflyImg,
     maskSrc: goalieButterflyMask,
     chestLogo: { cx: 0.47, cy: 0.41, size: 0.21, rotateDeg: 0 },
-    clothLumLo: 10,
-    clothLumHi: 72,
+    clothLumLo: 17,
+    clothLumHi: 87,
+    secLumLo: 123,
+    secLumHi: 202,
+    helmLumLo: 13,
+    helmLumHi: 136,
   },
 };
 
@@ -232,8 +258,10 @@ function getRecoloredPortraitUrl(
     const [sr, sg, sb] = parseHexRgb(secondaryColor);
     const lumLo = pose.clothLumLo;
     const lumSpan = Math.max(15, pose.clothLumHi - lumLo);
-    const sLo = pose.invertedSecondary ? 10 : 95;
-    const sSpan = pose.invertedSecondary ? 70 : 115;
+    const sLo = pose.secLumLo;
+    const sSpan = Math.max(18, pose.secLumHi - sLo);
+    const hLo = pose.helmLumLo;
+    const hSpan = Math.max(18, pose.helmLumHi - hLo);
 
     for (let i = 0; i < basePixels.length; i += 4) {
       const a = basePixels[i + 3];
@@ -247,8 +275,9 @@ function getRecoloredPortraitUrl(
       const b = basePixels[i + 2];
       const mp = maskPixels[i];
       const ms = maskPixels[i + 1];
+      const mh = maskPixels[i + 2];
 
-      if (mp <= 6 && ms <= 6) {
+      if (mp <= 6 && ms <= 6 && mh <= 6) {
         out[i] = r;
         out[i + 1] = g;
         out[i + 2] = b;
@@ -257,38 +286,54 @@ function getRecoloredPortraitUrl(
       }
 
       const lum = 0.299 * r + 0.587 * g + 0.114 * b;
-      let or = r;
-      let og = g;
-      let ob = b;
+      let wp = mp > 6 ? mp / 255 : 0;
+      let ws = ms > 6 ? ms / 255 : 0;
+      let wh = mh > 6 ? mh / 255 : 0;
+      const wt = wp + ws + wh;
+      if (wt > 1) {
+        wp /= wt;
+        ws /= wt;
+        wh /= wt;
+      }
+      const wBase = Math.max(0, 1 - (wp + ws + wh));
 
-      if (mp > 6) {
-        const wp = mp / 255;
+      let or = r * wBase;
+      let og = g * wBase;
+      let ob = b * wBase;
+
+      // Primary jersey/socks/pad panels
+      if (wp > 0) {
         const pNorm = Math.min(1.35, Math.max(0, (lum - lumLo) / lumSpan));
-        const pShade = 0.42 + 0.72 * pNorm;
-        const hi = clamp01((pNorm - 0.85) / 0.5) * 48;
-        const tr = clamp255(pr * pShade + hi);
-        const tg = clamp255(pg * pShade + hi);
-        const tb = clamp255(pb * pShade + hi);
-        or = or * (1 - wp) + tr * wp;
-        og = og * (1 - wp) + tg * wp;
-        ob = ob * (1 - wp) + tb * wp;
+        const pShade = 0.4 + 0.72 * pNorm;
+        const pHi = clamp01((pNorm - 0.78) / 0.57) * 44;
+        or += clamp255(pr * pShade + pHi) * wp;
+        og += clamp255(pg * pShade + pHi) * wp;
+        ob += clamp255(pb * pShade + pHi) * wp;
       }
 
-      if (ms > 6) {
-        const ws = ms / 255;
+      // Secondary yoke/stripes/trim (handles both black #18181B and white #F8FAFC cleanly)
+      if (ws > 0) {
         const sNorm = Math.min(1.25, Math.max(0, (lum - sLo) / sSpan));
-        const sShade = 0.55 + 0.58 * sNorm;
-        const tr = clamp255(sr * sShade);
-        const tg = clamp255(sg * sShade);
-        const tb = clamp255(sb * sShade);
-        or = or * (1 - ws) + tr * ws;
-        og = og * (1 - ws) + tg * ws;
-        ob = ob * (1 - ws) + tb * ws;
+        const sShade = 0.54 + 0.52 * sNorm;
+        const sHi = clamp01((sNorm - 0.8) / 0.45) * 32;
+        or += clamp255(sr * sShade + sHi) * ws;
+        og += clamp255(sg * sShade + sHi) * ws;
+        ob += clamp255(sb * sShade + sHi) * ws;
       }
 
-      out[i] = or;
-      out[i + 1] = og;
-      out[i + 2] = ob;
+      // Helmet / goalie mask shell (glossy polycarbonate specular highlight curve)
+      if (wh > 0) {
+        const hNorm = Math.min(1.4, Math.max(0, (lum - hLo) / hSpan));
+        const hShade = 0.34 + 0.78 * hNorm;
+        const hSpec = Math.pow(clamp01((hNorm - 0.58) / 0.65), 1.6) * 110;
+        or += clamp255(pr * hShade + hSpec) * wh;
+        og += clamp255(pg * hShade + hSpec) * wh;
+        ob += clamp255(pb * hShade + hSpec) * wh;
+      }
+
+      out[i] = clamp255(or);
+      out[i + 1] = clamp255(og);
+      out[i + 2] = clamp255(ob);
       out[i + 3] = a;
     }
 

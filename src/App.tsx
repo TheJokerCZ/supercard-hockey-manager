@@ -44,6 +44,7 @@ function AppInner() {
     autoOptimizeLineup,
     openPack,
     addCoins,
+    recordMatchResult,
     resetClub,
   } = useGameStore();
 
@@ -175,7 +176,12 @@ function AppInner() {
           }`}
         >
           {tab === 'HOME' && (
-            <HomeScreen profile={profile} power={power} onNavigate={setTab} />
+            <HomeScreen
+              profile={profile}
+              power={power}
+              onNavigate={setTab}
+              onRecordMatchResult={recordMatchResult}
+            />
           )}
           {tab === 'LINEUP' && (
             <LineupScreen

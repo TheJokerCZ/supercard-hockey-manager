@@ -4,11 +4,7 @@ import {
   CardRarity,
   OwnedCardInstance,
   PlayerTemplate,
-  POSITION_LABEL_CS,
   ROLE_LABEL_CS,
-  STAT_LABEL_CS,
-  STAT_SHORT_CS,
-  StatKey,
 } from '../../types/game';
 import { getClubById } from '../../data/clubs';
 import {
@@ -17,6 +13,11 @@ import {
   getCardSeriesFromOvr,
   getCardSeriesMeta,
 } from '../../data/cardSeries';
+import {
+  GOALIE_PILLAR_DEFINITIONS,
+  SKATER_PILLAR_DEFINITIONS,
+  getAbilityTargetSubStats,
+} from '../../engine/attributeEngine';
 import { getCardCollectorMeta, getEffectiveCardStats } from '../../engine/cardMath';
 import { ClubCrest } from '../club/ClubCrest';
 import { NationBadge } from '../club/NationBadge';
@@ -177,25 +178,38 @@ export const HockeyCard: React.FC<HockeyCardProps> = ({
     ? 'rotateY(180deg)'
     : 'rotateY(0deg)';
 
-  const statEntries: Array<{ key: StatKey; val: number }> =
-    template.position === 'G' && eff.goalieStats
-      ? [
-          { key: 'ref', val: eff.goalieStats.ref },
-          { key: 'glo', val: eff.goalieStats.glo },
-          { key: 'pos', val: eff.goalieStats.pos },
-          { key: 'bre', val: eff.goalieStats.bre },
-          { key: 'but', val: eff.goalieStats.but },
-          { key: 'vis', val: eff.goalieStats.vis },
-        ]
-      : eff.skaterStats
-      ? [
-          { key: 'spd', val: eff.skaterStats.spd },
-          { key: 'sho', val: eff.skaterStats.sho },
-          { key: 'pas', val: eff.skaterStats.pas },
-          { key: 'def', val: eff.skaterStats.def },
-          { key: 'phy', val: eff.skaterStats.phy },
-          { key: 'dek', val: eff.skaterStats.dek },
-        ]
+  const boostedSubSet = new Set(getAbilityTargetSubStats(template));
+
+  const backPillarBlocks: Array<{
+    code: string;
+    label: string;
+    pillarVal: number;
+    subs: Array<{ key: string; code: string; val: number; boosted: boolean }>;
+  }> =
+    template.position === 'G' && eff.goaliePillars && eff.goalieSubStats
+      ? GOALIE_PILLAR_DEFINITIONS.map((p) => ({
+          code: p.code,
+          label: p.label,
+          pillarVal: eff.goaliePillars![p.key],
+          subs: p.subStats.map((s) => ({
+            key: s.key,
+            code: s.code,
+            val: eff.goalieSubStats![s.key],
+            boosted: boostedSubSet.has(s.key),
+          })),
+        }))
+      : eff.skaterPillars && eff.skaterSubStats
+      ? SKATER_PILLAR_DEFINITIONS.map((p) => ({
+          code: p.code,
+          label: p.label,
+          pillarVal: eff.skaterPillars![p.key],
+          subs: p.subStats.map((s) => ({
+            key: s.key,
+            code: s.code,
+            val: eff.skaterSubStats![s.key],
+            boosted: boostedSubSet.has(s.key),
+          })),
+        }))
       : [];
 
   const glareOverlay = interactiveTilt && tilt.active && (
@@ -965,103 +979,104 @@ export const HockeyCard: React.FC<HockeyCardProps> = ({
       >
         {renderFrontFace()}
 
-        {/* Back Face */}
+        {/* Back Face — Full 6-Pillar & 24/18 Sub-Attribute Collector Breakdown */}
         <div
-          className="absolute inset-0 backface-hidden rotate-y-180 overflow-hidden rounded-[12px] border bg-[#0F1624] text-slate-100 flex flex-col p-3.5 shadow-xl"
+          className="absolute inset-0 backface-hidden rotate-y-180 overflow-hidden rounded-[12px] border bg-[#0C121E] text-slate-100 flex flex-col p-2.5 shadow-xl select-none"
           style={{ borderColor: seriesMeta.accentHex }}
         >
-          <div className="flex items-start justify-between gap-2 pb-2 border-b border-white/12">
-            <div className="flex items-center gap-2 min-w-0">
+          <div className="flex items-start justify-between gap-1.5 pb-1.5 border-b border-white/10">
+            <div className="flex items-center gap-1.5 min-w-0">
               {club && (
                 <ClubCrest
                   crest={club.crest}
                   primaryColor={primaryColor}
                   secondaryColor={secondaryColor}
-                  size={28}
+                  size={24}
                 />
               )}
               <div className="min-w-0">
-                <p className="font-heading text-sm font-bold text-white truncate leading-tight">
+                <p className="font-heading text-xs font-bold text-white truncate leading-tight">
                   {template.fullName}
                 </p>
-                <p className="text-[10px] text-slate-400 truncate">
-                  {clubFullName} · {seriesMeta.name}
+                <p className="text-[9px] text-slate-400 truncate leading-tight mt-0.5">
+                  {template.slot} · {ROLE_LABEL_CS[template.role]} · #{template.number} (
+                  {template.hand === 'R' ? 'P' : 'L'})
                 </p>
               </div>
             </div>
             <div className="text-right shrink-0">
               <span
-                className="font-mono-num text-xl font-extrabold leading-none"
+                className="font-mono-num text-lg font-extrabold leading-none block"
                 style={{ color: seriesMeta.accentHex }}
               >
                 {displayOvr}
               </span>
-              <p className="font-mono-num text-[8px] text-slate-400 leading-none mt-0.5">
+              <span className="font-mono-num text-[7.5px] text-slate-400 leading-none">
                 {serial}
-              </p>
+              </span>
             </div>
           </div>
 
-          <div className="mt-2 flex items-center justify-between text-[10px] text-slate-300">
-            <NationBadge code={template.nation} />
-            <span className="font-mono-num">
-              #{template.number} · {template.hand === 'R' ? 'Pravák' : 'Levák'} · {collectorMeta.age} let
-            </span>
-          </div>
-
-          <p className="mt-1.5 text-[10px] text-slate-400">
-            {POSITION_LABEL_CS[template.position]} · {ROLE_LABEL_CS[template.role]}
-          </p>
-
-          {/* 6 Attribute Bars */}
-          <div className="mt-2 flex-1 flex flex-col justify-center gap-1.5">
-            {statEntries.map((s) => {
-              const pct = Math.min(100, Math.max(14, ((s.val - 55) / 44) * 100));
-              return (
-                <div key={s.key} className="space-y-0.5">
-                  <div className="flex items-center justify-between text-[10px] leading-none">
-                    <span className="text-slate-300">
-                      {STAT_LABEL_CS[s.key]}{' '}
-                      <span className="font-mono-num text-[9px] text-slate-500">
-                        {STAT_SHORT_CS[s.key]}
-                      </span>
-                    </span>
-                    <span className="font-mono-num font-bold text-white">{s.val}</span>
-                  </div>
-                  <div className="h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
-                    <div
-                      className="h-full rounded-full"
-                      style={{
-                        width: `${pct}%`,
-                        backgroundColor: s.val >= 85 ? '#38BDF8' : seriesMeta.accentHex,
-                      }}
-                    />
-                  </div>
+          {/* 2x3 Grid of 6 Pillars with All Sub-Attributes */}
+          <div className="my-1.5 flex-1 grid grid-cols-2 gap-1.5 min-h-0">
+            {backPillarBlocks.map((block) => (
+              <div
+                key={block.code}
+                className="rounded-[7px] border border-white/10 bg-white/[0.035] px-1.5 py-1 flex flex-col justify-between"
+              >
+                <div className="flex items-center justify-between border-b border-white/10 pb-0.5">
+                  <span className="font-heading text-[9.5px] font-bold tracking-wide text-slate-200">
+                    {block.code}
+                  </span>
+                  <span
+                    className="font-mono-num text-[10.5px] font-extrabold leading-none"
+                    style={{ color: block.pillarVal >= 85 ? '#38BDF8' : seriesMeta.accentHex }}
+                  >
+                    {block.pillarVal}
+                  </span>
                 </div>
-              );
-            })}
-          </div>
-
-          <div className="mt-2 rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-1.5 flex items-center justify-between text-[10px]">
-            <span className="text-slate-400">Platový strop</span>
-            <span className="font-mono-num font-bold text-white">
-              ${template.salaryCapHit.toFixed(1)}M / rok
-            </span>
-          </div>
-
-          {template.ability && (
-            <div className="mt-1.5 rounded-lg border border-amber-400/30 bg-amber-500/10 px-2.5 py-1.5 flex items-start gap-1.5">
-              <Zap className="w-3.5 h-3.5 text-amber-300 shrink-0 mt-0.5" />
-              <div className="min-w-0">
-                <p className="text-[10px] font-bold text-amber-200 leading-none">
-                  {template.ability.name}
-                </p>
-                <p className="text-[9.5px] text-slate-300 leading-snug mt-0.5">
-                  {template.ability.description}
-                </p>
+                <div className="grid grid-cols-2 gap-x-1.5 gap-y-0.5 pt-0.5">
+                  {block.subs.map((sub) => (
+                    <div
+                      key={sub.key}
+                      className="flex items-center justify-between text-[8.5px] leading-tight"
+                    >
+                      <span className="text-slate-400 font-medium">{sub.code}</span>
+                      <span
+                        className={`font-mono-num font-bold ${
+                          sub.boosted
+                            ? 'text-amber-300'
+                            : sub.val >= 85
+                            ? 'text-sky-300'
+                            : 'text-slate-100'
+                        }`}
+                      >
+                        {sub.val}
+                      </span>
+                    </div>
+                  ))}
+                </div>
               </div>
+            ))}
+          </div>
+
+          {/* Compact Footer: Nation, Age, Cap & Special Ability */}
+          <div className="rounded-[7px] border border-white/10 bg-white/[0.04] px-2 py-1 flex items-center justify-between gap-1.5 text-[9px]">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <NationBadge code={template.nation} />
+              <span className="font-mono-num text-slate-300 truncate">
+                {collectorMeta.age} let · ${template.salaryCapHit.toFixed(1)}M
+              </span>
             </div>
-          )}
+            {template.ability && (
+              <span className="inline-flex items-center gap-0.5 rounded bg-amber-400/20 border border-amber-400/40 px-1.5 py-0.5 text-[8.5px] font-bold text-amber-200 truncate max-w-[122px]">
+                <Zap className="w-2.5 h-2.5 text-amber-300 shrink-0" />
+                <span className="truncate">
+                  {template.ability.name} +{template.ability.boost}
+                </span>
+              </span>
+            )}
+          </div>
         </div>
       </div>
     </div>

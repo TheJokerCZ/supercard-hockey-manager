@@ -72,13 +72,34 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
   ) => {
     const inst = instanceId ? byId.get(instanceId) : undefined;
     const tpl = inst ? getPlayerById(inst.templateId) : undefined;
+    const eff = tpl && inst ? getEffectiveCardStats(tpl, inst) : undefined;
     const bonus = tpl ? chemistry.cardBonuses[tpl.id] ?? 0 : 0;
+    const isCenterSlot = target.kind === 'LINE' && target.slot === 'c';
+    const centerVha = isCenterSlot && eff?.skaterSubStats ? eff.skaterSubStats.vha : null;
 
     return (
       <div className="flex flex-col items-center gap-1 min-w-0">
-        <span className={`font-mono-num text-[9.5px] font-bold ${darkRink ? 'text-slate-300' : 'text-slate-600'}`}>
-          {label}
-        </span>
+        <div className="flex items-center gap-1">
+          <span className={`font-mono-num text-[9.5px] font-bold ${darkRink ? 'text-slate-300' : 'text-slate-600'}`}>
+            {label}
+          </span>
+          {centerVha !== null && (
+            <span
+              className={`rounded px-1 py-[1px] font-mono-num text-[8.5px] font-bold leading-none ${
+                centerVha >= 84
+                  ? 'bg-emerald-500/25 text-emerald-300 border border-emerald-400/40'
+                  : centerVha < 72
+                  ? 'bg-amber-500/25 text-amber-300 border border-amber-400/40'
+                  : darkRink
+                  ? 'bg-slate-800 text-slate-300'
+                  : 'bg-slate-200 text-slate-700'
+              }`}
+              title="Hodnocení na vhazování (VHA)"
+            >
+              VHA {centerVha}
+            </span>
+          )}
+        </div>
         {tpl && inst ? (
           <HockeyCard
             template={tpl}
@@ -120,22 +141,37 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
       instance: OwnedCardInstance;
       template: PlayerTemplate;
       ovr: number;
+      vha: number;
+      tec: number;
+      blk: number;
       inUse: boolean;
+      naturalMatch: boolean;
     }> = [];
+
+    const wantSlotUpper =
+      pickerTarget.kind === 'LINE' ? pickerTarget.slot.toUpperCase() : 'G';
 
     for (const inst of profile.collection) {
       const tpl = getPlayerById(inst.templateId);
       if (!tpl || tpl.position !== wantPos) continue;
+      const eff = getEffectiveCardStats(tpl, inst);
       list.push({
         instance: inst,
         template: tpl,
-        ovr: getEffectiveCardStats(tpl, inst).ovr,
+        ovr: eff.ovr,
+        vha: eff.skaterSubStats?.vha ?? 0,
+        tec: eff.skaterSubStats?.tec ?? 0,
+        blk: eff.skaterSubStats?.blk ?? 0,
         inUse: activeIds.has(inst.instanceId),
+        naturalMatch: tpl.slot === wantSlotUpper,
       });
     }
 
     list.sort((a, b) => {
       if (a.inUse !== b.inUse) return a.inUse ? 1 : -1;
+      if (wantSlotUpper === 'C' && a.naturalMatch !== b.naturalMatch) {
+        return a.naturalMatch ? -1 : 1;
+      }
       return b.ovr - a.ovr;
     });
     return list;
@@ -296,19 +332,35 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
               </button>
             </div>
             <div className="flex-1 overflow-y-auto p-3 pb-safe grid grid-cols-2 gap-2.5">
-              {pickerCandidates.map(({ instance, template, inUse }) => (
-                <HockeyCard
-                  key={instance.instanceId}
-                  template={template}
-                  instance={instance}
-                  size="grid"
-                  isInLineup={inUse}
-                  onClick={() => {
-                    sound.playCardFlip();
-                    onAssignSlot(pickerTarget, instance.instanceId);
-                    setPickerTarget(null);
-                  }}
-                />
+              {pickerCandidates.map(({ instance, template, vha, tec, blk, inUse, naturalMatch }) => (
+                <div key={instance.instanceId} className="flex flex-col gap-1">
+                  <HockeyCard
+                    template={template}
+                    instance={instance}
+                    size="grid"
+                    isInLineup={inUse}
+                    onClick={() => {
+                      sound.playCardFlip();
+                      onAssignSlot(pickerTarget, instance.instanceId);
+                      setPickerTarget(null);
+                    }}
+                  />
+                  <div className="flex items-center justify-between px-1 text-[9.5px] font-mono-num">
+                    <span className={naturalMatch ? 't-accent-text font-bold' : 't-text-muted'}>
+                      Post: {template.slot} ({template.hand})
+                    </span>
+                    {template.position === 'F' ? (
+                      <span className="t-text-muted">
+                        VHA <strong className="t-text">{vha}</strong> · TEČ{' '}
+                        <strong className="t-text">{tec}</strong>
+                      </span>
+                    ) : template.position === 'D' ? (
+                      <span className="t-text-muted">
+                        BLK <strong className="t-text">{blk}</strong>
+                      </span>
+                    ) : null}
+                  </div>
+                </div>
               ))}
             </div>
           </div>

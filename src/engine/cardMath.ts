@@ -1,6 +1,8 @@
 import {
   CardRarity,
   GoalieAttributes,
+  GoaliePillarRatings,
+  GoalieSubAttributes,
   LineFormation,
   OwnedCardInstance,
   PlayerTemplate,
@@ -8,11 +10,19 @@ import {
   RARITY_ORDER,
   SALARY_CAP_MILLIONS,
   SkaterAttributes,
+  SkaterPillarRatings,
+  SkaterSubAttributes,
   UserClubProfile,
   getRarityFromOvr,
 } from '../types/game';
 import { getClubById } from '../data/clubs';
 import { getPlayerById } from '../data/players';
+import {
+  computeGoaliePillars,
+  computeSkaterPillars,
+  getEffectiveGoalieSubAttributes,
+  getEffectiveSkaterSubAttributes,
+} from './attributeEngine';
 
 export interface EffectiveCardStats {
   ovr: number;
@@ -22,6 +32,10 @@ export interface EffectiveCardStats {
   proBonus: number;
   skaterStats?: SkaterAttributes;
   goalieStats?: GoalieAttributes;
+  skaterSubStats?: SkaterSubAttributes;
+  goalieSubStats?: GoalieSubAttributes;
+  skaterPillars?: SkaterPillarRatings;
+  goaliePillars?: GoaliePillarRatings;
 }
 
 const clampStat = (val: number) => Math.min(99, Math.max(50, val));
@@ -38,6 +52,20 @@ export function getEffectiveCardStats(
 
   const ovr = clampStat(template.baseOvr + totalBonus);
   const rarity = getRarityFromOvr(ovr);
+
+  const isGoalie = template.position === 'G';
+  const skaterSubStats = !isGoalie
+    ? getEffectiveSkaterSubAttributes(template, instance)
+    : undefined;
+  const goalieSubStats = isGoalie
+    ? getEffectiveGoalieSubAttributes(template, instance)
+    : undefined;
+  const skaterPillars = skaterSubStats
+    ? computeSkaterPillars(skaterSubStats, template.slot)
+    : undefined;
+  const goaliePillars = goalieSubStats
+    ? computeGoaliePillars(goalieSubStats)
+    : undefined;
 
   return {
     ovr,
@@ -65,6 +93,10 @@ export function getEffectiveCardStats(
           vis: clampStat(template.goalieStats.vis + totalBonus),
         }
       : undefined,
+    skaterSubStats,
+    goalieSubStats,
+    skaterPillars,
+    goaliePillars,
   };
 }
 
@@ -162,8 +194,37 @@ export function calculateLineChemistry(cards: PlayerTemplate[]): LineChemistryRe
     }
   }
 
+  // Tactical Combo — Screen & Point Bomb (Power Forward + Offensive D)
+  const hasPowerFwd = forwards.some((f) => f.role === 'POWER_FORWARD');
+  const hasOffDef = defenders.some((d) => d.role === 'OFFENSIVE_D');
+  if (hasPowerFwd && hasOffDef) {
+    badges.push({
+      id: 'role-screen-point',
+      type: 'role',
+      label: 'Modrá & clona',
+      detail: 'Střela od modré + teče a dorážky před brankou',
+      bonus: 1,
+    });
+  }
+
+  // Faceoff Master Synergy — Center with elite VHA >= 85
+  const faceoffMaster = forwards.find(
+    (f) => f.slot === 'C' && getEffectiveSkaterSubAttributes(f).vha >= 85
+  );
+  if (faceoffMaster) {
+    badges.push({
+      id: 'role-faceoff-master',
+      type: 'role',
+      label: 'Mistr buly',
+      detail: `${faceoffMaster.lastName} dominuje na vhazování (VHA 85+)`,
+      bonus: 1,
+    });
+  }
+
   const hasFwdCombo = badges.some((b) => b.id === 'role-forward-trio');
   const hasDefCombo = badges.some((b) => b.id === 'role-defense-pair');
+  const hasScreenCombo = badges.some((b) => b.id === 'role-screen-point');
+  const hasFoCombo = badges.some((b) => b.id === 'role-faceoff-master');
 
   for (const c of validCards) {
     let bonus = 0;
@@ -171,6 +232,8 @@ export function calculateLineChemistry(cards: PlayerTemplate[]): LineChemistryRe
     if (nationCounts[c.nation] >= 2) bonus += nationCounts[c.nation] >= 4 ? 2 : 1;
     if (hasFwdCombo && c.position === 'F') bonus += 1;
     if (hasDefCombo && c.position === 'D') bonus += 1;
+    if (hasScreenCombo && (c.role === 'POWER_FORWARD' || c.role === 'OFFENSIVE_D')) bonus += 1;
+    if (hasFoCombo && c.position === 'F') bonus += 1;
     if (bonus > 0) cardBonuses[c.id] = Math.min(3, bonus);
   }
 
@@ -416,23 +479,23 @@ export function getCardCollectorMeta(
   }
 
   const rawSix: Array<{ code: string; value: number }> =
-    template.position === 'G' && effectiveStats.goalieStats
+    template.position === 'G' && effectiveStats.goaliePillars
       ? [
-          { code: 'REF', value: effectiveStats.goalieStats.ref },
-          { code: 'LAP', value: effectiveStats.goalieStats.glo },
-          { code: 'POZ', value: effectiveStats.goalieStats.pos },
-          { code: 'NÁJ', value: effectiveStats.goalieStats.bre },
-          { code: 'ROZ', value: effectiveStats.goalieStats.but },
-          { code: 'PŘE', value: effectiveStats.goalieStats.vis },
+          { code: 'REF', value: effectiveStats.goaliePillars.ref },
+          { code: 'POZ', value: effectiveStats.goaliePillars.poz },
+          { code: 'KNT', value: effectiveStats.goaliePillars.knt },
+          { code: 'PŘE', value: effectiveStats.goaliePillars.pre },
+          { code: 'NÁJ', value: effectiveStats.goaliePillars.naj },
+          { code: 'MNT', value: effectiveStats.goaliePillars.mnt },
         ]
-      : effectiveStats.skaterStats
+      : effectiveStats.skaterPillars
       ? [
-          { code: 'BRU', value: effectiveStats.skaterStats.spd },
-          { code: 'STŘ', value: effectiveStats.skaterStats.sho },
-          { code: 'PŘI', value: effectiveStats.skaterStats.pas },
-          { code: 'OBR', value: effectiveStats.skaterStats.def },
-          { code: 'FYZ', value: effectiveStats.skaterStats.phy },
-          { code: 'IQ', value: effectiveStats.skaterStats.dek },
+          { code: 'BRU', value: effectiveStats.skaterPillars.bru },
+          { code: 'STŘ', value: effectiveStats.skaterPillars.str },
+          { code: 'KRE', value: effectiveStats.skaterPillars.kre },
+          { code: 'OBR', value: effectiveStats.skaterPillars.obr },
+          { code: 'FYZ', value: effectiveStats.skaterPillars.fyz },
+          { code: 'IQ', value: effectiveStats.skaterPillars.iq },
         ]
       : [];
 

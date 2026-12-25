@@ -67,7 +67,7 @@ export interface ClubTeam {
 }
 
 export interface SkaterAttributes {
-  sho: number; // Střela
+  sho: number; // Střela (legacy base anchor)
   pas: number; // Přihrávka
   def: number; // Obrana
   phy: number; // Fyzická hra
@@ -76,13 +76,92 @@ export interface SkaterAttributes {
 }
 
 export interface GoalieAttributes {
-  ref: number; // Reflexy
+  ref: number; // Reflexy (legacy base anchor)
   glo: number; // Lapačka
   pos: number; // Poziční hra
   bre: number; // Nájezdy
   but: number; // Rozklek
   vis: number; // Přehled
 }
+
+/**
+ * 24 detailních sub-atributů hráče v poli (Útočník F i Obránce D),
+ * rozdělených po 4 do 6 hlavních pilířů na přední straně karty (BRU, STŘ, KRE, OBR, FYZ, IQ).
+ */
+export interface SkaterSubAttributes {
+  // 1. BRU — Bruslení
+  ryc: number; // Maximální rychlost
+  zry: number; // Zrychlení (první kroky)
+  agi: number; // Obratnost a změna směru
+  rov: number; // Rovnováha a stabilita
+  // 2. STŘ — Střelba a zakončení
+  zap: number; // Střela zápěstím / švihem
+  nap: number; // Golfák a střela z první
+  tec: number; // Tečování a clona
+  dor: number; // Dorážky v brankovišti
+  // 3. KRE — Kreativita a hokejka
+  pas: number; // Přihrávka a přehled
+  roz: number; // Rozehrávka (první pas z pásma)
+  kli: number; // Kličky a kontrola puku
+  vha: number; // Vhazování (buly)
+  // 4. OBR — Obranná hra
+  poz: number; // Poziční obrana a čtení hry
+  vyp: number; // Vypichování holí
+  blk: number; // Blokování střel
+  for: number; // Napadání (forčeking a backčeking)
+  // 5. FYZ — Fyzická hra
+  hit: number; // Bodyčeky (srážky)
+  sil: number; // Síla před brankou (clona vs. vyčištění brankoviště)
+  odv: number; // Boj o volný puk (50/50 souboje)
+  vyd: number; // Výdrž a kondice
+  // 6. IQ — Hokejové IQ a psychika
+  vyb: number; // Ofenzivní výběr místa
+  dis: number; // Disciplína (odolnost proti faulům)
+  clu: number; // Klid v závěru (Clutch)
+  kon: number; // Konzistence (stabilita výkonu)
+}
+
+/**
+ * 18 detailních sub-atributů brankáře (G),
+ * rozdělených po 3 do 6 hlavních pilířů na přední straně karty (REF, POZ, KNT, PŘE, NÁJ, MNT).
+ */
+export interface GoalieSubAttributes {
+  // 1. REF — Reflexy
+  lap: number; // Lapačka (vršek + přerušení hry)
+  vyr: number; // Vyrážečka (strana)
+  bet: number; // Betony (spodek a mezírka)
+  // 2. POZ — Poziční hra
+  uhl: number; // Vykrývání úhlů
+  pres: number; // Boční přesun tyč–tyč (proti one-timerům)
+  hlo: number; // Hloubka v brankovišti
+  // 3. KNT — Kontrola dorážek
+  tlu: number; // Tlumení střel / přikrytí puku
+  sme: number; // Směrování vyražených puků do rohu
+  dru: number; // Druhý zákrok v pádu (přímo proti dorážkám DOR)
+  // 4. PŘE — Přehled v provozu
+  clo: number; // Čtení přes clonu
+  rte: number; // Reakce na teč ve vzduchu
+  tlk: number; // Odolnost v závaru v brankovišti
+  // 5. NÁJ — 1 na 1 a atletika
+  uni: number; // Samostatné úniky a nájezdy
+  hpk: number; // Vypíchnutí holí v úniku
+  zak: number; // Akrobatický zákrok (zoufalka)
+  // 6. MNT — Hůl a psychika
+  hul: number; // Rozehrávka holí za brankou
+  gclu: number; // Klid v závěru (Clutch)
+  odl: number; // Psychická odolnost a výdrž
+}
+
+export type SkaterPillarKey = 'bru' | 'str' | 'kre' | 'obr' | 'fyz' | 'iq';
+export type GoaliePillarKey = 'ref' | 'poz' | 'knt' | 'pre' | 'naj' | 'mnt';
+export type PillarKey = SkaterPillarKey | GoaliePillarKey;
+
+export type SkaterPillarRatings = Record<SkaterPillarKey, number>;
+export type GoaliePillarRatings = Record<GoaliePillarKey, number>;
+
+export type SkaterSubStatKey = keyof SkaterSubAttributes;
+export type GoalieSubStatKey = keyof GoalieSubAttributes;
+export type SubStatKey = SkaterSubStatKey | GoalieSubStatKey;
 
 export type StatKey = keyof SkaterAttributes | keyof GoalieAttributes;
 
@@ -91,6 +170,7 @@ export interface SpecialAbility {
   name: string;
   description: string;
   statKey: StatKey;
+  subStatKeys?: SubStatKey[];
   boost: number;
 }
 
@@ -112,6 +192,8 @@ export interface PlayerTemplate {
   salaryCapHit: number;
   skaterStats?: SkaterAttributes;
   goalieStats?: GoalieAttributes;
+  skaterSubStats?: Partial<SkaterSubAttributes>;
+  goalieSubStats?: Partial<GoalieSubAttributes>;
   ability?: SpecialAbility;
 }
 

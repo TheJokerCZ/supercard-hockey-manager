@@ -19,25 +19,29 @@ import { PLAYERS, getPlayerById } from '../../data/players';
 import { useDesignTheme } from '../../themes/ThemeContext';
 import { HockeyCard } from '../card/HockeyCard';
 import { CardDetailModal } from '../card/CardDetailModal';
+import { ExhibitionMatchModal } from '../match/ExhibitionMatchModal';
 import { sound } from '../../utils/sound';
 
 interface HomeScreenProps {
   profile: UserClubProfile;
   power: TeamPowerSummary;
   onNavigate: (tab: AppTab) => void;
+  onRecordMatchResult: (won: boolean, coinReward: number) => void;
 }
 
 export const HomeScreen: React.FC<HomeScreenProps> = ({
   profile,
   power,
   onNavigate,
+  onRecordMatchResult,
 }) => {
   const { openStudio } = useDesignTheme();
   const [inspectCard, setInspectCard] = useState<{
     template: PlayerTemplate;
     instance?: OwnedCardInstance;
   } | null>(null);
-  const [phaseNotice, setPhaseNotice] = useState<'EXHIBITION' | 'SEASON' | null>(null);
+  const [showExhibition, setShowExhibition] = useState(false);
+  const [phaseNotice, setPhaseNotice] = useState<'SEASON' | null>(null);
 
   const topCards = useMemo(() => {
     return profile.collection
@@ -208,9 +212,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         <button
           onClick={() => {
             sound.playClick();
-            setPhaseNotice('EXHIBITION');
+            setShowExhibition(true);
           }}
-          className="w-full t-panel px-3.5 py-3 flex items-center gap-3 text-left hover:opacity-95 transition"
+          className="w-full t-panel px-3.5 py-3 flex items-center gap-3 text-left hover:opacity-95 transition border-[var(--accent)]/40"
         >
           <div className="w-9 h-9 rounded-lg t-accent-pill flex items-center justify-center shrink-0">
             <Swords className="w-4 h-4" />
@@ -218,13 +222,15 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-2">
               <p className="font-heading text-sm font-bold t-text leading-tight">Exhibiční zápas</p>
-              <span className="font-mono-num text-[9.5px] t-text-muted">Fáze 3</span>
+              <span className="rounded-full t-badge-success px-2 py-0.5 font-mono-num text-[9.5px] font-bold">
+                HRÁT · {profile.wins}V–{profile.losses}P
+              </span>
             </div>
             <p className="text-[11px] t-text-muted truncate">
-              Tahové situace na ledě + Draft Board po výhře
+              2D simulace 5v5/5v4, 10 typů situací a souboje tvých karet
             </p>
           </div>
-          <ChevronRight className="w-4 h-4 t-text-muted shrink-0" />
+          <ChevronRight className="w-4 h-4 t-accent-text shrink-0" />
         </button>
 
         <button
@@ -260,6 +266,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         />
       )}
 
+      {showExhibition && (
+        <ExhibitionMatchModal
+          profile={profile}
+          onRecordResult={onRecordMatchResult}
+          onClose={() => setShowExhibition(false)}
+        />
+      )}
+
       {phaseNotice && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 backdrop-blur-sm p-4 animate-subtle-pop"
@@ -270,20 +284,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             onClick={(e) => e.stopPropagation()}
           >
             <div className="mx-auto w-10 h-10 rounded-xl t-accent-pill flex items-center justify-center">
-              {phaseNotice === 'EXHIBITION' ? (
-                <Swords className="w-5 h-5" />
-              ) : (
-                <Shield className="w-5 h-5" />
-              )}
+              <Shield className="w-5 h-5" />
             </div>
             <h3 className="mt-3 font-heading text-lg font-bold t-text">
-              {phaseNotice === 'EXHIBITION'
-                ? 'Exhibiční zápas (Fáze 3)'
-                : 'Sezóna Prime Ice League (Fáze 3)'}
+              Sezóna Prime Ice League (Fáze 3)
             </h3>
             <p className="mt-1.5 text-xs t-text-muted leading-relaxed">
-              Zápasový engine s útočnými i obrannými situacemi zapojíme hned po doladění karet a
-              sběratelské smyčky ve Fázi 2.
+              Kompletní ligový kalendář 32 klubů, tabulky 4 divizí a vyřazovací Play-off navážeme na
+              nový zápasový engine v dalším kroku.
             </p>
             <div className="mt-4 flex gap-2">
               <button

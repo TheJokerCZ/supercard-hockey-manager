@@ -29,7 +29,7 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({ onCreateClub
   const [clubName, setClubName] = useState('HC Polární Vlci');
   const [shortCode, setShortCode] = useState('PVL');
   const [palette, setPalette] = useState(CLUB_PALETTES[0]);
-  const [crest, setCrest] = useState<CrestArchetype>('wolf');
+  const [crest, setCrest] = useState<CrestArchetype>('kodiaks');
   const [jerseyPattern, setJerseyPattern] = useState<1 | 2 | 3 | 4 | 5>(1);
   const [goalHornId, setGoalHornId] = useState(DEFAULT_GOAL_HORN_ID);
 
@@ -137,9 +137,11 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({ onCreateClub
           </div>
 
           <div>
-            <span className="text-[11px] font-medium t-text-muted">Znak klubu</span>
-            <div className="mt-1.5 grid grid-cols-4 border border-[var(--border-color)] rounded-2xl overflow-hidden bg-[#050506]">
-              {ALL_CREST_OPTIONS.slice(0, 12).map((opt) => {
+            <span className="text-[11px] font-medium t-text-muted">
+              Znak klubu ({ALL_CREST_OPTIONS.length})
+            </span>
+            <div className="mt-1.5 grid grid-cols-4 border border-[var(--border-color)] rounded-2xl overflow-y-auto max-h-[240px] bg-[#050506]">
+              {ALL_CREST_OPTIONS.map((opt) => {
                 const selected = crest === opt.id;
                 return (
                   <button

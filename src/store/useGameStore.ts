@@ -14,6 +14,7 @@ import {
   getXpRequiredForNextLevel,
 } from '../types/game';
 import { PLAYERS, getPlayerById } from '../data/players';
+import { resolveCrestArchetype } from '../components/club/ClubCrest';
 import { getEffectiveCardStats } from '../engine/cardMath';
 import type { MatchSimulationResult, PlayerMatchStatLine } from '../engine/matchEngine';
 
@@ -364,6 +365,7 @@ function loadProfile(): UserClubProfile | null {
 
     return {
       ...parsed,
+      crest: resolveCrestArchetype(parsed.crest),
       collection,
       lines,
       specialTeams: parsed.specialTeams ?? auto.specialTeams,

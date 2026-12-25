@@ -19,7 +19,7 @@ import { getPlayerById, getPlayersByClub } from '../../data/players';
 import { CARD_SERIES_LIST } from '../../data/cardSeries';
 import { useDesignTheme } from '../../themes/ThemeContext';
 import { ALL_CREST_OPTIONS, ClubCrest } from '../club/ClubCrest';
-import { PlayerKitGraphic } from '../card/PlayerKitGraphic';
+import { JERSEY_DESIGN_LIST, PlayerKitGraphic } from '../card/PlayerKitGraphic';
 import { CardDetailModal } from '../card/CardDetailModal';
 import { CLUB_PALETTES } from './OnboardingScreen';
 import { GoalHornPicker } from '../audio/GoalHornPicker';
@@ -481,6 +481,7 @@ export const ClubScreen: React.FC<ClubScreenProps> = ({
               <PlayerKitGraphic
                 primaryColor={profile.primaryColor}
                 secondaryColor={profile.secondaryColor}
+                crest={profile.crest}
                 number={1}
                 position="F"
                 jerseyPattern={profile.jerseyPattern}
@@ -531,21 +532,38 @@ export const ClubScreen: React.FC<ClubScreenProps> = ({
           </div>
 
           <div>
-            <span className="text-[11px] font-medium t-text-muted">Vzor dresu</span>
-            <div className="mt-1.5 grid grid-cols-5 gap-1.5">
-              {([1, 2, 3, 4, 5] as const).map((pat) => (
-                <button
-                  key={pat}
-                  onClick={() => {
-                    onUpdateIdentity({ jerseyPattern: pat });
-                  }}
-                  className={`py-1.5 font-mono-num text-xs font-semibold ${
-                    profile.jerseyPattern === pat ? 't-chip-active' : 't-chip'
-                  }`}
-                >
-                  #{pat}
-                </button>
-              ))}
+            <span className="text-[11px] font-medium t-text-muted">
+              Vzor dresu ({JERSEY_DESIGN_LIST.length})
+            </span>
+            <div className="mt-1.5 grid grid-cols-4 gap-1.5 max-h-[220px] overflow-y-auto p-1 rounded-2xl border border-[var(--border-color)] bg-[#050506]">
+              {JERSEY_DESIGN_LIST.map((d) => {
+                const selected = profile.jerseyPattern === d.id;
+                return (
+                  <button
+                    type="button"
+                    key={d.id}
+                    onClick={() => {
+                      onUpdateIdentity({ jerseyPattern: d.id });
+                    }}
+                    title={d.label}
+                    className={`rounded-xl p-1 flex flex-col items-center gap-0.5 transition ${
+                      selected ? 't-accent-pill' : 't-chip hover:opacity-90'
+                    }`}
+                  >
+                    <PlayerKitGraphic
+                      compact
+                      crest={profile.crest}
+                      primaryColor={profile.primaryColor}
+                      secondaryColor={profile.secondaryColor}
+                      jerseyPattern={d.id}
+                      className="w-10 h-10"
+                    />
+                    <span className="font-mono-num text-[9px] font-bold leading-none">
+                      #{d.id}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
@@ -657,7 +675,7 @@ export const ClubScreen: React.FC<ClubScreenProps> = ({
                     }
                   >
                     <td className="pl-3 pr-2 py-2.5 border-r border-[var(--border-color)]">
-                      <div className="flex items-center gap-2 min-w-0">
+                      <div className="flex items-center gap-1.5 min-w-0">
                         <span className="w-4 text-[10.5px] t-text-muted text-right shrink-0">
                           {idx + 1}
                         </span>
@@ -665,9 +683,19 @@ export const ClubScreen: React.FC<ClubScreenProps> = ({
                           crest={club.crest}
                           primaryColor={club.primaryColor}
                           secondaryColor={club.secondaryColor}
-                          size={22}
+                          size={20}
                         />
-                        <span className="font-heading font-bold text-[12.5px] t-text truncate">
+                        <PlayerKitGraphic
+                          compact
+                          crest={club.crest}
+                          primaryColor={club.primaryColor}
+                          secondaryColor={club.secondaryColor}
+                          accentColor={club.accentColor}
+                          jerseyPattern={club.jerseyPattern}
+                          position="F"
+                          className="w-6 h-6 shrink-0"
+                        />
+                        <span className="font-heading font-bold text-[12px] t-text truncate">
                           {club.code}
                         </span>
                       </div>

@@ -39,7 +39,7 @@ export interface NewClubInput {
   primaryColor: string;
   secondaryColor: string;
   crest: CrestArchetype;
-  jerseyPattern: 1 | 2 | 3 | 4 | 5;
+  jerseyPattern: number;
   goalHornId: string;
 }
 
@@ -366,6 +366,7 @@ function loadProfile(): UserClubProfile | null {
     return {
       ...parsed,
       crest: resolveCrestArchetype(parsed.crest),
+      jerseyPattern: Math.min(32, Math.max(1, Number(parsed.jerseyPattern) || 1)),
       collection,
       lines,
       specialTeams: parsed.specialTeams ?? auto.specialTeams,

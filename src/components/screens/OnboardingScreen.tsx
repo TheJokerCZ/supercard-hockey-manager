@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Star } from 'lucide-react';
 import { CrestArchetype } from '../../types/game';
 import { ALL_CREST_OPTIONS, ClubCrest } from '../club/ClubCrest';
-import { PlayerKitGraphic } from '../card/PlayerKitGraphic';
+import { JERSEY_DESIGN_LIST, PlayerKitGraphic } from '../card/PlayerKitGraphic';
 import { GoalHornPicker } from '../audio/GoalHornPicker';
 import { DEFAULT_GOAL_HORN_ID } from '../../audio/goalHorns';
 import { audio } from '../../audio/audioEngine';
@@ -30,7 +30,7 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({ onCreateClub
   const [shortCode, setShortCode] = useState('PVL');
   const [palette, setPalette] = useState(CLUB_PALETTES[0]);
   const [crest, setCrest] = useState<CrestArchetype>('kodiaks');
-  const [jerseyPattern, setJerseyPattern] = useState<1 | 2 | 3 | 4 | 5>(1);
+  const [jerseyPattern, setJerseyPattern] = useState<number>(1);
   const [goalHornId, setGoalHornId] = useState(DEFAULT_GOAL_HORN_ID);
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -75,6 +75,7 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({ onCreateClub
               <PlayerKitGraphic
                 primaryColor={palette.primary}
                 secondaryColor={palette.secondary}
+                crest={crest}
                 number={10}
                 position="F"
                 jerseyPattern={jerseyPattern}
@@ -191,22 +192,36 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({ onCreateClub
 
           <div className="space-y-3">
             <div>
-              <span className="text-[11px] font-medium t-text-muted">Vzor dresu</span>
-              <div className="mt-1.5 grid grid-cols-5 gap-1">
-                {([1, 2, 3, 4, 5] as const).map((pat) => (
-                  <button
-                    type="button"
-                    key={pat}
-                    onClick={() => {
-                      setJerseyPattern(pat);
-                    }}
-                    className={`py-1.5 font-mono-num text-xs font-semibold ${
-                      jerseyPattern === pat ? 't-chip-active' : 't-chip'
-                    }`}
-                  >
-                    {pat}
-                  </button>
-                ))}
+              <span className="text-[11px] font-medium t-text-muted">
+                Vzor dresu ({JERSEY_DESIGN_LIST.length})
+              </span>
+              <div className="mt-1.5 grid grid-cols-4 gap-1.5 max-h-[220px] overflow-y-auto p-1 rounded-2xl border border-[var(--border-color)] bg-[#050506]">
+                {JERSEY_DESIGN_LIST.map((d) => {
+                  const selected = jerseyPattern === d.id;
+                  return (
+                    <button
+                      type="button"
+                      key={d.id}
+                      onClick={() => setJerseyPattern(d.id)}
+                      title={d.label}
+                      className={`rounded-xl p-1 flex flex-col items-center gap-0.5 transition ${
+                        selected ? 't-accent-pill' : 't-chip hover:opacity-90'
+                      }`}
+                    >
+                      <PlayerKitGraphic
+                        compact
+                        crest={crest}
+                        primaryColor={palette.primary}
+                        secondaryColor={palette.secondary}
+                        jerseyPattern={d.id}
+                        className="w-10 h-10"
+                      />
+                      <span className="font-mono-num text-[9px] font-bold leading-none">
+                        #{d.id}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
             <div>

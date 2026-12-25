@@ -59,6 +59,8 @@ export type CrestArchetype =
 export type Conference = 'Eastern' | 'Western';
 export type Division = 'Atlantic' | 'Boreal' | 'Continental' | 'Pacific';
 
+export const TOTAL_JERSEY_PATTERNS = 32;
+
 export interface ClubTeam {
   id: string;
   code: string;
@@ -69,8 +71,9 @@ export interface ClubTeam {
   division: Division;
   primaryColor: string;
   secondaryColor: string;
+  accentColor?: string;
   crest: CrestArchetype;
-  jerseyPattern: 1 | 2 | 3 | 4 | 5;
+  jerseyPattern: number;
   foundedYear: number;
   titles: number;
 }
@@ -387,7 +390,7 @@ export interface UserClubProfile {
   primaryColor: string;
   secondaryColor: string;
   crest: CrestArchetype;
-  jerseyPattern: 1 | 2 | 3 | 4 | 5;
+  jerseyPattern: number;
   goalHornId: string;
   coins: number;
   wins: number;

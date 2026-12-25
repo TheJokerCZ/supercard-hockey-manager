@@ -275,6 +275,11 @@ export const HockeyCard: React.FC<HockeyCardProps> = ({
             {/* Real Photorealistic Athlete Cutout */}
             <AthletePortrait
               template={template}
+              primaryColor={primaryColor}
+              secondaryColor={secondaryColor}
+              accentColor={club?.accentColor}
+              crest={club?.crest}
+              jerseyPattern={club?.jerseyPattern}
               className="absolute inset-x-0 bottom-0 top-[4%] z-10 px-1"
             />
 
@@ -507,6 +512,11 @@ export const HockeyCard: React.FC<HockeyCardProps> = ({
           {/* Real Photorealistic Athlete Cutout */}
           <AthletePortrait
             template={template}
+            primaryColor={primaryColor}
+            secondaryColor={secondaryColor}
+            accentColor={club?.accentColor}
+            crest={club?.crest}
+            jerseyPattern={club?.jerseyPattern}
             className={`absolute z-10 inset-x-0 ${
               isHero
                 ? 'top-[14px] bottom-[34px] pl-6 pr-3'
@@ -669,6 +679,11 @@ export const HockeyCard: React.FC<HockeyCardProps> = ({
           {/* Real Photorealistic Athlete Cutout Breaking Out Over Arch */}
           <AthletePortrait
             template={template}
+            primaryColor={primaryColor}
+            secondaryColor={secondaryColor}
+            accentColor={club?.accentColor}
+            crest={club?.crest}
+            jerseyPattern={club?.jerseyPattern}
             className={`absolute z-20 inset-x-0 ${
               isHero
                 ? 'top-[18px] bottom-[34px] px-4'
@@ -748,6 +763,11 @@ export const HockeyCard: React.FC<HockeyCardProps> = ({
         {/* Real Photorealistic Athlete Cutout (framed cleanly above patch pedestal) */}
         <AthletePortrait
           template={template}
+          primaryColor={primaryColor}
+          secondaryColor={secondaryColor}
+          accentColor={club?.accentColor}
+          crest={club?.crest}
+          jerseyPattern={club?.jerseyPattern}
           className={`absolute z-10 inset-x-0 ${
             isHero
               ? 'top-[28px] bottom-[54px] px-4'

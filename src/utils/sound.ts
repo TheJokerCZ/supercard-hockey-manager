@@ -373,6 +373,35 @@ class SoundEngine {
     osc.start(now);
     osc.stop(now + 0.22);
   }
+
+  public playPostPing(): void {
+    this.haptic([16, 20, 35]);
+    if (this.muted) return;
+    const ctx = this.initCtx();
+    if (!ctx) return;
+
+    const now = ctx.currentTime;
+    const freqs: Array<{ f: number; type: OscillatorType; g: number; dur: number }> = [
+      { f: 1560, type: 'sine', g: 0.17, dur: 0.48 },
+      { f: 2340, type: 'triangle', g: 0.1, dur: 0.34 },
+      { f: 3120, type: 'sine', g: 0.05, dur: 0.22 },
+    ];
+
+    freqs.forEach(({ f, type, g, dur }) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(f, now);
+      osc.frequency.exponentialRampToValueAtTime(f * 0.985, now + dur);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(g, now + 0.008);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + dur + 0.02);
+    });
+  }
 }
 
 export const sound = new SoundEngine();

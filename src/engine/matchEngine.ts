@@ -1,28 +1,36 @@
 import {
   ClubTeam,
   CrestArchetype,
-  GoalieSubAttributes,
+  MatchLengthMode,
   OwnedCardInstance,
   PlayerTemplate,
-  SkaterSubAttributes,
   SlotCode,
   UserClubProfile,
 } from '../types/game';
 import { PLAYERS, getPlayerById, getPlayersByClub } from '../data/players';
-import {
-  getEffectiveGoalieSubAttributes,
-  getEffectiveSkaterSubAttributes,
-} from './attributeEngine';
+import { getEffectiveSkaterSubAttributes } from './attributeEngine';
 import { calculateLineChemistry, getEffectiveCardStats } from './cardMath';
+import type { BroadcastImportance, StrengthBadge } from './matchCommentary';
+import { runUnifiedAutoSimulation } from './matchMoments';
 
 export type MatchEventKind =
+  | 'PRE_MATCH'
   | 'FACEOFF'
   | 'GOAL'
   | 'SAVE'
   | 'REBOUND_SAVE'
+  | 'SHOT_WIDE'
+  | 'POST_HIT'
   | 'BLOCK'
   | 'HIT'
+  | 'STOPPAGE'
+  | 'BROKEN_STICK'
   | 'PENALTY'
+  | 'PENALTY_END'
+  | 'TIMEOUT'
+  | 'GOALIE_PULL'
+  | 'GOALIE_CHANGE'
+  | 'INJURY'
   | 'PERIOD_END'
   | 'SHOOTOUT';
 
@@ -34,17 +42,28 @@ export type GoalMethod =
   | 'REBOUND'
   | 'BREAKAWAY'
   | 'FACEOFF_PLAY'
+  | 'EMPTY_NET'
+  | 'PENALTY_SHOT'
+  | 'COMBO_PLAY'
   | 'SHOOTOUT';
 
 export interface MatchEventItem {
   id: string;
   period: 1 | 2 | 3 | 4 | 5; // 4 = OT (3v3), 5 = SO
   timeStr: string;
+  cumTimeStr?: string;
   teamSide: 'HOME' | 'AWAY';
   kind: MatchEventKind;
+  importance?: BroadcastImportance;
+  strengthBadge?: StrengthBadge;
   goalMethod?: GoalMethod;
   isPowerPlay?: boolean;
+  isShortHanded?: boolean;
+  isEmptyNet?: boolean;
   isClutch?: boolean;
+  isComboMoment?: boolean;
+  plusPlayers?: string[];
+  minusPlayers?: string[];
   headline: string;
   detail: string;
   duelBadge?: string;
@@ -56,43 +75,78 @@ export interface TeamBoxScore {
   goals: number;
   periodGoals: [number, number, number, number]; // P1, P2, P3, OT/SO
   shots: number;
+  periodShots: [number, number, number, number];
+  shotsWide: number;
+  postsHit: number;
   faceoffsWon: number;
   faceoffsTotal: number;
+  periodFaceoffsWon: [number, number, number, number];
   blockedShots: number;
+  periodBlocks: [number, number, number, number];
   hits: number;
+  periodHits: [number, number, number, number];
   reboundChances: number;
   reboundGoals: number;
   deflections: number;
   deflectionGoals: number;
   powerPlays: number;
   powerPlayGoals: number;
+  shortHandedGoals: number;
+  emptyNetGoals: number;
   penaltyMinutes: number;
+  periodPIM: [number, number, number, number];
+  timeInAttackSec: number;
 }
 
 export interface PlayerMatchStatLine {
   playerId: string;
+  instanceId?: string;
   fullName: string;
   teamSide: 'HOME' | 'AWAY';
   position: 'F' | 'D' | 'G';
   slot: SlotCode;
   goals: number;
   assists: number;
+  plusMinus: number;
   shots: number;
+  shotsWide: number;
+  postsHit: number;
+  ppGoals: number;
+  shGoals: number;
+  gwGoals: number;
   blocks: number;
   hits: number;
+  pim: number;
   faceoffsWon: number;
   faceoffsTaken: number;
+  toiSec: number;
+  shifts: number;
+  duelsWon: number;
+  duelsPlayed: number;
   saves: number;
   shotsAgainst: number;
+  goalsAgainst: number;
+  goalieSec: number;
   reboundSaves: number;
+  shootoutSaves: number;
+  shootoutShotsAgainst: number;
+  injuryOccurred?: {
+    status: 'SHAKEN' | 'INJURED' | 'SUSPENDED';
+    games: number;
+    note: string;
+  };
 }
 
 export interface MatchRosterSlot {
   assignedSlot: SlotCode;
   template: PlayerTemplate;
   instance?: Pick<OwnedCardInstance, 'level' | 'isPro'>;
+  instanceId?: string;
   chemistryBonus: number;
   ovr: number;
+  captainRole?: 'C' | 'A';
+  isShaken?: boolean;
+  substitutedFor?: string;
 }
 
 export interface MatchLineUnit {
@@ -115,7 +169,17 @@ export interface MatchTeamSetup {
   avgFaceoff: number;
   totalChemistry: number;
   lines: [MatchLineUnit, MatchLineUnit, MatchLineUnit, MatchLineUnit];
-  goalie: MatchRosterSlot;
+  goalie: MatchRosterSlot; // Currently active goalie in net
+  starterGoalie: MatchRosterSlot;
+  backupGoalie: MatchRosterSlot;
+  activeGoalieRole: 'STARTER' | 'BACKUP';
+  isGoaliePulled: boolean;
+  ppUnits: [MatchRosterSlot[], MatchRosterSlot[]];
+  pkUnits: [MatchRosterSlot[], MatchRosterSlot[]];
+  otUnits: [MatchRosterSlot[], MatchRosterSlot[]];
+  shootoutPickOrder: MatchRosterSlot[];
+  captainId: string | null;
+  alternateIds: string[];
 }
 
 export interface MatchSimulationResult {
@@ -129,6 +193,8 @@ export interface MatchSimulationResult {
   winner: 'HOME' | 'AWAY';
   threeStars: PlayerMatchStatLine[];
   playerStats: Record<string, PlayerMatchStatLine>;
+  lengthMode: MatchLengthMode;
+  momentumFinal: number;
 }
 
 /** Standard normal variate via Box-Muller */
@@ -141,7 +207,7 @@ function randNormal(): number {
 }
 
 /**
- * Univerzální logistická rovnice souboje ze Sekce 5.3 blueprintu:
+ * Univerzální logistická rovnice souboje:
  * P = 1 / (1 + exp(-k * (A - D + beta0 + eps)))
  */
 export function resolveLogisticDuel(
@@ -169,29 +235,41 @@ export function createEmptyBoxScore(): TeamBoxScore {
     goals: 0,
     periodGoals: [0, 0, 0, 0],
     shots: 0,
+    periodShots: [0, 0, 0, 0],
+    shotsWide: 0,
+    postsHit: 0,
     faceoffsWon: 0,
     faceoffsTotal: 0,
+    periodFaceoffsWon: [0, 0, 0, 0],
     blockedShots: 0,
+    periodBlocks: [0, 0, 0, 0],
     hits: 0,
+    periodHits: [0, 0, 0, 0],
     reboundChances: 0,
     reboundGoals: 0,
     deflections: 0,
     deflectionGoals: 0,
     powerPlays: 0,
     powerPlayGoals: 0,
+    shortHandedGoals: 0,
+    emptyNetGoals: 0,
     penaltyMinutes: 0,
+    periodPIM: [0, 0, 0, 0],
+    timeInAttackSec: 0,
   };
 }
 
-function formatClock(secondsElapsedInPeriod: number): string {
-  const clamped = Math.min(1199, Math.max(5, Math.round(secondsElapsedInPeriod)));
-  const mm = String(Math.floor(clamped / 60)).padStart(2, '0');
-  const ss = String(clamped % 60).padStart(2, '0');
-  return `${mm}:${ss}`;
+function isInstanceUnavailable(inst: OwnedCardInstance | undefined): boolean {
+  if (!inst?.condition) return false;
+  return (
+    (inst.condition.status === 'INJURED' || inst.condition.status === 'SUSPENDED') &&
+    inst.condition.gamesRemaining > 0
+  );
 }
 
 /**
- * Sestaví zápasový tým z profilu hráče (doplní případná prázdná místa náhradníky).
+ * Sestaví zápasový tým z profilu hráče včetně 2. brankáře, speciálních formací (PP/PK/OT/SN),
+ * kapitána (C/A) a automatického náhradníka za zraněné / potrestané karty.
  */
 export function buildMatchTeamFromUserProfile(profile: UserClubProfile): MatchTeamSetup {
   const byId = new Map(profile.collection.map((i) => [i.instanceId, i]));
@@ -199,24 +277,98 @@ export function buildMatchTeamFromUserProfile(profile: UserClubProfile): MatchTe
   const fallbackD = PLAYERS.filter((p) => p.position === 'D' && p.baseOvr <= 76);
   const fallbackG = PLAYERS.filter((p) => p.position === 'G' && p.baseOvr <= 76);
 
+  const usedReserveIds = new Set<string>();
+  const lineupIds = new Set<string>();
+  for (const l of profile.lines) {
+    if (l.lw) lineupIds.add(l.lw);
+    if (l.c) lineupIds.add(l.c);
+    if (l.rw) lineupIds.add(l.rw);
+    if (l.ld) lineupIds.add(l.ld);
+    if (l.rd) lineupIds.add(l.rd);
+  }
+  if (profile.starterGoalieId) lineupIds.add(profile.starterGoalieId);
+  if (profile.backupGoalieId) lineupIds.add(profile.backupGoalieId);
+
+  const findHealthyReserve = (pos: 'F' | 'D' | 'G'): OwnedCardInstance | undefined => {
+    return profile.collection
+      .filter((inst) => {
+        if (lineupIds.has(inst.instanceId) || usedReserveIds.has(inst.instanceId)) return false;
+        if (isInstanceUnavailable(inst)) return false;
+        const tpl = getPlayerById(inst.templateId);
+        return tpl?.position === pos;
+      })
+      .sort((a, b) => {
+        const ta = getPlayerById(a.templateId);
+        const tb = getPlayerById(b.templateId);
+        const oa = ta ? getEffectiveCardStats(ta, a).ovr : 0;
+        const ob = tb ? getEffectiveCardStats(tb, b).ovr : 0;
+        return ob - oa;
+      })[0];
+  };
+
   const resolveSlot = (
     instId: string | null | undefined,
     assignedSlot: SlotCode,
     fallbackIdx: number
-  ): { template: PlayerTemplate; instance?: Pick<OwnedCardInstance, 'level' | 'isPro'> } => {
+  ): {
+    template: PlayerTemplate;
+    instance?: Pick<OwnedCardInstance, 'level' | 'isPro'>;
+    instanceId?: string;
+    isShaken?: boolean;
+    substitutedFor?: string;
+  } => {
+    const pos: 'F' | 'D' | 'G' =
+      assignedSlot === 'G' ? 'G' : assignedSlot === 'LD' || assignedSlot === 'RD' ? 'D' : 'F';
     const inst = instId ? byId.get(instId) : undefined;
     const tpl = inst ? getPlayerById(inst.templateId) : undefined;
-    if (tpl) return { template: tpl, instance: inst };
-    if (assignedSlot === 'G') {
-      return { template: fallbackG[fallbackIdx % fallbackG.length] };
+
+    if (inst && tpl) {
+      if (!isInstanceUnavailable(inst)) {
+        return {
+          template: tpl,
+          instance: inst,
+          instanceId: inst.instanceId,
+          isShaken: inst.condition?.status === 'SHAKEN',
+        };
+      }
+      // Injured or suspended -> substitute best healthy reserve of matching position!
+      const reserve = findHealthyReserve(pos);
+      if (reserve) {
+        const resTpl = getPlayerById(reserve.templateId);
+        if (resTpl) {
+          usedReserveIds.add(reserve.instanceId);
+          return {
+            template: resTpl,
+            instance: reserve,
+            instanceId: reserve.instanceId,
+            substitutedFor: tpl.fullName,
+          };
+        }
+      }
     }
-    if (assignedSlot === 'LD' || assignedSlot === 'RD') {
-      return { template: fallbackD[fallbackIdx % fallbackD.length] };
-    }
-    return { template: fallbackF[fallbackIdx % fallbackF.length] };
+
+    const fb =
+      pos === 'G'
+        ? fallbackG[fallbackIdx % fallbackG.length]
+        : pos === 'D'
+        ? fallbackD[fallbackIdx % fallbackD.length]
+        : fallbackF[fallbackIdx % fallbackF.length];
+    return { template: fb, substitutedFor: tpl?.fullName };
   };
 
-  // Resolve 3 defensive pairs so 4th forward line rotates with top D pair
+  const captainId = profile.captaincy?.captainId ?? null;
+  const alternateIds = [
+    profile.captaincy?.alternate1Id,
+    profile.captaincy?.alternate2Id,
+  ].filter((x): x is string => Boolean(x));
+
+  const getCaptainRole = (instanceId?: string): 'C' | 'A' | undefined => {
+    if (!instanceId) return undefined;
+    if (captainId === instanceId) return 'C';
+    if (alternateIds.includes(instanceId)) return 'A';
+    return undefined;
+  };
+
   const dPairs: Array<[ReturnType<typeof resolveSlot>, ReturnType<typeof resolveSlot>]> = [
     [resolveSlot(profile.lines[0]?.ld, 'LD', 0), resolveSlot(profile.lines[0]?.rd, 'RD', 1)],
     [resolveSlot(profile.lines[1]?.ld, 'LD', 2), resolveSlot(profile.lines[1]?.rd, 'RD', 3)],
@@ -226,6 +378,7 @@ export function buildMatchTeamFromUserProfile(profile: UserClubProfile): MatchTe
   let totalChemistry = 0;
   const ovrs: number[] = [];
   const centerFaceoffs: number[] = [];
+  const slotByInstanceId = new Map<string, MatchRosterSlot>();
 
   const builtLines = ([0, 1, 2, 3] as const).map((idx) => {
     const lf = profile.lines[idx];
@@ -246,7 +399,10 @@ export function buildMatchTeamFromUserProfile(profile: UserClubProfile): MatchTe
       assignedSlot: SlotCode
     ): MatchRosterSlot => {
       const eff = getEffectiveCardStats(raw.template, raw.instance);
-      const cb = chem.cardBonuses[raw.template.id] ?? 0;
+      const capRole = getCaptainRole(raw.instanceId);
+      const capBonus = capRole === 'C' ? 2 : capRole === 'A' ? 1 : 0;
+      const shakenPenalty = raw.isShaken ? -2 : 0;
+      const cb = Math.max(-2, (chem.cardBonuses[raw.template.id] ?? 0) + capBonus + shakenPenalty);
       if (idx < 3 || (assignedSlot !== 'LD' && assignedSlot !== 'RD')) {
         ovrs.push(eff.ovr);
       }
@@ -257,13 +413,21 @@ export function buildMatchTeamFromUserProfile(profile: UserClubProfile): MatchTe
         });
         centerFaceoffs.push(cSub.vha);
       }
-      return {
+      const slotObj: MatchRosterSlot = {
         assignedSlot,
         template: raw.template,
         instance: raw.instance,
+        instanceId: raw.instanceId,
         chemistryBonus: cb,
         ovr: eff.ovr,
+        captainRole: capRole,
+        isShaken: raw.isShaken,
+        substitutedFor: raw.substitutedFor,
       };
+      if (raw.instanceId && !slotByInstanceId.has(raw.instanceId)) {
+        slotByInstanceId.set(raw.instanceId, slotObj);
+      }
+      return slotObj;
     };
 
     return {
@@ -277,13 +441,80 @@ export function buildMatchTeamFromUserProfile(profile: UserClubProfile): MatchTe
     };
   }) as [MatchLineUnit, MatchLineUnit, MatchLineUnit, MatchLineUnit];
 
-  const goalieRaw = resolveSlot(
-    profile.starterGoalieId ?? profile.backupGoalieId,
-    'G',
-    0
+  const starterRaw = resolveSlot(profile.starterGoalieId, 'G', 0);
+  const backupRaw = resolveSlot(profile.backupGoalieId ?? profile.starterGoalieId, 'G', 1);
+
+  const makeGoalieSlot = (raw: ReturnType<typeof resolveSlot>): MatchRosterSlot => {
+    const eff = getEffectiveCardStats(raw.template, raw.instance);
+    return {
+      assignedSlot: 'G',
+      template: raw.template,
+      instance: raw.instance,
+      instanceId: raw.instanceId,
+      chemistryBonus: raw.isShaken ? -2 : 0,
+      ovr: eff.ovr,
+      isShaken: raw.isShaken,
+      substitutedFor: raw.substitutedFor,
+    };
+  };
+
+  const starterGoalie = makeGoalieSlot(starterRaw);
+  const backupGoalie = makeGoalieSlot(backupRaw);
+  ovrs.push(starterGoalie.ovr);
+
+  // Resolve Special Teams Units (falling back to regular lines if unset or unavailable)
+  const resolveList = (ids: Array<string | null | undefined>, fallback: MatchRosterSlot[]) => {
+    const out: MatchRosterSlot[] = [];
+    const seen = new Set<string>();
+    for (const id of ids) {
+      if (!id || seen.has(id)) continue;
+      const found = slotByInstanceId.get(id);
+      if (found) {
+        out.push(found);
+        seen.add(id);
+      }
+    }
+    for (const fb of fallback) {
+      if (out.length >= fallback.length) break;
+      const key = fb.instanceId ?? fb.template.id;
+      if (!seen.has(key)) {
+        out.push(fb);
+        seen.add(key);
+      }
+    }
+    return out;
+  };
+
+  const st = profile.specialTeams;
+  const l1 = builtLines[0];
+  const l2 = builtLines[1];
+  const l3 = builtLines[2];
+
+  const pp1 = resolveList(
+    st ? [st.pp1.f1, st.pp1.f2, st.pp1.f3, st.pp1.f4, st.pp1.d1] : [],
+    [l1.lw, l1.c, l1.rw, l2.lw, l1.ld]
   );
-  const goalieEff = getEffectiveCardStats(goalieRaw.template, goalieRaw.instance);
-  ovrs.push(goalieEff.ovr);
+  const pp2 = resolveList(
+    st ? [st.pp2.f1, st.pp2.f2, st.pp2.f3, st.pp2.f4, st.pp2.d1] : [],
+    [l2.c, l2.rw, l3.lw, l3.rw, l2.ld]
+  );
+  const pk1 = resolveList(
+    st ? [st.pk1.f1, st.pk1.f2, st.pk1.d1, st.pk1.d2] : [],
+    [l3.c, l3.lw, l1.rd, l2.rd]
+  );
+  const pk2 = resolveList(
+    st ? [st.pk2.f1, st.pk2.f2, st.pk2.d1, st.pk2.d2] : [],
+    [l2.c, l1.c, l3.ld, l3.rd]
+  );
+  const ot1 = resolveList(st ? [st.ot1.f1, st.ot1.f2, st.ot1.d1] : [], [l1.c, l1.rw, l1.ld]);
+  const ot2 = resolveList(st ? [st.ot2.f1, st.ot2.f2, st.ot2.d1] : [], [l2.c, l2.lw, l2.ld]);
+  const shootoutPickOrder = resolveList(st ? st.shootoutOrder : [], [
+    l1.lw,
+    l1.c,
+    l1.rw,
+    l2.lw,
+    l2.rw,
+  ]);
 
   const avgOvr = Math.round(ovrs.reduce((a, b) => a + b, 0) / Math.max(1, ovrs.length));
   const avgFaceoff = Math.round(
@@ -300,19 +531,22 @@ export function buildMatchTeamFromUserProfile(profile: UserClubProfile): MatchTe
     avgFaceoff,
     totalChemistry,
     lines: builtLines,
-    goalie: {
-      assignedSlot: 'G',
-      template: goalieRaw.template,
-      instance: goalieRaw.instance,
-      chemistryBonus: 0,
-      ovr: goalieEff.ovr,
-    },
+    goalie: starterGoalie,
+    starterGoalie,
+    backupGoalie,
+    activeGoalieRole: 'STARTER',
+    isGoaliePulled: false,
+    ppUnits: [pp1, pp2],
+    pkUnits: [pk1, pk2],
+    otUnits: [ot1, ot2],
+    shootoutPickOrder,
+    captainId,
+    alternateIds,
   };
 }
 
 /**
- * Sestaví AI soupeře z libovolného klubu Prime Ice League.
- * V režimu `targetOvr` jemně zkalibruje soupeře k úrovni hráčova týmu pro vyrovnanou exhibici.
+ * Sestaví AI soupeře z libovolného klubu Prime Ice League včetně 2. brankáře a speciálních formací.
  */
 export function buildMatchTeamFromClub(
   club: ClubTeam,
@@ -329,7 +563,6 @@ export function buildMatchTeamFromClub(
     .filter((p) => p.position === 'G')
     .sort((a, b) => b.baseOvr - a.baseOvr);
 
-  // Pick 4 best centers for C slots, rest on wings
   const remF = [...forwards];
   const popF = (preferSlot: 'C' | 'LW' | 'RW'): PlayerTemplate => {
     let bestIdx = 0;
@@ -358,7 +591,6 @@ export function buildMatchTeamFromClub(
       .filter(Boolean)
       .reduce((s, p) => s + p.baseOvr, 0) / 19;
 
-  // Optional level/tier adjustment for matched exhibition mode
   let virtualLevel = 1;
   let virtualPro = false;
   if (targetOvr !== undefined) {
@@ -372,7 +604,6 @@ export function buildMatchTeamFromClub(
   }
   const virtualInst = { level: virtualLevel, isPro: virtualPro };
 
-  // If targetOvr is lower than PIL club's stars (e.g. Bronze starter 76 OVR), pick depth roster cards first
   const scaleShift =
     targetOvr !== undefined && targetOvr < rawAvg - 1.5
       ? Math.max(-6, Math.round(targetOvr - rawAvg))
@@ -456,9 +687,33 @@ export function buildMatchTeamFromClub(
     };
   }) as [MatchLineUnit, MatchLineUnit, MatchLineUnit, MatchLineUnit];
 
-  const gTpl = adjustTpl(goalies[0]);
-  const gEff = getEffectiveCardStats(gTpl, virtualInst);
-  ovrs.push(gEff.ovr);
+  const g1Tpl = adjustTpl(goalies[0]);
+  const g2Tpl = adjustTpl(goalies[1] ?? goalies[0]);
+  const g1Eff = getEffectiveCardStats(g1Tpl, virtualInst);
+  const g2Eff = getEffectiveCardStats(g2Tpl, virtualInst);
+  ovrs.push(g1Eff.ovr);
+
+  const starterGoalie: MatchRosterSlot = {
+    assignedSlot: 'G',
+    template: g1Tpl,
+    instance: virtualInst,
+    chemistryBonus: 0,
+    ovr: g1Eff.ovr,
+  };
+  const backupGoalie: MatchRosterSlot = {
+    assignedSlot: 'G',
+    template: g2Tpl,
+    instance: virtualInst,
+    chemistryBonus: 0,
+    ovr: g2Eff.ovr,
+  };
+
+  const l1 = lines[0];
+  const l2 = lines[1];
+  const l3 = lines[2];
+  l1.c.captainRole = 'C';
+  l1.ld.captainRole = 'A';
+  l2.c.captainRole = 'A';
 
   return {
     name: club.fullName,
@@ -472,991 +727,37 @@ export function buildMatchTeamFromClub(
     ),
     totalChemistry,
     lines,
-    goalie: {
-      assignedSlot: 'G',
-      template: gTpl,
-      instance: virtualInst,
-      chemistryBonus: 0,
-      ovr: gEff.ovr,
-    },
+    goalie: starterGoalie,
+    starterGoalie,
+    backupGoalie,
+    activeGoalieRole: 'STARTER',
+    isGoaliePulled: false,
+    ppUnits: [
+      [l1.lw, l1.c, l1.rw, l2.lw, l1.ld],
+      [l2.c, l2.rw, l3.lw, l3.rw, l2.ld],
+    ],
+    pkUnits: [
+      [l3.c, l3.lw, l1.rd, l2.rd],
+      [l2.c, l1.c, l3.ld, l3.rd],
+    ],
+    otUnits: [
+      [l1.c, l1.rw, l1.ld],
+      [l2.c, l2.lw, l2.ld],
+    ],
+    shootoutPickOrder: [l1.lw, l1.c, l1.rw, l2.lw, l2.rw],
+    captainId: l1.c.template.id,
+    alternateIds: [l1.ld.template.id, l2.c.template.id],
   };
 }
 
 /**
- * Hlavní simulátor hokejového zápasu podle kompletní matematiky v `attribute_simulation_blueprint.md`.
+ * Sjednocený automatický simulátor: používá naprosto stejný LiveMatchController
+ * a klíčové momenty (1-karetní + 2-karetní komba) jako interaktivní 2D zápas.
  */
 export function simulateHockeyMatch(
   homeSetup: MatchTeamSetup,
-  awaySetup: MatchTeamSetup
+  awaySetup: MatchTeamSetup,
+  lengthMode: MatchLengthMode = 'STANDARD'
 ): MatchSimulationResult {
-  // Clone line energies so inputs remain pure
-  const home: MatchTeamSetup = {
-    ...homeSetup,
-    lines: homeSetup.lines.map((l) => ({ ...l, energy: 100 })) as MatchTeamSetup['lines'],
-  };
-  const away: MatchTeamSetup = {
-    ...awaySetup,
-    lines: awaySetup.lines.map((l) => ({ ...l, energy: 100 })) as MatchTeamSetup['lines'],
-  };
-
-  const homeStats = createEmptyBoxScore();
-  const awayStats = createEmptyBoxScore();
-  const events: MatchEventItem[] = [];
-  const playerStats: Record<string, PlayerMatchStatLine> = {};
-
-  const ensureStatLine = (slot: MatchRosterSlot, side: 'HOME' | 'AWAY'): PlayerMatchStatLine => {
-    const key = `${side}:${slot.template.id}`;
-    if (!playerStats[key]) {
-      playerStats[key] = {
-        playerId: slot.template.id,
-        fullName: slot.template.fullName,
-        teamSide: side,
-        position: slot.template.position,
-        slot: slot.assignedSlot,
-        goals: 0,
-        assists: 0,
-        shots: 0,
-        blocks: 0,
-        hits: 0,
-        faceoffsWon: 0,
-        faceoffsTaken: 0,
-        saves: 0,
-        shotsAgainst: 0,
-        reboundSaves: 0,
-      };
-    }
-    return playerStats[key];
-  };
-
-  // Pre-register all roster players
-  for (const [side, team] of [
-    ['HOME', home],
-    ['AWAY', away],
-  ] as const) {
-    ensureStatLine(team.goalie, side);
-    for (const l of team.lines) {
-      ensureStatLine(l.lw, side);
-      ensureStatLine(l.c, side);
-      ensureStatLine(l.rw, side);
-      ensureStatLine(l.ld, side);
-      ensureStatLine(l.rd, side);
-    }
-  }
-
-  let eventCounter = 1;
-  const pushEvent = (item: Omit<MatchEventItem, 'id' | 'homeScore' | 'awayScore'>) => {
-    events.push({
-      ...item,
-      id: `ev-${eventCounter++}`,
-      homeScore: homeStats.goals,
-      awayScore: awayStats.goals,
-    });
-  };
-
-  const getSkaterEff = (
-    slot: MatchRosterSlot,
-    energy: number,
-    isClutch: boolean
-  ): SkaterSubAttributes =>
-    getEffectiveSkaterSubAttributes(slot.template, slot.instance, {
-      assignedSlot: slot.assignedSlot,
-      chemistryBonus: slot.chemistryBonus,
-      energy,
-      isClutchMoment: isClutch,
-    });
-
-  const getGoalieEff = (slot: MatchRosterSlot, isClutch: boolean): GoalieSubAttributes =>
-    getEffectiveGoalieSubAttributes(slot.template, slot.instance, {
-      assignedSlot: 'G',
-      isClutchMoment: isClutch,
-    });
-
-  const pickActiveLine = (
-    team: MatchTeamSetup,
-    situation: 'EVEN' | 'PP' | 'PK' | 'CLUTCH'
-  ): MatchLineUnit => {
-    const baseWeights =
-      situation === 'PP' || situation === 'CLUTCH'
-        ? [0.54, 0.34, 0.09, 0.03]
-        : situation === 'PK'
-        ? [0.22, 0.24, 0.32, 0.22]
-        : [0.35, 0.29, 0.21, 0.15];
-
-    const weights = team.lines.map((l, idx) => {
-      const freshness = 0.45 + 0.55 * (l.energy / 100);
-      return baseWeights[idx] * freshness;
-    });
-    const total = weights.reduce((a, b) => a + b, 0);
-    let r = Math.random() * total;
-    for (let i = 0; i < 4; i++) {
-      r -= weights[i];
-      if (r <= 0) return team.lines[i];
-    }
-    return team.lines[0];
-  };
-
-  const updateEnergiesAfterShift = (
-    team: MatchTeamSetup,
-    activeLineNum: 1 | 2 | 3 | 4,
-    tempoCost = 9.5
-  ) => {
-    for (const line of team.lines) {
-      if (line.lineNumber === activeLineNum) {
-        const avgVyd =
-          (getEffectiveSkaterSubAttributes(line.lw.template, line.lw.instance).vyd +
-            getEffectiveSkaterSubAttributes(line.c.template, line.c.instance).vyd +
-            getEffectiveSkaterSubAttributes(line.rw.template, line.rw.instance).vyd) /
-          3;
-        const drain = tempoCost * (1.3 - 0.5 * ((avgVyd - 50) / 49));
-        line.energy = Math.max(22, line.energy - drain);
-      } else {
-        line.energy = Math.min(100, line.energy + 5.2);
-      }
-    }
-  };
-
-  let powerPlaySide: 'HOME' | 'AWAY' | null = null;
-  let powerPlayShiftsLeft = 0;
-  let nextFaceoffZone: 'NEUTRAL' | 'HOME_OFF' | 'AWAY_OFF' = 'NEUTRAL';
-
-  const runShift = (
-    period: 1 | 2 | 3 | 4,
-    clockSec: number,
-    is3v3 = false
-  ): boolean => {
-    const timeStr = formatClock(clockSec);
-    const isClose = Math.abs(homeStats.goals - awayStats.goals) <= 1;
-    const isClutch = is3v3 || (period === 3 && clockSec >= 1080 && isClose);
-
-    const homeSit =
-      powerPlaySide === 'HOME'
-        ? 'PP'
-        : powerPlaySide === 'AWAY'
-        ? 'PK'
-        : isClutch
-        ? 'CLUTCH'
-        : 'EVEN';
-    const awaySit =
-      powerPlaySide === 'AWAY'
-        ? 'PP'
-        : powerPlaySide === 'HOME'
-        ? 'PK'
-        : isClutch
-        ? 'CLUTCH'
-        : 'EVEN';
-
-    const hLine = pickActiveLine(home, homeSit);
-    const aLine = pickActiveLine(away, awaySit);
-
-    if (powerPlayShiftsLeft > 0) {
-      powerPlayShiftsLeft -= 1;
-      if (powerPlayShiftsLeft === 0) {
-        // Keep powerPlaySide active for this shift, clear at end
-      }
-    }
-
-    // 1. FACEOFF (VHA + SÍL + Hand L/R bonus)
-    const dotSide: 'L' | 'R' | 'C' =
-      nextFaceoffZone === 'NEUTRAL' ? 'C' : Math.random() < 0.5 ? 'L' : 'R';
-    const hCenterEff = getSkaterEff(hLine.c, hLine.energy, isClutch);
-    const aCenterEff = getSkaterEff(aLine.c, aLine.energy, isClutch);
-
-    const hHandBonus = dotSide !== 'C' && hLine.c.template.hand === dotSide ? 2.5 : 0;
-    const aHandBonus = dotSide !== 'C' && aLine.c.template.hand === dotSide ? 2.5 : 0;
-
-    const hFoVal = 0.85 * hCenterEff.vha + 0.15 * hCenterEff.sil + hHandBonus;
-    const aFoVal = 0.85 * aCenterEff.vha + 0.15 * aCenterEff.sil + aHandBonus;
-
-    const foDuel = resolveLogisticDuel(hFoVal, aFoVal, 0.055, 0, hCenterEff.kon);
-    const homeWonFo = foDuel.success;
-
-    homeStats.faceoffsTotal += 1;
-    awayStats.faceoffsTotal += 1;
-    ensureStatLine(hLine.c, 'HOME').faceoffsTaken += 1;
-    ensureStatLine(aLine.c, 'AWAY').faceoffsTaken += 1;
-
-    if (homeWonFo) {
-      homeStats.faceoffsWon += 1;
-      ensureStatLine(hLine.c, 'HOME').faceoffsWon += 1;
-    } else {
-      awayStats.faceoffsWon += 1;
-      ensureStatLine(aLine.c, 'AWAY').faceoffsWon += 1;
-    }
-
-    let attSide: 'HOME' | 'AWAY' = homeWonFo ? 'HOME' : 'AWAY';
-    let wonOffZoneFaceoff =
-      (attSide === 'HOME' && nextFaceoffZone === 'HOME_OFF') ||
-      (attSide === 'AWAY' && nextFaceoffZone === 'AWAY_OFF');
-
-    // Log notable offensive-zone or clutch faceoff wins occasionally
-    if (wonOffZoneFaceoff && Math.abs(foDuel.margin) >= 8.5 && Math.random() < 0.22) {
-      const winC = attSide === 'HOME' ? hLine.c : aLine.c;
-      const loseC = attSide === 'HOME' ? aLine.c : hLine.c;
-      const winVha = Math.round(attSide === 'HOME' ? hCenterEff.vha : aCenterEff.vha);
-      const loseVha = Math.round(attSide === 'HOME' ? aCenterEff.vha : hCenterEff.vha);
-      pushEvent({
-        period,
-        timeStr,
-        teamSide: attSide,
-        kind: 'FACEOFF',
-        isClutch,
-        headline: `${winC.template.lastName} čistě ovládl buly v útočném pásmu`,
-        detail: `Přehrál ${loseC.template.lastName} (${dotSide === 'L' ? 'levý' : 'pravý'} kruh) a připravil okamžitý tlak.`,
-        duelBadge: `VHA ${winVha} vs ${loseVha}`,
-      });
-    }
-
-    nextFaceoffZone = 'NEUTRAL';
-
-    // Helper to access attacking and defending units dynamically
-    const getContext = (side: 'HOME' | 'AWAY') => {
-      const isHome = side === 'HOME';
-      const attTeam = isHome ? home : away;
-      const defTeam = isHome ? away : home;
-      const attLine = isHome ? hLine : aLine;
-      const defLine = isHome ? aLine : hLine;
-      const attStats = isHome ? homeStats : awayStats;
-      const defStats = isHome ? awayStats : homeStats;
-      const isPP = powerPlaySide === side;
-      return { attTeam, defTeam, attLine, defLine, attStats, defStats, isPP };
-    };
-
-    let isQuickFaceoffPlay = wonOffZoneFaceoff && Math.abs(foDuel.margin) >= 6.5;
-    let isCounterBreakaway = false;
-
-    // 2. TRANSITION & FORECHECK (unless immediate offensive-zone faceoff shot)
-    if (!isQuickFaceoffPlay) {
-      const ctx = getContext(attSide);
-      const d1 = Math.random() < 0.5 ? ctx.attLine.ld : ctx.attLine.rd;
-      const d1Eff = getSkaterEff(d1, ctx.attLine.energy, isClutch);
-      const gAttEff = getGoalieEff(ctx.attTeam.goalie, isClutch);
-
-      const forechecker = [ctx.defLine.lw, ctx.defLine.c, ctx.defLine.rw][
-        Math.floor(Math.random() * 3)
-      ];
-      const foreEff = getSkaterEff(forechecker, ctx.defLine.energy, isClutch);
-
-      const breakoutVal =
-        0.52 * d1Eff.roz +
-        0.24 * d1Eff.agi +
-        0.14 * d1Eff.odv +
-        0.1 * gAttEff.hul +
-        (ctx.isPP ? 6 : 0);
-      const forecheckVal = 0.46 * foreEff.for + 0.3 * foreEff.zry + 0.24 * foreEff.hit;
-
-      const transDuel = resolveLogisticDuel(breakoutVal, forecheckVal, 0.075, 0.35, d1Eff.kon);
-
-      if (!transDuel.success) {
-        // Turnover on forecheck! Switch attacking side -> quick counter / rush!
-        if (foreEff.hit >= 81 && Math.random() < 0.45) {
-          ctx.defStats.hits += 1;
-          ensureStatLine(forechecker, attSide === 'HOME' ? 'AWAY' : 'HOME').hits += 1;
-          if (Math.random() < 0.16) {
-            pushEvent({
-              period,
-              timeStr,
-              teamSide: attSide === 'HOME' ? 'AWAY' : 'HOME',
-              kind: 'HIT',
-              headline: `Drtivý forčeking! ${forechecker.template.lastName} odstavil ${d1.template.lastName}`,
-              detail: `Tvrdý hit za brankou vynutil ztrátu puku v nebezpečném prostoru.`,
-              duelBadge: `HIT ${Math.round(foreEff.hit)} vs ROV ${Math.round(d1Eff.rov)}`,
-            });
-          }
-        }
-        attSide = attSide === 'HOME' ? 'AWAY' : 'HOME';
-        isCounterBreakaway = Math.random() < (is3v3 ? 0.65 : 0.42);
-      }
-    }
-
-    const { attTeam, defTeam, attLine, defLine, attStats, defStats, isPP } =
-      getContext(attSide);
-    const defSide: 'HOME' | 'AWAY' = attSide === 'HOME' ? 'AWAY' : 'HOME';
-
-    const fSlots = [attLine.lw, attLine.c, attLine.rw];
-    const dSlots = [attLine.ld, attLine.rd];
-    const defDSlots = [defLine.ld, defLine.rd];
-
-    const fEffs = fSlots.map((s) => getSkaterEff(s, attLine.energy, isClutch));
-    const dEffs = dSlots.map((s) => getSkaterEff(s, attLine.energy, isClutch));
-    const defDEffs = defDSlots.map((s) => getSkaterEff(s, defLine.energy, isClutch));
-    const goalieEff = getGoalieEff(defTeam.goalie, isClutch);
-
-    // Check for Discipline / 2-min Penalty during zone entry (when not already on PP or 3v3)
-    if (!powerPlaySide && !is3v3) {
-      const carrierIdx = Math.floor(Math.random() * 3);
-      const carrier = fSlots[carrierIdx];
-      const carrierEff = fEffs[carrierIdx];
-      const defIdx = Math.floor(Math.random() * 2);
-      const defender = defDSlots[defIdx];
-      const defenderEff = defDEffs[defIdx];
-
-      const speedPressure = Math.max(0, (carrierEff.zry + carrierEff.kli) / 2 - (defenderEff.agi + defenderEff.vyp) / 2);
-      const indisciplineFactor = 1.45 - 0.95 * ((defenderEff.dis - 50) / 49);
-      const foulProb = Math.min(0.14, Math.max(0.015, (0.048 + speedPressure * 0.0025) * indisciplineFactor));
-
-      if (Math.random() < foulProb) {
-        powerPlaySide = attSide;
-        powerPlayShiftsLeft = 4; // ~2 minutes of game time
-        attStats.powerPlays += 1;
-        defStats.penaltyMinutes += 2;
-        nextFaceoffZone = attSide === 'HOME' ? 'HOME_OFF' : 'AWAY_OFF';
-
-        const foulReason =
-          defenderEff.hit > defenderEff.vyp ? 'Nedovolené bránění / vražení' : 'Hákování / podrážení holí';
-        pushEvent({
-          period,
-          timeStr,
-          teamSide: defSide,
-          kind: 'PENALTY',
-          headline: `Vyloučení 2 min: ${defender.template.fullName} (${defTeam.shortCode})`,
-          detail: `${foulReason} na unikajícího ${carrier.template.lastName}. Přesilovka 5 na 4 pro ${attTeam.shortCode}!`,
-          duelBadge: `DIS ${Math.round(defenderEff.dis)} vs KLI ${Math.round(carrierEff.kli)}`,
-        });
-
-        updateEnergiesAfterShift(home, hLine.lineNumber, 10);
-        updateEnergiesAfterShift(away, aLine.lineNumber, 10);
-        return false;
-      }
-    }
-
-    // Check whether shift produces an offensive play (~78% even strength, ~90% PP / 3v3)
-    const chanceGeneratedProb = isPP || is3v3 ? 0.9 : isQuickFaceoffPlay ? 0.95 : 0.78;
-    if (Math.random() > chanceGeneratedProb) {
-      if (powerPlayShiftsLeft === 0) powerPlaySide = null;
-      updateEnergiesAfterShift(home, hLine.lineNumber);
-      updateEnergiesAfterShift(away, aLine.lineNumber);
-      return false;
-    }
-
-    // 3. SELECT PLAY TYPE BY ROLES ON ICE
-    type PlayKind = 'CROSS_PASS' | 'SLOT_WRIST' | 'POINT_BOMB' | 'BREAKAWAY' | 'FACEOFF_SNAP';
-    let playKind: PlayKind = 'SLOT_WRIST';
-
-    if (isQuickFaceoffPlay) {
-      playKind = 'FACEOFF_SNAP';
-    } else if (isCounterBreakaway) {
-      // Rush race: RYC + ZRY vs defender RYC + POZ
-      const rusherIdx = fEffs[0].ryc >= fEffs[2].ryc ? 0 : 2;
-      const rusherEff = fEffs[rusherIdx];
-      const chaserEff = defDEffs[0].ryc >= defDEffs[1].ryc ? defDEffs[0] : defDEffs[1];
-      const breakDuel = resolveLogisticDuel(
-        0.55 * rusherEff.ryc + 0.45 * rusherEff.zry,
-        0.55 * chaserEff.ryc + 0.45 * chaserEff.poz,
-        0.075,
-        -0.35,
-        rusherEff.kon
-      );
-      playKind = breakDuel.success ? 'BREAKAWAY' : 'SLOT_WRIST';
-    } else {
-      const hasPlaymaker = fSlots.some((s) => s.template.role === 'PLAYMAKER');
-      const hasSniper = fSlots.some((s) => s.template.role === 'SNIPER');
-      const hasPowerFwd = fSlots.some((s) => s.template.role === 'POWER_FORWARD');
-      const hasOffDef = dSlots.some((s) => s.template.role === 'OFFENSIVE_D');
-
-      const wCross = 28 + (hasPlaymaker ? 14 : 0) + (hasSniper ? 10 : 0) + (isPP ? 14 : 0);
-      const wWrist = 32 + (hasSniper ? 12 : 0) + (is3v3 ? 18 : 0);
-      const wPoint = is3v3 ? 10 : 26 + (hasOffDef ? 16 : 0) + (hasPowerFwd ? 16 : 0) + (isPP ? 8 : 0);
-
-      const roll = Math.random() * (wCross + wWrist + wPoint);
-      if (roll < wCross) playKind = 'CROSS_PASS';
-      else if (roll < wCross + wWrist) playKind = 'SLOT_WRIST';
-      else playKind = 'POINT_BOMB';
-    }
-
-    // Pick shooter, passer, and net-front screener/tipper intelligently
-    const pickBestForwardIdx = (scoreFn: (s: SkaterSubAttributes) => number, excludeIdx = -1) => {
-      let best = excludeIdx === 0 ? 1 : 0;
-      let bestVal = -999;
-      for (let i = 0; i < 3; i++) {
-        if (i === excludeIdx) continue;
-        const v = scoreFn(fEffs[i]) + Math.random() * 6;
-        if (v > bestVal) {
-          bestVal = v;
-          best = i;
-        }
-      }
-      return best;
-    };
-
-    let shooter: MatchRosterSlot;
-    let shooterEff: SkaterSubAttributes;
-    let primaryAssist: MatchRosterSlot | null = null;
-    let secondaryAssist: MatchRosterSlot | null = null;
-
-    const defBlockerIdx = defDEffs[0].blk >= defDEffs[1].blk ? 0 : 1;
-    const defBlocker = defDSlots[defBlockerIdx];
-    const defBlockerEff = defDEffs[defBlockerIdx];
-
-    if (playKind === 'POINT_BOMB') {
-      const pointIdx = dEffs[0].nap + Math.random() * 5 >= dEffs[1].nap ? 0 : 1;
-      shooter = dSlots[pointIdx];
-      shooterEff = dEffs[pointIdx];
-      const passerIdx = pickBestForwardIdx((s) => s.pas);
-      primaryAssist = fSlots[passerIdx];
-      secondaryAssist = dSlots[1 - pointIdx];
-    } else if (playKind === 'CROSS_PASS') {
-      const passerIdx = pickBestForwardIdx((s) => s.pas * 0.7 + s.kli * 0.3);
-      const shooterIdx = pickBestForwardIdx((s) => s.nap * 0.6 + s.vyb * 0.4, passerIdx);
-      shooter = fSlots[shooterIdx];
-      shooterEff = fEffs[shooterIdx];
-      primaryAssist = fSlots[passerIdx];
-      secondaryAssist = dSlots[0];
-
-      // Defender can intercept cross-ice pass (POZ + VYP vs PAS + VÝB)
-      const passerEff = fEffs[passerIdx];
-      const passDuel = resolveLogisticDuel(
-        0.6 * passerEff.pas + 0.4 * shooterEff.vyb + (isPP ? 5 : 0),
-        0.6 * defBlockerEff.poz + 0.4 * defBlockerEff.vyp,
-        0.075,
-        0.45,
-        passerEff.kon
-      );
-      if (!passDuel.success) {
-        if (powerPlayShiftsLeft === 0) powerPlaySide = null;
-        updateEnergiesAfterShift(home, hLine.lineNumber);
-        updateEnergiesAfterShift(away, aLine.lineNumber);
-        return false;
-      }
-    } else if (playKind === 'FACEOFF_SNAP') {
-      // Center wins faceoff cleanly back to winger sniper or offensive D
-      const wingIdx = fEffs[0].zap >= fEffs[2].zap ? 0 : 2;
-      shooter = fSlots[wingIdx];
-      shooterEff = fEffs[wingIdx];
-      primaryAssist = attLine.c;
-    } else if (playKind === 'BREAKAWAY') {
-      const rushIdx = pickBestForwardIdx((s) => s.ryc * 0.5 + s.kli * 0.5);
-      shooter = fSlots[rushIdx];
-      shooterEff = fEffs[rushIdx];
-      primaryAssist = dEffs[0].roz >= dEffs[1].roz ? dSlots[0] : dSlots[1];
-    } else {
-      // SLOT_WRIST: 1v1 creation (KLI + AGI + ROV vs VYP + AGI + HIT)
-      const sIdx = pickBestForwardIdx((s) => s.zap * 0.55 + s.kli * 0.45);
-      shooter = fSlots[sIdx];
-      shooterEff = fEffs[sIdx];
-      const pIdx = pickBestForwardIdx((s) => s.pas, sIdx);
-      primaryAssist = fSlots[pIdx];
-
-      const dekeDuel = resolveLogisticDuel(
-        0.45 * shooterEff.kli + 0.35 * shooterEff.agi + 0.2 * shooterEff.rov + (isPP ? 4 : 0),
-        0.45 * defBlockerEff.vyp + 0.3 * defBlockerEff.agi + 0.25 * defBlockerEff.hit,
-        0.075,
-        0.55,
-        shooterEff.kon
-      );
-      if (!dekeDuel.success) {
-        if (defBlockerEff.hit > defBlockerEff.vyp && Math.random() < 0.5) {
-          defStats.hits += 1;
-          ensureStatLine(defBlocker, defSide).hits += 1;
-        }
-        if (powerPlayShiftsLeft === 0) powerPlaySide = null;
-        updateEnergiesAfterShift(home, hLine.lineNumber);
-        updateEnergiesAfterShift(away, aLine.lineNumber);
-        return false;
-      }
-    }
-
-    // 4. SHOT BLOCK CHECK (Defender BLK vs Shot Release, skipped on clean 1-on-0 breakaway)
-    if (playKind !== 'BREAKAWAY') {
-      const releaseVal =
-        playKind === 'POINT_BOMB'
-          ? 0.6 * shooterEff.nap + 0.4 * shooterEff.pas
-          : 0.55 * shooterEff.zap + 0.45 * shooterEff.zry;
-      const blockBeta = isPP ? -1.75 : playKind === 'POINT_BOMB' ? -1.15 : -1.45;
-      const blockDuel = resolveLogisticDuel(
-        defBlockerEff.blk,
-        releaseVal,
-        0.065,
-        blockBeta,
-        defBlockerEff.kon
-      );
-
-      if (blockDuel.success) {
-        defStats.blockedShots += 1;
-        ensureStatLine(defBlocker, defSide).blocks += 1;
-        if (defBlockerEff.blk >= 84 && Math.random() < 0.18) {
-          pushEvent({
-            period,
-            timeStr,
-            teamSide: defSide,
-            kind: 'BLOCK',
-            headline: `Obětavý blok! ${defBlocker.template.lastName} lehl do střely ${shooter.template.lastName}`,
-            detail: `Zastavil nebezpečný pokus tělem ještě před brankovištěm.`,
-            duelBadge: `BLK ${Math.round(defBlockerEff.blk)}`,
-          });
-        }
-        if (powerPlayShiftsLeft === 0) powerPlaySide = null;
-        updateEnergiesAfterShift(home, hLine.lineNumber);
-        updateEnergiesAfterShift(away, aLine.lineNumber);
-        return false;
-      }
-    }
-
-    // Shot reaches the net! Record SOG
-    attStats.shots += 1;
-    ensureStatLine(defTeam.goalie, defSide).shotsAgainst += 1;
-
-    // 5. NET-FRONT BATTLE: SCREEN & DEFLECTION (TEČ + SÍL vs SÍL + HIT/POZ)
-    let wasDeflected = false;
-    let screenPenalty = 0;
-    const netFrontIdx = pickBestForwardIdx(
-      (s) => s.tec * 0.55 + s.sil * 0.45,
-      shooter.template.position === 'F' ? fSlots.indexOf(shooter) : -1
-    );
-    const netFrontFwd = fSlots[netFrontIdx];
-    const netFrontEff = fEffs[netFrontIdx];
-    const creaseDefIdx = defDEffs[0].sil >= defDEffs[1].sil ? 0 : 1;
-    const creaseDef = defDSlots[creaseDefIdx];
-    const creaseDefEff = defDEffs[creaseDefIdx];
-
-    if (playKind === 'POINT_BOMB' || (playKind === 'SLOT_WRIST' && isPP)) {
-      const aScreen = 0.65 * netFrontEff.sil + 0.35 * netFrontEff.rov + (isPP ? 4 : 0);
-      const dScreen = 0.65 * creaseDefEff.sil + 0.35 * creaseDefEff.hit;
-      const screenDuel = resolveLogisticDuel(aScreen, dScreen, 0.075, 0.0, netFrontEff.kon);
-
-      if (screenDuel.success) {
-        // Attacker holds the crease! Apply screen penalty vs goalie CLO & attempt deflection (TEČ)
-        screenPenalty = Math.max(0, aScreen - goalieEff.clo) * 0.45;
-
-        if (playKind === 'POINT_BOMB') {
-          const tipDuel = resolveLogisticDuel(
-            0.7 * netFrontEff.tec + 0.3 * netFrontEff.vyb,
-            0.6 * creaseDefEff.poz + 0.4 * creaseDefEff.vyp,
-            0.07,
-            -1.1,
-            netFrontEff.kon
-          );
-          if (tipDuel.success) {
-            wasDeflected = true;
-            attStats.deflections += 1;
-            // The tipping player becomes the official shooter on goal; point shooter gets primary assist!
-            secondaryAssist = primaryAssist;
-            primaryAssist = shooter;
-            shooter = netFrontFwd;
-            shooterEff = netFrontEff;
-          }
-        }
-      }
-    }
-
-    ensureStatLine(shooter, attSide).shots += 1;
-
-    // 6. GOALIE SAVE EVALUATION
-    let shotAttack = 80;
-    let goalieDefense = 80;
-    let shotK = 0.07;
-    let shotBeta = -1.85;
-    let method: GoalMethod = 'WRIST';
-    let badgeText = '';
-
-    if (wasDeflected) {
-      method = 'DEFLECTION';
-      shotAttack = 0.72 * shooterEff.tec + 0.28 * shooterEff.vyb;
-      goalieDefense = 0.55 * goalieEff.rte + 0.3 * goalieEff.bet + 0.15 * goalieEff.clo;
-      shotK = 0.075;
-      shotBeta = -1.85;
-      badgeText = `TEČ ${Math.round(shooterEff.tec)} vs RTE ${Math.round(goalieEff.rte)}`;
-    } else if (playKind === 'BREAKAWAY') {
-      method = 'BREAKAWAY';
-      shotAttack = 0.55 * shooterEff.kli + 0.45 * shooterEff.zap;
-      goalieDefense = 0.5 * goalieEff.uni + 0.25 * goalieEff.hpk + 0.25 * goalieEff.lap;
-      shotK = 0.075;
-      shotBeta = -2.05;
-      badgeText = `KLI ${Math.round(shooterEff.kli)} vs ÚNI ${Math.round(goalieEff.uni)}`;
-    } else if (playKind === 'CROSS_PASS') {
-      method = 'ONE_TIMER';
-      shotAttack = 0.65 * shooterEff.nap + 0.35 * shooterEff.vyb;
-      goalieDefense = 0.45 * goalieEff.pres + 0.3 * goalieEff.lap + 0.25 * goalieEff.vyr;
-      shotK = 0.075;
-      shotBeta = isPP ? -1.98 : -2.28;
-      badgeText = `NÁP ${Math.round(shooterEff.nap)} vs PŘES ${Math.round(goalieEff.pres)}`;
-    } else if (playKind === 'FACEOFF_SNAP') {
-      method = 'FACEOFF_PLAY';
-      shotAttack = 0.65 * shooterEff.zap + 0.35 * shooterEff.nap;
-      goalieDefense = 0.45 * goalieEff.lap + 0.3 * goalieEff.uhl + 0.25 * goalieEff.clo - screenPenalty;
-      shotK = 0.07;
-      shotBeta = -2.48;
-      badgeText = `ZÁP ${Math.round(shooterEff.zap)} po buly`;
-    } else if (playKind === 'POINT_BOMB') {
-      method = 'POINT_BOMB';
-      shotAttack = 0.8 * shooterEff.nap + 0.2 * shooterEff.pas;
-      goalieDefense =
-        0.5 * goalieEff.uhl + 0.25 * goalieEff.vyr + 0.25 * goalieEff.bet - screenPenalty;
-      shotK = 0.065;
-      shotBeta = screenPenalty > 0 ? -3.05 : -3.65;
-      badgeText =
-        screenPenalty > 0
-          ? `NÁP ${Math.round(shooterEff.nap)} + Clona vs CLO ${Math.round(goalieEff.clo)}`
-          : `NÁP ${Math.round(shooterEff.nap)} vs ÚHL ${Math.round(goalieEff.uhl)}`;
-    } else {
-      method = 'WRIST';
-      shotAttack = 0.7 * shooterEff.zap + 0.3 * shooterEff.vyb;
-      goalieDefense =
-        0.4 * goalieEff.uhl + 0.35 * goalieEff.lap + 0.25 * goalieEff.bet - screenPenalty;
-      shotK = 0.07;
-      shotBeta = -2.78;
-      badgeText = `ZÁP ${Math.round(shooterEff.zap)} vs LAP ${Math.round(goalieEff.lap)}`;
-    }
-
-    const saveTest = resolveLogisticDuel(
-      shotAttack,
-      goalieDefense,
-      shotK,
-      shotBeta,
-      shooterEff.kon
-    );
-
-    const registerGoal = (
-      scorer: MatchRosterSlot,
-      a1: MatchRosterSlot | null,
-      a2: MatchRosterSlot | null,
-      gMethod: GoalMethod,
-      duelChip: string,
-      headlineText: string,
-      detailText: string
-    ): boolean => {
-      attStats.goals += 1;
-      const pIdx = period <= 3 ? period - 1 : 3;
-      attStats.periodGoals[pIdx] += 1;
-      if (isPP) attStats.powerPlayGoals += 1;
-      if (gMethod === 'DEFLECTION') attStats.deflectionGoals += 1;
-      if (gMethod === 'REBOUND') attStats.reboundGoals += 1;
-
-      ensureStatLine(scorer, attSide).goals += 1;
-      if (a1 && a1.template.id !== scorer.template.id) {
-        ensureStatLine(a1, attSide).assists += 1;
-      }
-      if (
-        a2 &&
-        a2.template.id !== scorer.template.id &&
-        (!a1 || a2.template.id !== a1.template.id)
-      ) {
-        ensureStatLine(a2, attSide).assists += 1;
-      }
-
-      pushEvent({
-        period,
-        timeStr,
-        teamSide: attSide,
-        kind: 'GOAL',
-        goalMethod: gMethod,
-        isPowerPlay: isPP,
-        isClutch,
-        headline: headlineText,
-        detail: detailText,
-        duelBadge: duelChip,
-      });
-
-      // Minor penalty ends on a 5v4 Power Play goal!
-      if (isPP) {
-        powerPlaySide = null;
-        powerPlayShiftsLeft = 0;
-      }
-      nextFaceoffZone = 'NEUTRAL';
-      updateEnergiesAfterShift(home, hLine.lineNumber);
-      updateEnergiesAfterShift(away, aLine.lineNumber);
-      return true;
-    };
-
-    if (saveTest.success) {
-      // Direct GOAL!
-      const assistLabel = primaryAssist
-        ? secondaryAssist && secondaryAssist.template.id !== primaryAssist.template.id
-          ? `Asistence: ${primaryAssist.template.lastName}, ${secondaryAssist.template.lastName}.`
-          : `Asistence: ${primaryAssist.template.lastName}.`
-        : 'Bez asistence.';
-
-      const methodHeadline: Record<GoalMethod, string> = {
-        DEFLECTION: `GÓL Z TEČE! ${shooter.template.fullName} tečoval dělovku od modré!`,
-        ONE_TIMER: `GÓL Z PRVNÍ! ${shooter.template.fullName} propálil přesouvajícího se gólmana!`,
-        BREAKAWAY: `GÓL Z ÚNIKU! ${shooter.template.fullName} vykoupal brankáře v samostatném brejku!`,
-        POINT_BOMB: `BOMBA OD MODRÉ! ${shooter.template.fullName} trefil přesně k tyči!`,
-        FACEOFF_PLAY: `GÓL HNED PO BULY! ${shooter.template.fullName} zakončil bleskový signál!`,
-        WRIST: `GÓL! ${shooter.template.fullName} zavěsil švihem z mezikruží!`,
-        REBOUND: `GÓL Z DORÁŽKY! ${shooter.template.fullName}!`,
-        SHOOTOUT: `Rozhodující nájezd: ${shooter.template.fullName}!`,
-      };
-
-      return registerGoal(
-        shooter,
-        primaryAssist,
-        secondaryAssist,
-        method,
-        badgeText,
-        methodHeadline[method],
-        `${isPP ? 'Využitá přesilovka! ' : ''}${assistLabel}`
-      );
-    }
-
-    // Goalie made the initial save!
-    ensureStatLine(defTeam.goalie, defSide).saves += 1;
-
-    // 7. REBOUND & CREASE CONTROL CHAIN (TLU -> SMĚ -> Race -> DOR vs DRU + ZÁK)
-    const freezeDefense = 0.55 * goalieEff.tlu + 0.45 * goalieEff.lap;
-    const shotPowerForRebound =
-      0.7 * (playKind === 'POINT_BOMB' || playKind === 'CROSS_PASS' ? shooterEff.nap : shooterEff.zap) +
-      0.3 * (75 + screenPenalty);
-
-    const freezeDuel = resolveLogisticDuel(
-      freezeDefense,
-      shotPowerForRebound,
-      0.065,
-      0.2,
-      goalieEff.odl
-    );
-
-    if (freezeDuel.success) {
-      // Goalie freezes the puck cleanly -> offensive zone faceoff next shift!
-      nextFaceoffZone = attSide === 'HOME' ? 'HOME_OFF' : 'AWAY_OFF';
-      if (shotAttack >= 86 && Math.random() < 0.25) {
-        pushEvent({
-          period,
-          timeStr,
-          teamSide: defSide,
-          kind: 'SAVE',
-          isClutch,
-          headline: `Jistá lapačka! ${defTeam.goalie.template.lastName} ukryl střelu ${shooter.template.lastName}`,
-          detail: `Nepovolil žádnou dorážku a přerušil tlak soupeře.`,
-          duelBadge: `LAP ${Math.round(goalieEff.lap)} · TLU ${Math.round(goalieEff.tlu)}`,
-        });
-      }
-    } else {
-      // Puck rebounds! Check goalie SMĚ (safe corner redirection vs dangerous slot rebound)
-      const cornerRedirect = resolveLogisticDuel(goalieEff.sme, 79, 0.065, 0.15, goalieEff.odl);
-      if (!cornerRedirect.success) {
-        // DANGEROUS REBOUND IN THE CREASE!
-        const crasherIdx = pickBestForwardIdx((s) => s.dor * 0.45 + s.vyb * 0.35 + s.sil * 0.2);
-        const crasher = fSlots[crasherIdx];
-        const crasherEff = fEffs[crasherIdx];
-
-        const raceAttack =
-          0.45 * crasherEff.vyb + 0.35 * crasherEff.zry + 0.2 * crasherEff.sil + (isPP ? 4 : 0);
-        const raceDefense =
-          0.45 * creaseDefEff.poz + 0.35 * creaseDefEff.sil + 0.2 * creaseDefEff.vyp;
-
-        const reboundRace = resolveLogisticDuel(
-          raceAttack,
-          raceDefense,
-          0.075,
-          -0.25,
-          crasherEff.kon
-        );
-
-        if (reboundRace.success) {
-          // Attacker gets to the loose puck first -> REBOUND SHOT!
-          attStats.reboundChances += 1;
-          attStats.shots += 1;
-          ensureStatLine(crasher, attSide).shots += 1;
-          ensureStatLine(defTeam.goalie, defSide).shotsAgainst += 1;
-
-          const dorAttack = 0.75 * crasherEff.dor + 0.25 * crasherEff.kli;
-          const druDefense =
-            0.6 * goalieEff.dru + 0.25 * goalieEff.zak + 0.15 * goalieEff.bet;
-
-          const reboundShot = resolveLogisticDuel(
-            dorAttack,
-            druDefense,
-            0.08,
-            -1.52,
-            crasherEff.kon
-          );
-
-          if (reboundShot.success) {
-            return registerGoal(
-              crasher,
-              shooter,
-              primaryAssist,
-              'REBOUND',
-              `DOR ${Math.round(crasherEff.dor)} vs DRU ${Math.round(goalieEff.dru)}`,
-              `GÓL Z DORÁŽKY! ${crasher.template.fullName} uklidil vyražený puk!`,
-              `Vyhrál souboj před brankovištěm proti ${creaseDef.template.lastName} po střele ${shooter.template.lastName}.`
-            );
-          } else {
-            ensureStatLine(defTeam.goalie, defSide).saves += 1;
-            ensureStatLine(defTeam.goalie, defSide).reboundSaves += 1;
-            nextFaceoffZone = attSide === 'HOME' ? 'HOME_OFF' : 'AWAY_OFF';
-            pushEvent({
-              period,
-              timeStr,
-              teamSide: defSide,
-              kind: 'REBOUND_SAVE',
-              isClutch,
-              headline: `ZÁZRAČNÝ DRUHÝ ZÁKROK! ${defTeam.goalie.template.fullName} vychytal dorážku!`,
-              detail: `V pádu vytáhl beton proti dorážejícímu ${crasher.template.lastName}!`,
-              duelBadge: `DRU ${Math.round(goalieEff.dru)} vs DOR ${Math.round(crasherEff.dor)}`,
-            });
-          }
-        }
-      }
-    }
-
-    if (powerPlayShiftsLeft === 0) powerPlaySide = null;
-    updateEnergiesAfterShift(home, hLine.lineNumber);
-    updateEnergiesAfterShift(away, aLine.lineNumber);
-    return false;
-  };
-
-  // Simulate 3 regulation periods (40 shifts per period = 120 possessions ~ realistic NHL pace)
-  const SHIFTS_PER_PERIOD = 40;
-  for (const period of [1, 2, 3] as const) {
-    for (let s = 0; s < SHIFTS_PER_PERIOD; s++) {
-      const baseSec = (s / SHIFTS_PER_PERIOD) * 1170 + 8 + Math.random() * 20;
-      runShift(period, baseSec, false);
-    }
-    // Intermission energy recovery
-    for (const l of home.lines) l.energy = Math.min(100, l.energy + 20);
-    for (const l of away.lines) l.energy = Math.min(100, l.energy + 20);
-
-    pushEvent({
-      period,
-      timeStr: '20:00',
-      teamSide: homeStats.goals >= awayStats.goals ? 'HOME' : 'AWAY',
-      kind: 'PERIOD_END',
-      headline: `Konec ${period}. třetiny — stav ${homeStats.goals}:${awayStats.goals}`,
-      detail: `Střely na bránu ${homeStats.shots}:${awayStats.shots} · Buly ${homeStats.faceoffsWon}:${awayStats.faceoffsWon}`,
-    });
-  }
-
-  let wentToOvertime = false;
-  let wentToShootout = false;
-
-  // 3-on-3 Overtime (sudden death, up to 6 open-ice shifts)
-  if (homeStats.goals === awayStats.goals) {
-    wentToOvertime = true;
-    powerPlaySide = null;
-    powerPlayShiftsLeft = 0;
-    for (let s = 0; s < 6; s++) {
-      const otSec = 25 + s * 45 + Math.random() * 20;
-      const scored = runShift(4, otSec, true);
-      if (scored) break;
-    }
-  }
-
-  // Shootout if still tied after 3v3 OT!
-  if (homeStats.goals === awayStats.goals) {
-    wentToShootout = true;
-    const pickShootoutOrder = (team: MatchTeamSetup): MatchRosterSlot[] => {
-      const allF = team.lines.flatMap((l) => [l.lw, l.c, l.rw]);
-      const unique = new Map<string, MatchRosterSlot>();
-      for (const f of allF) unique.set(f.template.id, f);
-      return [...unique.values()].sort((a, b) => {
-        const ea = getEffectiveSkaterSubAttributes(a.template, a.instance, { isClutchMoment: true });
-        const eb = getEffectiveSkaterSubAttributes(b.template, b.instance, { isClutchMoment: true });
-        return 0.5 * eb.kli + 0.3 * eb.zap + 0.2 * eb.clu - (0.5 * ea.kli + 0.3 * ea.zap + 0.2 * ea.clu);
-      });
-    };
-
-    const hShooters = pickShootoutOrder(home);
-    const aShooters = pickShootoutOrder(away);
-    const hGEff = getGoalieEff(home.goalie, true);
-    const aGEff = getGoalieEff(away.goalie, true);
-
-    let hSoGoals = 0;
-    let aSoGoals = 0;
-    let round = 0;
-    let decidingShooter: MatchRosterSlot = hShooters[0];
-
-    while (round < 12) {
-      const hs = hShooters[round % hShooters.length];
-      const as = aShooters[round % aShooters.length];
-      const hsEff = getSkaterEff(hs, 95, true);
-      const asEff = getSkaterEff(as, 95, true);
-
-      const hTry = resolveLogisticDuel(
-        0.5 * hsEff.kli + 0.3 * hsEff.zap + 0.2 * hsEff.clu,
-        0.5 * aGEff.uni + 0.25 * aGEff.hpk + 0.25 * aGEff.gclu,
-        0.075,
-        -0.65,
-        hsEff.kon
-      );
-      if (hTry.success) {
-        hSoGoals += 1;
-        decidingShooter = hs;
-      }
-
-      const aTry = resolveLogisticDuel(
-        0.5 * asEff.kli + 0.3 * asEff.zap + 0.2 * asEff.clu,
-        0.5 * hGEff.uni + 0.25 * hGEff.hpk + 0.25 * hGEff.gclu,
-        0.075,
-        -0.65,
-        asEff.kon
-      );
-      if (aTry.success) {
-        aSoGoals += 1;
-        if (aSoGoals > hSoGoals) decidingShooter = as;
-      }
-
-      round += 1;
-      if (round >= 3 && hSoGoals !== aSoGoals) break;
-    }
-
-    if (hSoGoals === aSoGoals) {
-      // Final tiebreaker flip weighted by clutch
-      if (hGEff.uni + Math.random() * 10 >= aGEff.uni + Math.random() * 10) {
-        hSoGoals += 1;
-        decidingShooter = hShooters[0];
-      } else {
-        aSoGoals += 1;
-        decidingShooter = aShooters[0];
-      }
-    }
-
-    const soWinSide: 'HOME' | 'AWAY' = hSoGoals > aSoGoals ? 'HOME' : 'AWAY';
-    const winStats = soWinSide === 'HOME' ? homeStats : awayStats;
-    winStats.goals += 1;
-    winStats.periodGoals[3] += 1;
-    ensureStatLine(decidingShooter, soWinSide).goals += 1;
-
-    pushEvent({
-      period: 5,
-      timeStr: 'SN',
-      teamSide: soWinSide,
-      kind: 'SHOOTOUT',
-      goalMethod: 'SHOOTOUT',
-      isClutch: true,
-      headline: `ROZHODUJÍCÍ NÁJEZD! ${decidingShooter.template.fullName} rozhodl sérii (${hSoGoals}:${aSoGoals})!`,
-      detail: `Chladnokrevný blafák v samostatných nájezdech přisoudil bod navíc pro ${
-        soWinSide === 'HOME' ? home.shortCode : away.shortCode
-      }.`,
-      duelBadge: `Nájezdy ${hSoGoals}:${aSoGoals}`,
-    });
-  }
-
-  const winner: 'HOME' | 'AWAY' = homeStats.goals > awayStats.goals ? 'HOME' : 'AWAY';
-
-  // Compute Three Stars of the Game
-  const allLines = Object.values(playerStats);
-  const scoreStar = (p: PlayerMatchStatLine): number => {
-    const winBonus = p.teamSide === winner ? 2.5 : 0;
-    if (p.position === 'G') {
-      if (p.shotsAgainst === 0) return 0;
-      const svPct = p.saves / p.shotsAgainst;
-      return svPct * 18 + p.saves * 0.35 + p.reboundSaves * 1.4 + winBonus;
-    }
-    return (
-      p.goals * 8.5 +
-      p.assists * 5.0 +
-      p.shots * 0.6 +
-      p.blocks * 1.1 +
-      p.hits * 0.8 +
-      (p.faceoffsTaken >= 5 ? (p.faceoffsWon / p.faceoffsTaken) * 3.5 : 0) +
-      winBonus
-    );
-  };
-
-  const threeStars = [...allLines]
-    .sort((a, b) => scoreStar(b) - scoreStar(a))
-    .slice(0, 3);
-
-  return {
-    homeTeam: home,
-    awayTeam: away,
-    homeStats,
-    awayStats,
-    events,
-    wentToOvertime,
-    wentToShootout,
-    winner,
-    threeStars,
-    playerStats,
-  };
+  return runUnifiedAutoSimulation(homeSetup, awaySetup, lengthMode);
 }

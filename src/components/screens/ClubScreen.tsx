@@ -6,14 +6,22 @@ import {
   Vibrate,
   Coins,
   Sparkles,
+  Trophy,
 } from 'lucide-react';
-import { Division, UserClubProfile } from '../../types/game';
+import {
+  Division,
+  OwnedCardInstance,
+  PlayerTemplate,
+  UserClubProfile,
+  createEmptyCareerStats,
+} from '../../types/game';
 import { CLUBS } from '../../data/clubs';
-import { getPlayersByClub } from '../../data/players';
+import { getPlayerById, getPlayersByClub } from '../../data/players';
 import { CARD_SERIES_LIST } from '../../data/cardSeries';
 import { useDesignTheme } from '../../themes/ThemeContext';
 import { ALL_CREST_OPTIONS, ClubCrest } from '../club/ClubCrest';
 import { PlayerKitGraphic } from '../card/PlayerKitGraphic';
+import { CardDetailModal } from '../card/CardDetailModal';
 import { CLUB_PALETTES } from './OnboardingScreen';
 import { GOAL_HORN_PRESETS, sound } from '../../utils/sound';
 import { NewClubInput } from '../../store/useGameStore';
@@ -25,6 +33,9 @@ interface ClubScreenProps {
   onResetClub: () => void;
 }
 
+type ClubSection = 'IDENTITY' | 'STATS' | 'LEAGUE';
+type LeaderCategory = 'POINTS' | 'SHOOTERS' | 'PHYSICAL' | 'PIM' | 'FACEOFFS' | 'GOALIES';
+
 const DIVISIONS: Division[] = ['Atlantic', 'Boreal', 'Continental', 'Pacific'];
 
 export const ClubScreen: React.FC<ClubScreenProps> = ({
@@ -34,10 +45,15 @@ export const ClubScreen: React.FC<ClubScreenProps> = ({
   onResetClub,
 }) => {
   const { openStudio } = useDesignTheme();
-  const [section, setSection] = useState<'IDENTITY' | 'LEAGUE'>('IDENTITY');
+  const [section, setSection] = useState<ClubSection>('IDENTITY');
+  const [leaderCat, setLeaderCat] = useState<LeaderCategory>('POINTS');
   const [activeDivision, setActiveDivision] = useState<Division>('Atlantic');
   const [muted, setMuted] = useState(sound.isMuted());
   const [haptics, setHaptics] = useState(sound.isHapticsEnabled());
+  const [inspectCard, setInspectCard] = useState<{
+    template: PlayerTemplate;
+    instance: OwnedCardInstance;
+  } | null>(null);
 
   const divisionClubs = useMemo(() => {
     return CLUBS.filter((c) => c.division === activeDivision)
@@ -51,38 +67,377 @@ export const ClubScreen: React.FC<ClubScreenProps> = ({
       .sort((a, b) => b.avgOvr - a.avgOvr || b.club.titles - a.club.titles);
   }, [activeDivision]);
 
+  const rosterWithStats = useMemo(() => {
+    return profile.collection
+      .map((inst) => {
+        const tpl = getPlayerById(inst.templateId);
+        if (!tpl) return null;
+        return {
+          inst,
+          tpl,
+          c: inst.careerStats ?? createEmptyCareerStats(),
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => Boolean(x));
+  }, [profile.collection]);
+
+  const playedSkaters = useMemo(
+    () => rosterWithStats.filter((x) => x.tpl.position !== 'G' && x.c.gamesPlayed > 0),
+    [rosterWithStats]
+  );
+
+  const playedGoalies = useMemo(
+    () => rosterWithStats.filter((x) => x.tpl.position === 'G' && x.c.goalieSec > 0),
+    [rosterWithStats]
+  );
+
+  const leaderboardRows = useMemo(() => {
+    switch (leaderCat) {
+      case 'POINTS':
+        return [...playedSkaters]
+          .sort((a, b) => b.c.goals + b.c.assists - (a.c.goals + a.c.assists) || b.c.goals - a.c.goals)
+          .slice(0, 12);
+      case 'SHOOTERS':
+        return [...playedSkaters]
+          .sort((a, b) => b.c.shots - a.c.shots || b.c.goals - a.c.goals)
+          .slice(0, 12);
+      case 'PHYSICAL':
+        return [...playedSkaters]
+          .sort((a, b) => b.c.hits + b.c.blocks - (a.c.hits + a.c.blocks) || b.c.hits - a.c.hits)
+          .slice(0, 12);
+      case 'PIM':
+        return [...playedSkaters]
+          .sort((a, b) => b.c.pim - a.c.pim || b.c.hits - a.c.hits)
+          .slice(0, 12);
+      case 'FACEOFFS':
+        return [...playedSkaters]
+          .filter((x) => x.c.faceoffsTaken > 0)
+          .sort(
+            (a, b) =>
+              b.c.faceoffsWon / Math.max(1, b.c.faceoffsTaken) -
+                a.c.faceoffsWon / Math.max(1, a.c.faceoffsTaken) ||
+              b.c.faceoffsWon - a.c.faceoffsWon
+          )
+          .slice(0, 12);
+      case 'GOALIES':
+        return [...playedGoalies].sort(
+          (a, b) =>
+            b.c.saves / Math.max(1, b.c.shotsAgainst) -
+            a.c.saves / Math.max(1, a.c.shotsAgainst)
+        );
+    }
+  }, [leaderCat, playedGoalies, playedSkaters]);
+
+  const totalClubGoals = useMemo(
+    () => rosterWithStats.reduce((sum, x) => sum + x.c.goals, 0),
+    [rosterWithStats]
+  );
+
   return (
     <div className="px-4 py-3.5 space-y-3.5 pb-6">
-      <div className="grid grid-cols-2 border-b border-[var(--border-color)]">
-        <button
-          onClick={() => {
-            sound.playClick();
-            setSection('IDENTITY');
-          }}
-          className={`py-2.5 text-[12.5px] transition ${
-            section === 'IDENTITY'
-              ? 't-text font-bold border-b-2 border-white'
-              : 't-text-muted font-medium hover:t-text-sec'
-          }`}
-        >
-          Můj klub
-        </button>
-        <button
-          onClick={() => {
-            sound.playClick();
-            setSection('LEAGUE');
-          }}
-          className={`py-2.5 text-[12.5px] transition ${
-            section === 'LEAGUE'
-              ? 't-text font-bold border-b-2 border-white'
-              : 't-text-muted font-medium hover:t-text-sec'
-          }`}
-        >
-          Liga PIL (32)
-        </button>
+      <div className="grid grid-cols-3 border-b border-[var(--border-color)]">
+        {(
+          [
+            ['IDENTITY', 'Můj klub'],
+            ['STATS', 'Statistiky'],
+            ['LEAGUE', 'Liga PIL'],
+          ] as Array<[ClubSection, string]>
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            onClick={() => {
+              sound.playClick();
+              setSection(id);
+            }}
+            className={`py-2.5 text-[12px] transition ${
+              section === id
+                ? 't-text font-bold border-b-2 border-white'
+                : 't-text-muted font-medium hover:t-text-sec'
+            }`}
+          >
+            {label}
+          </button>
+        ))}
       </div>
 
-      {section === 'IDENTITY' ? (
+      {section === 'STATS' ? (
+        <div className="space-y-3">
+          {/* Club Summary Strip */}
+          <div className="grid grid-cols-3 gap-2 text-center">
+            <div className="t-panel-inset py-2.5 px-1">
+              <p className="text-[9.5px] t-text-muted">Zápasy</p>
+              <p className="font-mono-num text-base font-extrabold t-text">
+                {profile.wins + profile.losses}
+              </p>
+            </div>
+            <div className="t-panel-inset py-2.5 px-1">
+              <p className="text-[9.5px] t-text-muted">Bilance</p>
+              <p className="font-mono-num text-base font-extrabold t-accent-text">
+                {profile.wins}V–{profile.losses}P
+              </p>
+            </div>
+            <div className="t-panel-inset py-2.5 px-1">
+              <p className="text-[9.5px] t-text-muted">Góly celkem</p>
+              <p className="font-mono-num text-base font-extrabold t-text">{totalClubGoals}</p>
+            </div>
+          </div>
+
+          {/* 6 Leaderboard Chips */}
+          <div className="flex flex-wrap gap-1.5">
+            {(
+              [
+                ['POINTS', 'Bodování'],
+                ['SHOOTERS', 'Střelci'],
+                ['PHYSICAL', 'Hity & Bloky'],
+                ['PIM', 'Tresty (TM)'],
+                ['FACEOFFS', 'Buly (Centři)'],
+                ['GOALIES', 'Brankáři'],
+              ] as Array<[LeaderCategory, string]>
+            ).map(([cat, label]) => (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => {
+                  sound.playClick();
+                  setLeaderCat(cat);
+                }}
+                className={`px-2.5 py-1 text-[10.5px] font-semibold ${
+                  leaderCat === cat ? 't-chip-active' : 't-chip'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {/* Leaderboard Table */}
+          <div className="t-panel overflow-hidden">
+            {leaderboardRows.length === 0 ? (
+              <div className="py-10 px-4 text-center">
+                <Trophy className="w-7 h-7 mx-auto t-text-muted mb-2 opacity-60" />
+                <p className="font-heading text-sm font-bold t-text">
+                  Zatím nejsou odehrané zápasy
+                </p>
+                <p className="text-xs t-text-muted mt-1">
+                  Jakmile odehraješ první zápas, uloží se zde všechny statistiky kádru!
+                </p>
+              </div>
+            ) : (
+              <table className="w-full text-[11px] font-mono-num border-collapse">
+                <thead>
+                  <tr className="border-b border-[var(--border-color)] text-[9.5px] t-text-muted">
+                    <th className="text-left pl-3 pr-1 py-2">Hráč</th>
+                    <th className="text-center px-1 py-2">Z</th>
+                    {leaderCat === 'POINTS' && (
+                      <>
+                        <th className="text-center px-1 py-2">G</th>
+                        <th className="text-center px-1 py-2">A</th>
+                        <th className="text-center px-1 py-2 text-[#0a9cff]">B</th>
+                        <th className="text-right pr-3 py-2">+/-</th>
+                      </>
+                    )}
+                    {leaderCat === 'SHOOTERS' && (
+                      <>
+                        <th className="text-center px-1 py-2 text-[#0a9cff]">S</th>
+                        <th className="text-center px-1 py-2">S%</th>
+                        <th className="text-right pr-3 py-2">Tyč</th>
+                      </>
+                    )}
+                    {leaderCat === 'PHYSICAL' && (
+                      <>
+                        <th className="text-center px-1 py-2 text-[#0a9cff]">HIT</th>
+                        <th className="text-center px-1 py-2">BLK</th>
+                        <th className="text-right pr-3 py-2">H/Z</th>
+                      </>
+                    )}
+                    {leaderCat === 'PIM' && (
+                      <>
+                        <th className="text-center px-1 py-2 text-amber-400">TM</th>
+                        <th className="text-center px-1 py-2">TM/Z</th>
+                        <th className="text-right pr-3 py-2">Stav</th>
+                      </>
+                    )}
+                    {leaderCat === 'FACEOFFS' && (
+                      <>
+                        <th className="text-center px-1 py-2">W/T</th>
+                        <th className="text-right pr-3 py-2 text-[#0a9cff]">Buly %</th>
+                      </>
+                    )}
+                    {leaderCat === 'GOALIES' && (
+                      <>
+                        <th className="text-center px-1 py-2">V–P</th>
+                        <th className="text-center px-1 py-2">GAA</th>
+                        <th className="text-center px-1 py-2 text-[#0a9cff]">SV %</th>
+                        <th className="text-right pr-3 py-2">SO</th>
+                      </>
+                    )}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/5">
+                  {leaderboardRows.map(({ inst, tpl, c }) => {
+                    const pts = c.goals + c.assists;
+                    const sPct = c.shots > 0 ? `${((c.goals / c.shots) * 100).toFixed(0)}%` : '—';
+                    const foPct =
+                      c.faceoffsTaken > 0
+                        ? `${((c.faceoffsWon / c.faceoffsTaken) * 100).toFixed(1)}%`
+                        : '—';
+                    const gaa =
+                      c.goalieSec > 0 ? (c.goalsAgainst / (c.goalieSec / 3600)).toFixed(2) : '—';
+                    const svPct =
+                      c.shotsAgainst > 0
+                        ? `${((c.saves / c.shotsAgainst) * 100).toFixed(1)}%`
+                        : '—';
+                    const isOut =
+                      inst.condition &&
+                      inst.condition.status !== 'HEALTHY' &&
+                      inst.condition.gamesRemaining > 0;
+
+                    return (
+                      <tr
+                        key={inst.instanceId}
+                        onClick={() => {
+                          sound.playClick();
+                          setInspectCard({ template: tpl, instance: inst });
+                        }}
+                        className="hover:bg-white/5 cursor-pointer transition"
+                      >
+                        <td className="pl-3 pr-1 py-2 font-sans min-w-0">
+                          <p className="font-bold t-text truncate max-w-[128px]">{tpl.fullName}</p>
+                          <p className="text-[9px] t-text-muted font-mono-num">
+                            {tpl.slot} · #{tpl.number}
+                          </p>
+                        </td>
+                        <td className="text-center px-1 t-text-sec">{c.gamesPlayed}</td>
+
+                        {leaderCat === 'POINTS' && (
+                          <>
+                            <td className="text-center px-1 t-text">{c.goals}</td>
+                            <td className="text-center px-1 t-text-sec">{c.assists}</td>
+                            <td className="text-center px-1 font-extrabold text-[#0a9cff]">{pts}</td>
+                            <td
+                              className={`text-right pr-3 font-bold ${
+                                c.plusMinus > 0
+                                  ? 'text-emerald-400'
+                                  : c.plusMinus < 0
+                                  ? 'text-rose-400'
+                                  : 't-text-muted'
+                              }`}
+                            >
+                              {c.plusMinus > 0 ? `+${c.plusMinus}` : c.plusMinus}
+                            </td>
+                          </>
+                        )}
+                        {leaderCat === 'SHOOTERS' && (
+                          <>
+                            <td className="text-center px-1 font-extrabold text-[#0a9cff]">
+                              {c.shots}
+                            </td>
+                            <td className="text-center px-1 t-text-sec">{sPct}</td>
+                            <td className="text-right pr-3 t-text-muted">{c.postsHit}</td>
+                          </>
+                        )}
+                        {leaderCat === 'PHYSICAL' && (
+                          <>
+                            <td className="text-center px-1 font-extrabold text-[#0a9cff]">
+                              {c.hits}
+                            </td>
+                            <td className="text-center px-1 t-text">{c.blocks}</td>
+                            <td className="text-right pr-3 t-text-muted">
+                              {(c.hits / Math.max(1, c.gamesPlayed)).toFixed(1)}
+                            </td>
+                          </>
+                        )}
+                        {leaderCat === 'PIM' && (
+                          <>
+                            <td className="text-center px-1 font-extrabold text-amber-400">
+                              {c.pim}
+                            </td>
+                            <td className="text-center px-1 t-text-sec">
+                              {(c.pim / Math.max(1, c.gamesPlayed)).toFixed(1)}
+                            </td>
+                            <td className="text-right pr-3 text-[9.5px]">
+                              {isOut ? (
+                                <span className="text-rose-400 font-bold">
+                                  {inst.condition?.status === 'SUSPENDED' ? 'Stop' : 'Zran.'}
+                                </span>
+                              ) : (
+                                <span className="text-emerald-400">OK</span>
+                              )}
+                            </td>
+                          </>
+                        )}
+                        {leaderCat === 'FACEOFFS' && (
+                          <>
+                            <td className="text-center px-1 t-text-sec">
+                              {c.faceoffsWon}/{c.faceoffsTaken}
+                            </td>
+                            <td className="text-right pr-3 font-extrabold text-[#0a9cff]">
+                              {foPct}
+                            </td>
+                          </>
+                        )}
+                        {leaderCat === 'GOALIES' && (
+                          <>
+                            <td className="text-center px-1 t-text-sec">
+                              {c.wins}–{c.losses}
+                            </td>
+                            <td className="text-center px-1 t-text">{gaa}</td>
+                            <td className="text-center px-1 font-extrabold text-[#0a9cff]">
+                              {svPct}
+                            </td>
+                            <td className="text-right pr-3 t-text">{c.shutouts}</td>
+                          </>
+                        )}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            )}
+          </div>
+
+          {/* Last 10 Matches History */}
+          {(profile.matchHistory?.length ?? 0) > 0 && (
+            <div className="space-y-1.5">
+              <p className="font-heading text-xs font-bold t-text px-0.5">
+                Posledních {profile.matchHistory!.length} zápasů
+              </p>
+              <div className="space-y-1.5">
+                {profile.matchHistory!.map((m) => (
+                  <div
+                    key={m.id}
+                    className={`t-panel-inset px-3 py-2 flex items-center justify-between gap-2 border-l-2 ${
+                      m.won ? 'border-l-emerald-400' : 'border-l-rose-400'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <p className="font-heading text-xs font-bold t-text truncate">
+                        {profile.shortCode} vs. {m.opponentName}
+                      </p>
+                      <p className="font-mono-num text-[9.5px] t-text-muted">
+                        Střely {m.homeShots}:{m.awayShots} · ({m.periodGoalsHome[0]}:{m.periodGoalsAway[0]}, {m.periodGoalsHome[1]}:{m.periodGoalsAway[1]}, {m.periodGoalsHome[2]}:{m.periodGoalsAway[2]})
+                        {m.wentToOvertime ? (m.wentToShootout ? ' SN' : ' PP') : ''}
+                      </p>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <span
+                        className={`font-mono-num text-sm font-extrabold ${
+                          m.won ? 'text-emerald-400' : 'text-rose-400'
+                        }`}
+                      >
+                        {m.homeGoals}:{m.awayGoals}
+                      </span>
+                      <span className="block font-mono-num text-[9px] text-amber-300">
+                        +{m.coinReward}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      ) : section === 'IDENTITY' ? (
         <>
           <div className="t-panel p-3.5 space-y-2.5">
             <div className="flex items-center justify-between">
@@ -114,9 +469,7 @@ export const ClubScreen: React.FC<ClubScreenProps> = ({
                     className="block w-5 h-1.5 rounded-full mx-auto mb-1"
                     style={{ backgroundColor: s.accentHex }}
                   />
-                  <span className="block text-[8.5px] font-semibold truncate">
-                    {s.shortName}
-                  </span>
+                  <span className="block text-[8.5px] font-semibold truncate">{s.shortName}</span>
                 </button>
               ))}
             </div>
@@ -248,7 +601,6 @@ export const ClubScreen: React.FC<ClubScreenProps> = ({
               <button
                 onClick={() => sound.playGoalHorn(profile.shortCode, profile.goalHornId)}
                 className="t-btn-ghost px-3 t-accent-text"
-                aria-label="Test sirény"
               >
                 <Volume2 className="w-4 h-4" />
               </button>
@@ -266,7 +618,11 @@ export const ClubScreen: React.FC<ClubScreenProps> = ({
                 }}
                 className="t-btn-ghost flex items-center justify-center gap-1.5 py-2 text-xs"
               >
-                {muted ? <VolumeX className="w-3.5 h-3.5" style={{ color: 'var(--danger-ink)' }} /> : <Volume2 className="w-3.5 h-3.5" style={{ color: 'var(--success-ink)' }} />}
+                {muted ? (
+                  <VolumeX className="w-3.5 h-3.5" style={{ color: 'var(--danger-ink)' }} />
+                ) : (
+                  <Volume2 className="w-3.5 h-3.5" style={{ color: 'var(--success-ink)' }} />
+                )}
                 {muted ? 'Zvuky vyp.' : 'Zvuky zap.'}
               </button>
               <button
@@ -278,7 +634,10 @@ export const ClubScreen: React.FC<ClubScreenProps> = ({
                 }}
                 className="t-btn-ghost flex items-center justify-center gap-1.5 py-2 text-xs"
               >
-                <Vibrate className="w-3.5 h-3.5" style={{ color: haptics ? 'var(--success-ink)' : 'var(--text-muted)' }} />
+                <Vibrate
+                  className="w-3.5 h-3.5"
+                  style={{ color: haptics ? 'var(--success-ink)' : 'var(--text-muted)' }}
+                />
                 {haptics ? 'Vibrace zap.' : 'Vibrace vyp.'}
               </button>
             </div>
@@ -380,6 +739,14 @@ export const ClubScreen: React.FC<ClubScreenProps> = ({
             </table>
           </div>
         </>
+      )}
+
+      {inspectCard && (
+        <CardDetailModal
+          template={inspectCard.template}
+          instance={inspectCard.instance}
+          onClose={() => setInspectCard(null)}
+        />
       )}
     </div>
   );

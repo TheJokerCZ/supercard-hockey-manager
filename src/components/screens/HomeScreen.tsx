@@ -24,13 +24,14 @@ import { ClubCrest } from '../club/ClubCrest';
 import { HockeyCard } from '../card/HockeyCard';
 import { CardDetailModal } from '../card/CardDetailModal';
 import { ExhibitionMatchModal } from '../match/ExhibitionMatchModal';
+import type { MatchCompletionPayload } from '../../store/useGameStore';
 import { sound } from '../../utils/sound';
 
 interface HomeScreenProps {
   profile: UserClubProfile;
   power: TeamPowerSummary;
   onNavigate: (tab: AppTab) => void;
-  onRecordMatchResult: (won: boolean, coinReward: number) => void;
+  onRecordMatchResult: (payload: MatchCompletionPayload) => void;
 }
 
 type HomeShowcaseTab = 'CARDS' | 'SERIES' | 'SEASON';

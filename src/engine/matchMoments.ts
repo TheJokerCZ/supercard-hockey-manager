@@ -1,6 +1,9 @@
 import {
+  DEFAULT_MATCH_TACTICS,
   GoalieSubAttributes,
   GoalieSubStatKey,
+  MatchLengthMode,
+  MatchTacticsState,
   SkaterSubAttributes,
   SkaterSubStatKey,
   SlotCode,
@@ -10,6 +13,18 @@ import {
   getEffectiveGoalieSubAttributes,
   getEffectiveSkaterSubAttributes,
 } from './attributeEngine';
+import {
+  StrengthBadge,
+  formatCumulativeClock,
+  formatGoalText,
+  formatPenaltyText,
+  formatPostHitText,
+  formatPreMatchIntro,
+  formatShotSaveText,
+  formatStoppageText,
+  getStrengthBadge,
+  rollMatchEnvironment,
+} from './matchCommentary';
 import {
   GoalMethod,
   MatchEventItem,
@@ -30,10 +45,18 @@ export type KeyMomentKind =
   | 'CREASE_REBOUND'
   | 'BREAKAWAY'
   | 'FACEOFF_PLAY'
+  | 'PENALTY_SHOT_LIVE'
   | 'SHOT_BLOCK'
   | 'BOARD_HIT'
   | 'POKE_DEFENSE'
-  | 'GOALIE_PK_STAND';
+  | 'GOALIE_PK_STAND'
+  // Dual-Card (2v2) Combo Scenarios!
+  | 'COMBO_PASS_ONETIMER'
+  | 'COMBO_POINT_TIP'
+  | 'COMBO_2ON1_RUSH'
+  | 'COMBO_6V5_SIEGE'
+  | 'COMBO_DEFEND_2ON1'
+  | 'COMBO_PK_CREASE_CRISIS';
 
 export type AnimationPlayKind = KeyMomentKind | 'SHOOTOUT_ATTEMPT';
 
@@ -44,20 +67,30 @@ export interface KeyMomentScenarioMeta {
   title: string;
   subtitle: string;
   context: MomentRoleContext;
+  cardCount: 1 | 2;
   isPowerPlayScenario?: boolean;
   userStatCodes: [string, string];
   oppStatCodes: [string, string];
   userSubKeys: Array<SkaterSubStatKey | GoalieSubStatKey>;
   oppSubKeys: Array<SkaterSubStatKey | GoalieSubStatKey>;
   recommendedSlots: SlotCode[];
+  // Optional 2nd leg for Dual-Card Combo scenarios
+  slot2Label?: string;
+  slot1Label?: string;
+  slot2StatCodes?: [string, string];
+  opp2StatCodes?: [string, string];
+  user2SubKeys?: Array<SkaterSubStatKey | GoalieSubStatKey>;
+  opp2SubKeys?: Array<SkaterSubStatKey | GoalieSubStatKey>;
+  slot2RecommendedSlots?: SlotCode[];
 }
 
 export const KEY_MOMENT_SCENARIOS: Record<KeyMomentKind, KeyMomentScenarioMeta> = {
   WRIST_SLOT: {
     kind: 'WRIST_SLOT',
     title: 'Švih z mezikruží',
-    subtitle: 'Uvolnění v pásmu 5v5 na osu kluziště a střela zápěstím přes obránce',
+    subtitle: 'Uvolnění v pásmu na osu kluziště a střela zápěstím přes obránce',
     context: 'USER_ATTACK',
+    cardCount: 1,
     userStatCodes: ['ZÁP', 'KLI'],
     oppStatCodes: ['ÚHL', 'LAP'],
     userSubKeys: ['zap', 'kli', 'vyb'],
@@ -67,8 +100,9 @@ export const KEY_MOMENT_SCENARIOS: Record<KeyMomentKind, KeyMomentScenarioMeta> 
   ONE_TIMER: {
     kind: 'ONE_TIMER',
     title: 'Křížný pas & One-timer',
-    subtitle: 'Přesilovková / útočná kombinace přes celé pásmo a střela z první do protipohybu',
+    subtitle: 'Přesilovková / útočná kombinace přes pásmo a rána z první do protipohybu',
     context: 'USER_ATTACK',
+    cardCount: 1,
     isPowerPlayScenario: true,
     userStatCodes: ['NÁP', 'PAS'],
     oppStatCodes: ['PŘES', 'VYR'],
@@ -79,8 +113,9 @@ export const KEY_MOMENT_SCENARIOS: Record<KeyMomentKind, KeyMomentScenarioMeta> 
   POINT_DEFLECTION: {
     kind: 'POINT_DEFLECTION',
     title: 'Od modré + Clona a Teč',
-    subtitle: 'Bomba od modré čáry v plném provozu 5v5 se stíněním a tečí před brankovištěm',
+    subtitle: 'Bomba od modré čáry v plném provozu se stíněním a tečí před brankou',
     context: 'USER_ATTACK',
+    cardCount: 1,
     userStatCodes: ['TEČ', 'NÁP'],
     oppStatCodes: ['CLO', 'RTE'],
     userSubKeys: ['tec', 'nap', 'sil'],
@@ -90,8 +125,9 @@ export const KEY_MOMENT_SCENARIOS: Record<KeyMomentKind, KeyMomentScenarioMeta> 
   CREASE_REBOUND: {
     kind: 'CREASE_REBOUND',
     title: 'Závar a Dorážka v brankovišti',
-    subtitle: 'Tvrdá střela vyražená betonem před sebe — boj o volný puk a okamžitá dorážka',
+    subtitle: 'Vyražený kotouč před betonem — boj o volný puk a pohotová dorážka',
     context: 'USER_ATTACK',
+    cardCount: 1,
     userStatCodes: ['DOR', 'ZRY'],
     oppStatCodes: ['DRU', 'TLU'],
     userSubKeys: ['dor', 'zry', 'sil'],
@@ -101,8 +137,9 @@ export const KEY_MOMENT_SCENARIOS: Record<KeyMomentKind, KeyMomentScenarioMeta> 
   BREAKAWAY: {
     kind: 'BREAKAWAY',
     title: 'Samostatný únik do brejku',
-    subtitle: 'Průnik za obranu — útočník ujíždí na gólmana stíhaný vracejícími se beky',
+    subtitle: 'Průnik za obranu — nájezd na gólmana stíhaný vracejícími se beky',
     context: 'USER_ATTACK',
+    cardCount: 1,
     userStatCodes: ['RYC', 'KLI'],
     oppStatCodes: ['ÚNI', 'HPK'],
     userSubKeys: ['ryc', 'kli', 'zap'],
@@ -112,19 +149,33 @@ export const KEY_MOMENT_SCENARIOS: Record<KeyMomentKind, KeyMomentScenarioMeta> 
   FACEOFF_PLAY: {
     kind: 'FACEOFF_PLAY',
     title: 'Signál po buly v pásmu',
-    subtitle: 'Rozestavení pětic na kruhu: vyhrané vhazování dozadu a okamžitá rána',
+    subtitle: 'Vyhrané vhazování v útočném pásmu a okamžité zakončení z kruhu',
     context: 'USER_ATTACK',
+    cardCount: 1,
     userStatCodes: ['VHA', 'ZÁP'],
     oppStatCodes: ['LAP', 'ÚHL'],
     userSubKeys: ['vha', 'zap', 'nap'],
     oppSubKeys: ['lap', 'uhl'],
     recommendedSlots: ['C', 'LW', 'RW', 'LD'],
   },
+  PENALTY_SHOT_LIVE: {
+    kind: 'PENALTY_SHOT_LIVE',
+    title: 'Trestné střílení!',
+    subtitle: 'Faul při samostatném úniku — přímý souboj střelce s brankářem 1 na 0!',
+    context: 'USER_ATTACK',
+    cardCount: 1,
+    userStatCodes: ['KLI', 'ZÁP'],
+    oppStatCodes: ['ÚNI', 'HPK'],
+    userSubKeys: ['kli', 'zap', 'clu'],
+    oppSubKeys: ['uni', 'hpk'],
+    recommendedSlots: ['LW', 'C', 'RW'],
+  },
   SHOT_BLOCK: {
     kind: 'SHOT_BLOCK',
-    title: 'Obětavý blok dělovky',
-    subtitle: 'Tlak soupeře 5v5 v našem pásmu — padni do rány kanonýra dřív, než doletí na bránu!',
+    title: 'Nebezpečná rána — Blok!',
+    subtitle: 'Soupeř má volnou osu ke střele — padni do rány, jinak hrozí gól!',
     context: 'USER_DEFENSE',
+    cardCount: 1,
     userStatCodes: ['BLK', 'POZ'],
     oppStatCodes: ['NÁP', 'ZÁP'],
     userSubKeys: ['blk', 'poz', 'odv'],
@@ -133,9 +184,10 @@ export const KEY_MOMENT_SCENARIOS: Record<KeyMomentKind, KeyMomentScenarioMeta> 
   },
   BOARD_HIT: {
     kind: 'BOARD_HIT',
-    title: 'Drtivý hit u mantinelu',
-    subtitle: 'Agresivní forčeking pětky — odstav rozehrávajícího beka tělem a získej puk!',
+    title: 'Souboj u mantinelu — Hit!',
+    subtitle: 'Soupeř tlačí do pásma — odstav ho čistým bodyčekem a zastav gólovou akci!',
     context: 'USER_DEFENSE',
+    cardCount: 1,
     userStatCodes: ['HIT', 'NAP'],
     oppStatCodes: ['ROV', 'ROZ'],
     userSubKeys: ['hit', 'for', 'sil'],
@@ -144,9 +196,10 @@ export const KEY_MOMENT_SCENARIOS: Record<KeyMomentKind, KeyMomentScenarioMeta> 
   },
   POKE_DEFENSE: {
     kind: 'POKE_DEFENSE',
-    title: 'Vypíchnutí proti průniku 1 na 1',
-    subtitle: 'Hvězda soupeře kličkuje přes modrou čáru na střed — zastav ji čistě holí bez faulu!',
+    title: 'Průnik 1 na 1 — Vypíchnutí!',
+    subtitle: 'Hvězda soupeře míří do slotu — čistě jí vypíchni puk bez faulu!',
     context: 'USER_DEFENSE',
+    cardCount: 1,
     userStatCodes: ['VYP', 'AGI'],
     oppStatCodes: ['KLI', 'ZRY'],
     userSubKeys: ['vyp', 'agi', 'poz'],
@@ -155,9 +208,10 @@ export const KEY_MOMENT_SCENARIOS: Record<KeyMomentKind, KeyMomentScenarioMeta> 
   },
   GOALIE_PK_STAND: {
     kind: 'GOALIE_PK_STAND',
-    title: 'Zákrok gólmana v oslabení 4v5',
-    subtitle: 'Přesilovkový kolotoč soupeře a křížný pas na odkrytou klec — podrž tým v brankovišti!',
+    title: 'Gólman v oslabení!',
+    subtitle: 'Soupeř rozjel přesilovkový kolotoč — vytáhni klíčový zákrok v brankovišti!',
     context: 'USER_GOALIE',
+    cardCount: 1,
     isPowerPlayScenario: true,
     userStatCodes: ['PŘES', 'ZÁK'],
     oppStatCodes: ['NÁP', 'PAS'],
@@ -165,17 +219,192 @@ export const KEY_MOMENT_SCENARIOS: Record<KeyMomentKind, KeyMomentScenarioMeta> 
     oppSubKeys: ['nap', 'pas'],
     recommendedSlots: ['G'],
   },
+  // ========== 2-CARD COMBO SCENARIOS ==========
+  COMBO_PASS_ONETIMER: {
+    kind: 'COMBO_PASS_ONETIMER',
+    title: 'Kombo: Žabička & One-timer',
+    subtitle: '2 karty: Nahrávač prolomí obranu křížným pasem + střelec pálí z první!',
+    context: 'USER_ATTACK',
+    cardCount: 2,
+    slot1Label: '1. Nahrávač',
+    slot2Label: '2. Střelec z první',
+    userStatCodes: ['PAS', 'KLI'],
+    oppStatCodes: ['POZ', 'VYP'],
+    userSubKeys: ['pas', 'kli'],
+    oppSubKeys: ['poz', 'vyp'],
+    recommendedSlots: ['C', 'LW', 'LD'],
+    slot2StatCodes: ['NÁP', 'VÝB'],
+    opp2StatCodes: ['PŘES', 'VYR'],
+    user2SubKeys: ['nap', 'vyb'],
+    opp2SubKeys: ['pres', 'vyr'],
+    slot2RecommendedSlots: ['RW', 'LW', 'RD'],
+  },
+  COMBO_POINT_TIP: {
+    kind: 'COMBO_POINT_TIP',
+    title: 'Kombo: Bomba od modré + Teč',
+    subtitle: '2 karty: Bek propálí první linii + útočník před brankovištěm clonu tečuje!',
+    context: 'USER_ATTACK',
+    cardCount: 2,
+    slot1Label: '1. Bek na modré',
+    slot2Label: '2. Clona & Teč',
+    userStatCodes: ['NÁP', 'ROZ'],
+    oppStatCodes: ['BLK', 'POZ'],
+    userSubKeys: ['nap', 'roz'],
+    oppSubKeys: ['blk', 'poz'],
+    recommendedSlots: ['LD', 'RD'],
+    slot2StatCodes: ['TEČ', 'SÍL'],
+    opp2StatCodes: ['CLO', 'RTE'],
+    user2SubKeys: ['tec', 'sil'],
+    opp2SubKeys: ['clo', 'rte'],
+    slot2RecommendedSlots: ['C', 'LW', 'RW'],
+  },
+  COMBO_2ON1_RUSH: {
+    kind: 'COMBO_2ON1_RUSH',
+    title: 'Kombo: Přečíslení 2 na 1',
+    subtitle: '2 karty: Rychlé založení přečíslení + chladnokrevná koncovka!',
+    context: 'USER_ATTACK',
+    cardCount: 2,
+    slot1Label: '1. Rychlý nahrávač',
+    slot2Label: '2. Zakončovatel',
+    userStatCodes: ['RYC', 'PAS'],
+    oppStatCodes: ['POZ', 'AGI'],
+    userSubKeys: ['ryc', 'pas'],
+    oppSubKeys: ['poz', 'agi'],
+    recommendedSlots: ['LW', 'C'],
+    slot2StatCodes: ['ZÁP', 'KLI'],
+    opp2StatCodes: ['PŘES', 'ÚNI'],
+    user2SubKeys: ['zap', 'kli'],
+    opp2SubKeys: ['pres', 'uni'],
+    slot2RecommendedSlots: ['RW', 'LW', 'C'],
+  },
+  COMBO_6V5_SIEGE: {
+    kind: 'COMBO_6V5_SIEGE',
+    title: 'Kombo: Zámek bez brankáře (6v5)',
+    subtitle: '2 karty: Vabank! Při prohře 0/2 soupeř může skórovat do prázdné branky!',
+    context: 'USER_ATTACK',
+    cardCount: 2,
+    slot1Label: '1. Tvůrce zámku',
+    slot2Label: '2. Dorážeč (Clutch)',
+    userStatCodes: ['PAS', 'ROZ'],
+    oppStatCodes: ['BLK', 'VYP'],
+    userSubKeys: ['pas', 'roz'],
+    oppSubKeys: ['blk', 'vyp'],
+    recommendedSlots: ['C', 'LD', 'RD'],
+    slot2StatCodes: ['DOR', 'CLU'],
+    opp2StatCodes: ['TLK', 'GCLU'],
+    user2SubKeys: ['dor', 'clu'],
+    opp2SubKeys: ['tlk', 'gclu'],
+    slot2RecommendedSlots: ['LW', 'RW', 'C'],
+  },
+  COMBO_DEFEND_2ON1: {
+    kind: 'COMBO_DEFEND_2ON1',
+    title: 'Kombo obrany: Brejk soupeře 2 na 1',
+    subtitle: '2 karty: Bek přeruší přihrávku + brankář zavře tyčku proti zakončení!',
+    context: 'USER_DEFENSE',
+    cardCount: 2,
+    slot1Label: '1. Obránce',
+    slot2Label: '2. Náš brankář',
+    userStatCodes: ['POZ', 'VYP'],
+    oppStatCodes: ['PAS', 'RYC'],
+    userSubKeys: ['poz', 'vyp'],
+    oppSubKeys: ['pas', 'ryc'],
+    recommendedSlots: ['LD', 'RD', 'C'],
+    slot2StatCodes: ['PŘES', 'ÚNI'],
+    opp2StatCodes: ['NÁP', 'ZÁP'],
+    user2SubKeys: ['pres', 'uni'],
+    opp2SubKeys: ['nap', 'zap'],
+    slot2RecommendedSlots: ['G'],
+  },
+  COMBO_PK_CREASE_CRISIS: {
+    kind: 'COMBO_PK_CREASE_CRISIS',
+    title: 'Kombo obrany: Závar před brankovištěm',
+    subtitle: '2 karty: Vyčisti prostor před gólmanem + vytáhni druhý zákrok proti dorážce!',
+    context: 'USER_DEFENSE',
+    cardCount: 2,
+    slot1Label: '1. Čistič před bránou',
+    slot2Label: '2. Náš brankář',
+    userStatCodes: ['SÍL', 'BLK'],
+    oppStatCodes: ['SÍL', 'DOR'],
+    userSubKeys: ['sil', 'blk'],
+    oppSubKeys: ['sil', 'dor'],
+    recommendedSlots: ['LD', 'RD'],
+    slot2StatCodes: ['DRU', 'TLK'],
+    opp2StatCodes: ['DOR', 'ZÁP'],
+    user2SubKeys: ['dru', 'tlk'],
+    opp2SubKeys: ['dor', 'zap'],
+    slot2RecommendedSlots: ['G'],
+  },
 };
+
+export interface MatchLengthPreset {
+  mode: MatchLengthMode;
+  label: string;
+  subtitle: string;
+  momentsRange: [number, number];
+  otMoments: number;
+  boostTokensPerPeriod: number;
+  comboChance: number;
+  durationLabel: string;
+}
+
+export const MATCH_LENGTH_PRESETS: Record<MatchLengthMode, MatchLengthPreset> = {
+  QUICK: {
+    mode: 'QUICK',
+    label: 'Rychlý (Sprint)',
+    subtitle: '2–3 momenty / tř. · 1 Boost',
+    momentsRange: [2, 3],
+    otMoments: 1,
+    boostTokensPerPeriod: 1,
+    comboChance: 0.25,
+    durationLabel: '2–3 min',
+  },
+  STANDARD: {
+    mode: 'STANDARD',
+    label: 'Standardní (NHL)',
+    subtitle: '4–5 momentů / tř. · 2 Boosty',
+    momentsRange: [4, 5],
+    otMoments: 2,
+    boostTokensPerPeriod: 2,
+    comboChance: 0.32,
+    durationLabel: '4–6 min',
+  },
+  FULL: {
+    mode: 'FULL',
+    label: 'Plný přenos',
+    subtitle: '6–7 momentů / tř. · 3 Boosty',
+    momentsRange: [6, 7],
+    otMoments: 3,
+    boostTokensPerPeriod: 3,
+    comboChance: 0.36,
+    durationLabel: '7–9 min',
+  },
+};
+
+export interface ActivePenalty {
+  id: string;
+  side: 'HOME' | 'AWAY';
+  player: MatchRosterSlot;
+  remainingSec: number;
+  totalSec: number;
+  isMajor: boolean;
+  isDoubleMinor: boolean;
+  isCoincidental: boolean;
+  reason: string;
+}
 
 export interface ScheduledKeyMoment {
   id: string;
   period: 1 | 2 | 3 | 4;
-  clockSec: number; // ascending 45..1150 in reg, 30..275 in OT
+  clockSec: number;
   timeStr: string;
+  cumTimeStr: string;
   userLineNumber: 1 | 2 | 3 | 4;
   aiLineNumber: 1 | 2 | 3 | 4;
   kind: KeyMomentKind;
   isPowerPlay: boolean;
+  isShortHanded: boolean;
+  isEmptyNetRisk: boolean;
+  strengthBadge: StrengthBadge;
   isClutch: boolean;
   faceoffSide: 'LEFT' | 'RIGHT';
 }
@@ -201,12 +430,27 @@ export interface CardOptionEvaluation {
   winProbabilityPct: number;
 }
 
+export interface DualCardOptionEvaluation {
+  leg1: CardOptionEvaluation;
+  leg2: CardOptionEvaluation;
+  comboSynergyBonus: number;
+  comboSynergyLabel: string | null;
+  combinedWinProbPct: number;
+}
+
 export interface KeyMomentResolution {
   moment: ScheduledKeyMoment;
   usedCardToken: boolean;
+  usedSecondaryToken?: boolean;
   evalResult: CardOptionEvaluation;
+  secondaryEvalResult?: CardOptionEvaluation;
+  comboSynergyBonus?: number;
+  comboSynergyLabel?: string | null;
+  legsWon?: 0 | 1 | 2;
   userWonDuel: boolean;
-  goalScoredBy: 'HOME' | 'AWAY' | null; // HOME = user, AWAY = AI
+  goalScoredBy: 'HOME' | 'AWAY' | null;
+  hitPost?: boolean;
+  isEmptyNetGoal?: boolean;
   passerSlot?: MatchRosterSlot;
   pointShooterSlot?: MatchRosterSlot;
   headline: string;
@@ -215,184 +459,163 @@ export interface KeyMomentResolution {
 }
 
 function formatClockAsc(sec: number): string {
-  const clamped = Math.min(1195, Math.max(8, Math.round(sec)));
+  const clamped = Math.min(1200, Math.max(1, Math.round(sec)));
   const mm = String(Math.floor(clamped / 60)).padStart(2, '0');
   const ss = String(clamped % 60).padStart(2, '0');
   return `${mm}:${ss}`;
 }
 
-/**
- * Vygeneruje rozvrh 2–4 klíčových situací na každou třetinu (celkem 6–12 za zápas)
- * s přesným vytížením lajn podle původních pravidel hry:
- * - 4. lajna: přesně 1 situace za zápas
- * - 3. lajna: 1 až 2 situace za zápas
- * - 1. a 2. elitní lajna: zbytek situací (nadpoloviční většina zápasu)
- */
-export function buildMatchKeyMomentsSchedule(): Record<1 | 2 | 3, ScheduledKeyMoment[]> {
-  const counts: [number, number, number] = [
-    2 + Math.floor(Math.random() * 3), // 2, 3, or 4
-    2 + Math.floor(Math.random() * 3), // 2, 3, or 4
-    2 + Math.floor(Math.random() * 3), // 2, 3, or 4
-  ];
-  const total = counts[0] + counts[1] + counts[2]; // 6..12
+export function computePairComboSynergy(
+  slot1: MatchRosterSlot,
+  slot2: MatchRosterSlot
+): { bonus: number; label: string | null } {
+  if (slot1.template.id === slot2.template.id) return { bonus: 0, label: null };
+  let bonus = 0;
+  const tags: string[] = [];
 
-  const line4Count = 1;
-  const line3Count = total <= 6 ? 1 : Math.random() < 0.55 ? 2 : 1;
-  const remTop = total - line4Count - line3Count;
-  const line1Count = Math.max(2, Math.ceil(remTop * 0.56));
-  const line2Count = Math.max(1, remTop - line1Count);
-
-  const linePool: Array<1 | 2 | 3 | 4> = [
-    4,
-    ...Array(line3Count).fill(3),
-    ...Array(line1Count).fill(1),
-    ...Array(line2Count).fill(2),
-  ];
-
-  // Fisher-Yates shuffle
-  for (let i = linePool.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [linePool[i], linePool[j]] = [linePool[j], linePool[i]];
+  if (slot1.template.clubId === slot2.template.clubId) {
+    bonus += 2;
+    tags.push('Klub +2');
   }
+  if (slot1.template.nation === slot2.template.nation) {
+    bonus += 1;
+    tags.push(`${slot1.template.nation} +1`);
+  }
+  const r1 = slot1.template.role;
+  const r2 = slot2.template.role;
+  const isComplimentary =
+    (r1 === 'PLAYMAKER' && r2 === 'SNIPER') ||
+    (r1 === 'SNIPER' && r2 === 'PLAYMAKER') ||
+    (r1 === 'OFFENSIVE_D' && r2 === 'POWER_FORWARD') ||
+    (r1 === 'POWER_FORWARD' && r2 === 'OFFENSIVE_D') ||
+    (r1 === 'TWO_WAY' && (r2 === 'SNIPER' || r2 === 'PLAYMAKER')) ||
+    (r2 === 'TWO_WAY' && (r1 === 'SNIPER' || r1 === 'PLAYMAKER')) ||
+    (slot2.template.position === 'G' && (r1 === 'SHUTDOWN_D' || r1 === 'ENFORCER_D')) ||
+    (slot1.template.position === 'G' && (r2 === 'SHUTDOWN_D' || r2 === 'ENFORCER_D'));
 
-  const attackPool: KeyMomentKind[] = [
-    'WRIST_SLOT',
-    'ONE_TIMER',
-    'POINT_DEFLECTION',
-    'CREASE_REBOUND',
-    'BREAKAWAY',
-    'FACEOFF_PLAY',
-  ];
-  const defensePool: KeyMomentKind[] = [
-    'SHOT_BLOCK',
-    'BOARD_HIT',
-    'POKE_DEFENSE',
-    'GOALIE_PK_STAND',
-  ];
-
-  const schedule: Record<1 | 2 | 3, ScheduledKeyMoment[]> = { 1: [], 2: [], 3: [] };
-  let ptr = 0;
-  let lastKind: KeyMomentKind | null = null;
-
-  ([1, 2, 3] as const).forEach((period) => {
-    const cnt = counts[period - 1];
-    // Evenly spaced windows within 20-minute period (1200s) so clock ticks smoothly between moments
-    const segLen = 1060 / cnt;
-    const periodList: ScheduledKeyMoment[] = [];
-
-    for (let idx = 0; idx < cnt; idx++) {
-      const clockSec = Math.round(75 + idx * segLen + Math.random() * (segLen * 0.58));
-      const userLine = linePool[ptr++] ?? 1;
-      const aiLineRoll = Math.random();
-      const aiLine: 1 | 2 | 3 | 4 =
-        aiLineRoll < 0.38 ? 1 : aiLineRoll < 0.68 ? 2 : aiLineRoll < 0.88 ? 3 : 4;
-
-      // ~65% offensive key moments, ~35% defensive/goalie key moments, guaranteeing variety
-      const isOffense = idx === cnt - 1 && periodList.every((m) => KEY_MOMENT_SCENARIOS[m.kind].context !== 'USER_ATTACK')
-        ? true
-        : Math.random() < 0.65;
-
-      const sourcePool = isOffense ? attackPool : defensePool;
-      const candidates = sourcePool.filter((k) => k !== lastKind);
-      const kind = candidates[Math.floor(Math.random() * candidates.length)] ?? sourcePool[0];
-      lastKind = kind;
-
-      const meta = KEY_MOMENT_SCENARIOS[kind];
-      const isPowerPlay = Boolean(meta.isPowerPlayScenario || (kind === 'ONE_TIMER' && Math.random() < 0.6));
-      const isClutch = period === 3 && clockSec >= 980;
-
-      periodList.push({
-        id: `km-p${period}-${idx + 1}`,
-        period,
-        clockSec,
-        timeStr: formatClockAsc(clockSec),
-        userLineNumber: userLine,
-        aiLineNumber: aiLine,
-        kind,
-        isPowerPlay,
-        isClutch,
-        faceoffSide: Math.random() < 0.5 ? 'RIGHT' : 'LEFT',
-      });
-    }
-
-    schedule[period] = periodList.sort((a, b) => a.clockSec - b.clockSec);
-  });
-
-  return schedule;
+  if (isComplimentary) {
+    bonus += 2;
+    tags.push('Role +2');
+  }
+  const capped = Math.min(4, bonus);
+  return { bonus: capped, label: tags.length > 0 ? tags.join(' · ') : null };
 }
 
-export function buildOvertimeKeyMoment(): ScheduledKeyMoment {
-  const otKinds: KeyMomentKind[] = ['BREAKAWAY', 'ONE_TIMER', 'WRIST_SLOT'];
-  const kind = otKinds[Math.floor(Math.random() * otKinds.length)];
-  const clockSec = 115 + Math.floor(Math.random() * 110);
-  return {
-    id: 'km-ot-1',
-    period: 4,
-    clockSec,
-    timeStr: formatClockAsc(clockSec),
-    userLineNumber: 1,
-    aiLineNumber: 1,
-    kind,
-    isPowerPlay: false,
-    isClutch: true,
-    faceoffSide: 'RIGHT',
-  };
-}
-
-/**
- * Vrací kandidáty z hráčovy aktuální formace na ledě pro daný klíčový moment.
- * V poli vrací všech 5 hráčů aktivní pětky (LW, C, RW, LD, RD), u GOALIE_PK_STAND i brankáře G!
- */
 export function getEligibleUserSlotsForMoment(
   userTeam: MatchTeamSetup,
-  moment: ScheduledKeyMoment
+  moment: ScheduledKeyMoment,
+  leg: 1 | 2 = 1
 ): MatchRosterSlot[] {
   const line = userTeam.lines[moment.userLineNumber - 1] ?? userTeam.lines[0];
+  const baseSkaters = [line.lw, line.c, line.rw, line.ld, line.rd];
+
   if (moment.kind === 'GOALIE_PK_STAND') {
     return [userTeam.goalie, line.ld, line.rd, line.c];
   }
-  return [line.lw, line.c, line.rw, line.ld, line.rd];
+  if (
+    leg === 2 &&
+    (moment.kind === 'COMBO_DEFEND_2ON1' || moment.kind === 'COMBO_PK_CREASE_CRISIS')
+  ) {
+    return [userTeam.goalie, line.ld, line.rd];
+  }
+  if (
+    moment.isPowerPlay &&
+    userTeam.ppUnits[0].length >= 5 &&
+    (moment.userLineNumber === 1 || moment.userLineNumber === 2)
+  ) {
+    return userTeam.ppUnits[moment.userLineNumber - 1];
+  }
+  if (
+    moment.isShortHanded &&
+    userTeam.pkUnits[0].length >= 4 &&
+    leg === 1
+  ) {
+    return userTeam.pkUnits[moment.userLineNumber % 2];
+  }
+  return baseSkaters;
 }
 
-function pickOpponentDuelActor(
+function pickOpponentActorForLeg(
   aiTeam: MatchTeamSetup,
   aiLine: MatchLineUnit,
-  moment: ScheduledKeyMoment
+  moment: ScheduledKeyMoment,
+  leg: 1 | 2
 ): MatchRosterSlot {
   const meta = KEY_MOMENT_SCENARIOS[moment.kind];
   if (meta.context === 'USER_ATTACK') {
+    if (moment.kind === 'COMBO_PASS_ONETIMER' && leg === 1) return aiLine.ld;
+    if (moment.kind === 'COMBO_POINT_TIP' && leg === 1) return aiLine.rd;
+    if (moment.kind === 'COMBO_2ON1_RUSH' && leg === 1) return aiLine.ld;
+    if (moment.kind === 'COMBO_6V5_SIEGE' && leg === 1) return aiLine.rd;
     return aiTeam.goalie;
   }
   if (moment.kind === 'BOARD_HIT') {
     return aiLine.ld.ovr >= aiLine.rd.ovr ? aiLine.ld : aiLine.rd;
   }
-  // Best AI shooter on ice for SHOT_BLOCK / POKE_DEFENSE / GOALIE_PK_STAND
   const skaters = [aiLine.lw, aiLine.c, aiLine.rw, aiLine.ld, aiLine.rd];
+  if (leg === 1 && meta.cardCount === 2) {
+    return skaters.reduce((best, curr) => {
+      const bS = getEffectiveSkaterSubAttributes(best.template, best.instance);
+      const cS = getEffectiveSkaterSubAttributes(curr.template, curr.instance);
+      return cS.pas + cS.ryc > bS.pas + bS.ryc ? curr : best;
+    }, skaters[0]);
+  }
   return skaters.reduce((best, curr) => {
-    const bSub = getEffectiveSkaterSubAttributes(best.template, best.instance);
-    const cSub = getEffectiveSkaterSubAttributes(curr.template, curr.instance);
-    const bVal = moment.kind === 'POKE_DEFENSE' ? bSub.kli + bSub.zry : bSub.nap + bSub.zap;
-    const cVal = moment.kind === 'POKE_DEFENSE' ? cSub.kli + cSub.zry : cSub.nap + cSub.zap;
+    const bS = getEffectiveSkaterSubAttributes(best.template, best.instance);
+    const cS = getEffectiveSkaterSubAttributes(curr.template, curr.instance);
+    const bVal = moment.kind === 'POKE_DEFENSE' ? bS.kli + bS.zry : bS.nap + bS.zap;
+    const cVal = moment.kind === 'POKE_DEFENSE' ? cS.kli + cS.zry : cS.nap + cS.zap;
     return cVal > bVal ? curr : best;
   }, skaters[0]);
 }
 
-function getDuelCalibration(kind: KeyMomentKind, usedCardToken: boolean): { k: number; beta0: number } {
-  // Spotlight card activation gives tangible tactical leverage, while keeping real hockey drama!
+function getDuelCalibration(
+  kind: KeyMomentKind,
+  usedCardToken: boolean,
+  isComboLeg = false,
+  lengthMode: MatchLengthMode = 'STANDARD'
+): { k: number; beta0: number } {
+  const boostShift = usedCardToken ? 0.38 : 0;
+  const meta = KEY_MOMENT_SCENARIOS[kind];
+  const isAttack = meta.context === 'USER_ATTACK';
+  // Keep combined game totals realistic (~5.2–6.4 goals) & balanced win rate across all 3 lengths!
+  const lengthShift =
+    lengthMode === 'FULL'
+      ? isAttack
+        ? -0.78
+        : 0.22
+      : lengthMode === 'STANDARD'
+      ? isAttack
+        ? -0.45
+        : -0.02
+      : isAttack
+      ? -0.05
+      : -0.35;
+
+  if (isComboLeg) {
+    return {
+      k: 0.08,
+      beta0: (isAttack ? -0.25 : -0.35) + boostShift + lengthShift,
+    };
+  }
   switch (kind) {
+    case 'PENALTY_SHOT_LIVE':
+      return { k: 0.085, beta0: -0.15 + boostShift };
     case 'BREAKAWAY':
     case 'ONE_TIMER':
-      return { k: 0.085, beta0: usedCardToken ? 0.35 : -0.65 };
+      return { k: 0.085, beta0: -0.5 + boostShift + lengthShift };
     case 'WRIST_SLOT':
     case 'POINT_DEFLECTION':
     case 'CREASE_REBOUND':
     case 'FACEOFF_PLAY':
-      return { k: 0.085, beta0: usedCardToken ? 0.22 : -0.82 };
+      return { k: 0.085, beta0: -0.68 + boostShift + lengthShift };
     case 'SHOT_BLOCK':
     case 'BOARD_HIT':
     case 'POKE_DEFENSE':
     case 'GOALIE_PK_STAND':
-      return { k: 0.085, beta0: usedCardToken ? 0.65 : -0.15 };
+      return { k: 0.085, beta0: -0.28 + boostShift + lengthShift };
+    default:
+      return { k: 0.085, beta0: -0.3 + boostShift + lengthShift };
   }
 }
 
@@ -401,26 +624,32 @@ export function evaluateKeyMomentCardOption(
   userTeam: MatchTeamSetup,
   aiTeam: MatchTeamSetup,
   moment: ScheduledKeyMoment,
-  useCardToken: boolean
+  useCardToken: boolean,
+  leg: 1 | 2 = 1,
+  synergyBonus = 0,
+  momentum = 0,
+  lengthMode: MatchLengthMode = 'STANDARD'
 ): CardOptionEvaluation {
   const meta = KEY_MOMENT_SCENARIOS[moment.kind];
   const uLine = userTeam.lines[moment.userLineNumber - 1] ?? userTeam.lines[0];
   const aLine = aiTeam.lines[moment.aiLineNumber - 1] ?? aiTeam.lines[0];
-  const oppSlot = pickOpponentDuelActor(aiTeam, aLine, moment);
+  const oppSlot = pickOpponentActorForLeg(aiTeam, aLine, moment, leg);
 
-  let s1Val = 80;
-  let s2Val = 80;
+  const statCodes = leg === 2 && meta.slot2StatCodes ? meta.slot2StatCodes : meta.userStatCodes;
+  const oppCodes = leg === 2 && meta.opp2StatCodes ? meta.opp2StatCodes : meta.oppStatCodes;
+  const uKeys = leg === 2 && meta.user2SubKeys ? meta.user2SubKeys : meta.userSubKeys;
+  const oKeys = leg === 2 && meta.opp2SubKeys ? meta.opp2SubKeys : meta.oppSubKeys;
 
+  let s1Val = userSlot.ovr;
+  let s2Val = userSlot.ovr;
   if (userSlot.template.position === 'G') {
     const gEff: GoalieSubAttributes = getEffectiveGoalieSubAttributes(
       userSlot.template,
       userSlot.instance,
       { assignedSlot: 'G', isClutchMoment: moment.isClutch }
     );
-    const k1 = (meta.userSubKeys[0] as GoalieSubStatKey) ?? 'pres';
-    const k2 = (meta.userSubKeys[1] as GoalieSubStatKey) ?? 'zak';
-    s1Val = Math.round(gEff[k1] ?? userSlot.ovr);
-    s2Val = Math.round(gEff[k2] ?? userSlot.ovr);
+    s1Val = Math.round(gEff[(uKeys[0] as GoalieSubStatKey) ?? 'pres'] ?? userSlot.ovr);
+    s2Val = Math.round(gEff[(uKeys[1] as GoalieSubStatKey) ?? 'zak'] ?? userSlot.ovr);
   } else {
     const skEff: SkaterSubAttributes = getEffectiveSkaterSubAttributes(
       userSlot.template,
@@ -432,23 +661,19 @@ export function evaluateKeyMomentCardOption(
         isClutchMoment: moment.isClutch,
       }
     );
-    const k1 = (meta.userSubKeys[0] as SkaterSubStatKey) ?? 'zap';
-    const k2 = (meta.userSubKeys[1] as SkaterSubStatKey) ?? 'kli';
-    s1Val = Math.round(skEff[k1] ?? userSlot.ovr);
-    s2Val = Math.round(skEff[k2] ?? userSlot.ovr);
+    s1Val = Math.round(skEff[(uKeys[0] as SkaterSubStatKey) ?? 'zap'] ?? userSlot.ovr);
+    s2Val = Math.round(skEff[(uKeys[1] as SkaterSubStatKey) ?? 'kli'] ?? userSlot.ovr);
   }
 
-  let o1Val = 80;
-  let o2Val = 80;
+  let o1Val = oppSlot.ovr;
+  let o2Val = oppSlot.ovr;
   if (oppSlot.template.position === 'G') {
     const gEff = getEffectiveGoalieSubAttributes(oppSlot.template, oppSlot.instance, {
       assignedSlot: 'G',
       isClutchMoment: moment.isClutch,
     });
-    const ok1 = (meta.oppSubKeys[0] as GoalieSubStatKey) ?? 'uhl';
-    const ok2 = (meta.oppSubKeys[1] as GoalieSubStatKey) ?? 'lap';
-    o1Val = Math.round(gEff[ok1] ?? oppSlot.ovr);
-    o2Val = Math.round(gEff[ok2] ?? oppSlot.ovr);
+    o1Val = Math.round(gEff[(oKeys[0] as GoalieSubStatKey) ?? 'uhl'] ?? oppSlot.ovr);
+    o2Val = Math.round(gEff[(oKeys[1] as GoalieSubStatKey) ?? 'lap'] ?? oppSlot.ovr);
   } else {
     const skEff = getEffectiveSkaterSubAttributes(oppSlot.template, oppSlot.instance, {
       assignedSlot: oppSlot.assignedSlot,
@@ -456,43 +681,41 @@ export function evaluateKeyMomentCardOption(
       energy: aLine.energy,
       isClutchMoment: moment.isClutch,
     });
-    const ok1 = (meta.oppSubKeys[0] as SkaterSubStatKey) ?? 'nap';
-    const ok2 = (meta.oppSubKeys[1] as SkaterSubStatKey) ?? 'zap';
-    o1Val = Math.round(skEff[ok1] ?? oppSlot.ovr);
-    o2Val = Math.round(skEff[ok2] ?? oppSlot.ovr);
+    o1Val = Math.round(skEff[(oKeys[0] as SkaterSubStatKey) ?? 'nap'] ?? oppSlot.ovr);
+    o2Val = Math.round(skEff[(oKeys[1] as SkaterSubStatKey) ?? 'zap'] ?? oppSlot.ovr);
   }
 
   const baseScore = Math.round(s1Val * 0.58 + s2Val * 0.42);
   const opponentScore = Math.round(o1Val * 0.58 + o2Val * 0.42);
 
-  // Special ability & spotlight bonus when player actively deploys their period card!
   let abilityBoost = 0;
   let abilityName: string | undefined;
   if (useCardToken && userSlot.template.ability) {
     const abilitySubTargets = getAbilityTargetSubStats(userSlot.template);
-    const matchesScenario = abilitySubTargets.some((k) =>
-      (meta.userSubKeys as string[]).includes(k)
-    );
+    const matchesScenario = abilitySubTargets.some((k) => (uKeys as string[]).includes(k));
     abilityBoost = matchesScenario
       ? userSlot.template.ability.boost
       : Math.max(2, Math.round(userSlot.template.ability.boost * 0.55));
     abilityName = userSlot.template.ability.name;
   }
 
-  const chemistryBoost = useCardToken ? Math.max(1, userSlot.chemistryBonus) : 0;
+  const chemistryBoost = useCardToken ? Math.max(1, userSlot.chemistryBonus) : Math.max(0, userSlot.chemistryBonus);
   const spotlightCardBonus = useCardToken ? 3 : 0;
+  const momBonus = Math.round(Math.max(-2, Math.min(2, momentum / 35)));
 
-  const finalUserScore = baseScore + abilityBoost + chemistryBoost + spotlightCardBonus;
-  const { k, beta0 } = getDuelCalibration(moment.kind, useCardToken);
+  const finalUserScore =
+    baseScore + abilityBoost + chemistryBoost + spotlightCardBonus + synergyBonus + momBonus;
+
+  const { k, beta0 } = getDuelCalibration(moment.kind, useCardToken, meta.cardCount === 2, lengthMode);
   const logit = k * (finalUserScore - opponentScore) + beta0;
   const prob = 1 / (1 + Math.exp(-logit));
-  const winProbabilityPct = Math.min(94, Math.max(14, Math.round(prob * 100)));
+  const winProbabilityPct = Math.min(93, Math.max(12, Math.round(prob * 100)));
 
   return {
     slot: userSlot,
-    stat1Code: meta.userStatCodes[0],
+    stat1Code: statCodes[0],
     stat1Val: s1Val,
-    stat2Code: meta.userStatCodes[1],
+    stat2Code: statCodes[1],
     stat2Val: s2Val,
     baseScore,
     abilityBoost,
@@ -501,31 +724,81 @@ export function evaluateKeyMomentCardOption(
     spotlightCardBonus,
     finalUserScore,
     opponentSlot: oppSlot,
-    oppStat1Code: meta.oppStatCodes[0],
+    oppStat1Code: oppCodes[0],
     oppStat1Val: o1Val,
-    oppStat2Code: meta.oppStatCodes[1],
+    oppStat2Code: oppCodes[1],
     oppStat2Val: o2Val,
     opponentScore,
     winProbabilityPct,
   };
 }
 
-/**
- * Vybere automaticky nejvhodnějšího hráče z aktivní pětky, když uživatel šetří kartu (Dohrát AI)
- * nebo už kartu v této třetině spotřeboval.
- */
+export function evaluateDualCardMoment(
+  slot1: MatchRosterSlot,
+  slot2: MatchRosterSlot,
+  userTeam: MatchTeamSetup,
+  aiTeam: MatchTeamSetup,
+  moment: ScheduledKeyMoment,
+  useBoost: boolean,
+  momentum = 0,
+  lengthMode: MatchLengthMode = 'STANDARD'
+): DualCardOptionEvaluation {
+  const syn = computePairComboSynergy(slot1, slot2);
+  const halfSyn = Math.ceil(syn.bonus / 2);
+  const leg1 = evaluateKeyMomentCardOption(
+    slot1,
+    userTeam,
+    aiTeam,
+    moment,
+    useBoost,
+    1,
+    halfSyn,
+    momentum,
+    lengthMode
+  );
+  const leg2 = evaluateKeyMomentCardOption(
+    slot2,
+    userTeam,
+    aiTeam,
+    moment,
+    useBoost,
+    2,
+    syn.bonus - halfSyn,
+    momentum,
+    lengthMode
+  );
+  const p1 = leg1.winProbabilityPct / 100;
+  const p2 = leg2.winProbabilityPct / 100;
+  // Full success (2/2) + partial conversion (1/2) weighted by 50%
+  const combined = p1 * p2 + 0.5 * (p1 * (1 - p2) + (1 - p1) * p2);
+  return {
+    leg1,
+    leg2,
+    comboSynergyBonus: syn.bonus,
+    comboSynergyLabel: syn.label,
+    combinedWinProbPct: Math.min(95, Math.max(15, Math.round(combined * 100))),
+  };
+}
+
 export function pickDefaultAiControlledUserSlot(
   userTeam: MatchTeamSetup,
   aiTeam: MatchTeamSetup,
-  moment: ScheduledKeyMoment
+  moment: ScheduledKeyMoment,
+  leg: 1 | 2 = 1,
+  excludeId?: string
 ): MatchRosterSlot {
-  const candidates = getEligibleUserSlotsForMoment(userTeam, moment);
+  const candidates = getEligibleUserSlotsForMoment(userTeam, moment, leg).filter(
+    (s) => s.template.id !== excludeId
+  );
+  const pool =
+    candidates.length > 0 ? candidates : getEligibleUserSlotsForMoment(userTeam, moment, leg);
   const meta = KEY_MOMENT_SCENARIOS[moment.kind];
-  let best = candidates[0];
+  const rec = leg === 2 && meta.slot2RecommendedSlots ? meta.slot2RecommendedSlots : meta.recommendedSlots;
+  let best = pool[0];
   let bestVal = -999;
-  for (const c of candidates) {
-    const ev = evaluateKeyMomentCardOption(c, userTeam, aiTeam, moment, false);
-    const slotPref = meta.recommendedSlots.includes(c.assignedSlot) ? 3 : 0;
+  for (const c of pool) {
+    const ev = evaluateKeyMomentCardOption(c, userTeam, aiTeam, moment, false, leg);
+    const slotPref = rec.includes(c.assignedSlot) ? 3 : 0;
     if (ev.finalUserScore + slotPref > bestVal) {
       bestVal = ev.finalUserScore + slotPref;
       best = c;
@@ -534,10 +807,6 @@ export function pickDefaultAiControlledUserSlot(
   return best;
 }
 
-/**
- * Živý stav interaktivního zápasu, který kombinuje rychlá běžná střídání na pozadí
- * a 2–4 klíčové 2D situace v každé třetině.
- */
 export class LiveMatchController {
   public homeTeam: MatchTeamSetup;
   public awayTeam: MatchTeamSetup;
@@ -547,15 +816,40 @@ export class LiveMatchController {
   public playerStats: Record<string, PlayerMatchStatLine> = {};
   public wentToOvertime = false;
   public wentToShootout = false;
+  public lengthMode: MatchLengthMode;
+  public tactics: MatchTacticsState = { ...DEFAULT_MATCH_TACTICS };
+  public momentum = 5; // -100 (away) to +100 (home)
+  public activePenalties: ActivePenalty[] = [];
+  public icingLock = { HOME: false, AWAY: false };
+  public homeTimeoutLeft = true;
+  public awayTimeoutLeft = true;
+  public refereeStrictness: number;
+  private commercialBreaksUsed = [0, 0, 0];
   private eventCounter = 1;
+  private penCounter = 1;
+  private lastGoalSide: 'HOME' | 'AWAY' | null = null;
+  private lastScorerStatKey: string | null = null;
+  private homeGwgCandidateKey: string | null = null;
+  private awayGwgCandidateKey: string | null = null;
 
-  constructor(homeSetup: MatchTeamSetup, awaySetup: MatchTeamSetup) {
+  constructor(
+    homeSetup: MatchTeamSetup,
+    awaySetup: MatchTeamSetup,
+    lengthMode: MatchLengthMode = 'STANDARD'
+  ) {
+    this.lengthMode = lengthMode;
     this.homeTeam = {
       ...homeSetup,
+      isGoaliePulled: false,
+      activeGoalieRole: 'STARTER',
+      goalie: homeSetup.starterGoalie,
       lines: homeSetup.lines.map((l) => ({ ...l, energy: 100 })) as MatchTeamSetup['lines'],
     };
     this.awayTeam = {
       ...awaySetup,
+      isGoaliePulled: false,
+      activeGoalieRole: 'STARTER',
+      goalie: awaySetup.starterGoalie,
       lines: awaySetup.lines.map((l) => ({ ...l, energy: 100 })) as MatchTeamSetup['lines'],
     };
     this.homeStats = createEmptyBoxScore();
@@ -565,7 +859,8 @@ export class LiveMatchController {
       ['HOME', this.homeTeam],
       ['AWAY', this.awayTeam],
     ] as const) {
-      this.ensureStatLine(team.goalie, side);
+      this.ensureStatLine(team.starterGoalie, side);
+      this.ensureStatLine(team.backupGoalie, side);
       for (const l of team.lines) {
         this.ensureStatLine(l.lw, side);
         this.ensureStatLine(l.c, side);
@@ -574,6 +869,33 @@ export class LiveMatchController {
         this.ensureStatLine(l.rd, side);
       }
     }
+
+    const env = rollMatchEnvironment();
+    this.refereeStrictness = env.refereeStrictness;
+    const intro = formatPreMatchIntro(
+      this.homeTeam.name,
+      `${this.homeTeam.starterGoalie.template.lastName} (${this.homeTeam.backupGoalie.template.lastName})`,
+      this.awayTeam.name,
+      `${this.awayTeam.starterGoalie.template.lastName} (${this.awayTeam.backupGoalie.template.lastName})`,
+      env.arena,
+      env.attendance,
+      env.refs,
+      env.strictnessLabel
+    );
+    this.pushEvent({
+      period: 1,
+      timeStr: '00:00',
+      cumTimeStr: '00:00',
+      teamSide: 'HOME',
+      kind: 'PRE_MATCH',
+      importance: 'DETAIL',
+      headline: intro.headline,
+      detail: intro.detail,
+    });
+  }
+
+  public setTactics(patch: Partial<MatchTacticsState>) {
+    this.tactics = { ...this.tactics, ...patch };
   }
 
   public ensureStatLine(slot: MatchRosterSlot, side: 'HOME' | 'AWAY'): PlayerMatchStatLine {
@@ -581,20 +903,36 @@ export class LiveMatchController {
     if (!this.playerStats[key]) {
       this.playerStats[key] = {
         playerId: slot.template.id,
+        instanceId: slot.instanceId,
         fullName: slot.template.fullName,
         teamSide: side,
         position: slot.template.position,
         slot: slot.assignedSlot,
         goals: 0,
         assists: 0,
+        plusMinus: 0,
         shots: 0,
+        shotsWide: 0,
+        postsHit: 0,
+        ppGoals: 0,
+        shGoals: 0,
+        gwGoals: 0,
         blocks: 0,
         hits: 0,
+        pim: 0,
         faceoffsWon: 0,
         faceoffsTaken: 0,
+        toiSec: 0,
+        shifts: 0,
+        duelsWon: 0,
+        duelsPlayed: 0,
         saves: 0,
         shotsAgainst: 0,
+        goalsAgainst: 0,
+        goalieSec: 0,
         reboundSaves: 0,
+        shootoutSaves: 0,
+        shootoutShotsAgainst: 0,
       };
     }
     return this.playerStats[key];
@@ -611,229 +949,1174 @@ export class LiveMatchController {
     return ev;
   }
 
+  public getSkaterCounts(isOvertime = false): {
+    homeSkaters: number;
+    awaySkaters: number;
+    strengthForHome: StrengthBadge;
+    homeHasPP: boolean;
+    awayHasPP: boolean;
+    shortestPenaltySec: number;
+  } {
+    const base = isOvertime ? 3 : 5;
+    const hPens = this.activePenalties.filter((p) => p.side === 'HOME' && !p.isCoincidental);
+    const aPens = this.activePenalties.filter((p) => p.side === 'AWAY' && !p.isCoincidental);
+
+    const hDown = Math.min(2, hPens.length);
+    const aDown = Math.min(2, aPens.length);
+
+    let homeSkaters = Math.max(3, base - hDown) + (this.homeTeam.isGoaliePulled ? 1 : 0);
+    let awaySkaters = Math.max(3, base - aDown) + (this.awayTeam.isGoaliePulled ? 1 : 0);
+    if (isOvertime && (hDown > 0 || aDown > 0)) {
+      // NHL OT rule: opponent gets extra skater instead of going below 3!
+      homeSkaters = Math.min(5, 3 + aDown) + (this.homeTeam.isGoaliePulled ? 1 : 0);
+      awaySkaters = Math.min(5, 3 + hDown) + (this.awayTeam.isGoaliePulled ? 1 : 0);
+    }
+
+    const strengthForHome = getStrengthBadge(
+      homeSkaters,
+      awaySkaters,
+      this.awayTeam.isGoaliePulled
+    );
+    const allTimers = [...hPens, ...aPens].map((p) => p.remainingSec);
+    return {
+      homeSkaters,
+      awaySkaters,
+      strengthForHome,
+      homeHasPP: homeSkaters > awaySkaters && !this.homeTeam.isGoaliePulled,
+      awayHasPP: awaySkaters > homeSkaters && !this.awayTeam.isGoaliePulled,
+      shortestPenaltySec: allTimers.length > 0 ? Math.min(...allTimers) : 0,
+    };
+  }
+
+  public shiftMomentum(delta: number) {
+    this.momentum = Math.max(-100, Math.min(100, Math.round(this.momentum + delta)));
+  }
+
+  public useCoachTimeout(
+    side: 'HOME' | 'AWAY',
+    period: 1 | 2 | 3 | 4,
+    clockSec: number
+  ): boolean {
+    if (side === 'HOME' && !this.homeTimeoutLeft) return false;
+    if (side === 'AWAY' && !this.awayTimeoutLeft) return false;
+    if (side === 'HOME') this.homeTimeoutLeft = false;
+    else this.awayTimeoutLeft = false;
+
+    const team = side === 'HOME' ? this.homeTeam : this.awayTeam;
+    for (const l of team.lines) {
+      l.energy = Math.min(100, l.energy + 30);
+    }
+    this.icingLock[side] = false;
+    this.shiftMomentum(side === 'HOME' ? 22 : -22);
+
+    this.pushEvent({
+      period,
+      timeStr: formatClockAsc(clockSec),
+      cumTimeStr: formatCumulativeClock(period, clockSec),
+      teamSide: side,
+      kind: 'TIMEOUT',
+      importance: 'IMPORTANT',
+      headline: `Oddechový čas: ${team.name}`,
+      detail: 'Trenér uklidnil tým, zastavil tlak soupeře a doplnil +30 % energie všem formacím.',
+    });
+    return true;
+  }
+
+  public togglePullGoalie(
+    side: 'HOME' | 'AWAY',
+    pulled: boolean,
+    period: 1 | 2 | 3 | 4,
+    clockSec: number
+  ) {
+    const team = side === 'HOME' ? this.homeTeam : this.awayTeam;
+    if (team.isGoaliePulled === pulled) return;
+    team.isGoaliePulled = pulled;
+
+    this.pushEvent({
+      period,
+      timeStr: formatClockAsc(clockSec),
+      cumTimeStr: formatCumulativeClock(period, clockSec),
+      teamSide: side,
+      kind: 'GOALIE_PULL',
+      importance: 'IMPORTANT',
+      headline: pulled
+        ? `${team.goalie.template.lastName} opouští branku — hra bez gólmana!`
+        : `${team.goalie.template.lastName} se vrací zpět do brankoviště`,
+      detail: pulled
+        ? `${team.name} zkouší vabank s šestým hráčem v poli!`
+        : 'Tým znovu obsazuje branku před pokračováním hry.',
+    });
+  }
+
+  public swapActiveGoalie(
+    side: 'HOME' | 'AWAY',
+    period: 1 | 2 | 3 | 4,
+    clockSec: number,
+    reasonText?: string
+  ): boolean {
+    const team = side === 'HOME' ? this.homeTeam : this.awayTeam;
+    if (team.starterGoalie.template.id === team.backupGoalie.template.id) return false;
+
+    const outgoing = team.goalie;
+    const nextRole = team.activeGoalieRole === 'STARTER' ? 'BACKUP' : 'STARTER';
+    const incoming = nextRole === 'BACKUP' ? team.backupGoalie : team.starterGoalie;
+    team.activeGoalieRole = nextRole;
+    team.goalie = incoming;
+    team.isGoaliePulled = false;
+
+    this.shiftMomentum(side === 'HOME' ? 10 : -10);
+    this.pushEvent({
+      period,
+      timeStr: formatClockAsc(clockSec),
+      cumTimeStr: formatCumulativeClock(period, clockSec),
+      teamSide: side,
+      kind: 'GOALIE_CHANGE',
+      importance: 'IMPORTANT',
+      headline: `Střídání brankářů (${team.shortCode}): ${incoming.template.fullName}`,
+      detail:
+        reasonText ??
+        `Z ledu odchází ${outgoing.template.fullName}, do branky nastupuje ${incoming.template.fullName}.`,
+    });
+    return true;
+  }
+
+  public buildMomentTimestampsForPeriod(period: 1 | 2 | 3 | 4): number[] {
+    const preset = MATCH_LENGTH_PRESETS[this.lengthMode];
+    if (period === 4) {
+      const cnt = preset.otMoments;
+      const out: number[] = [];
+      for (let i = 0; i < cnt; i++) {
+        out.push(Math.round(55 + (i * 210) / Math.max(1, cnt) + Math.random() * 45));
+      }
+      return out.sort((a, b) => a - b);
+    }
+    const [minC, maxC] = preset.momentsRange;
+    const cnt = minC + Math.floor(Math.random() * (maxC - minC + 1));
+    const seg = 1060 / cnt;
+    const out: number[] = [];
+    for (let i = 0; i < cnt; i++) {
+      out.push(Math.min(1170, Math.round(70 + i * seg + Math.random() * (seg * 0.6))));
+    }
+    return out.sort((a, b) => a - b);
+  }
+
+  public createDynamicMomentAt(
+    period: 1 | 2 | 3 | 4,
+    clockSec: number,
+    forceKind?: KeyMomentKind
+  ): ScheduledKeyMoment {
+    const preset = MATCH_LENGTH_PRESETS[this.lengthMode];
+    const isOT = period === 4;
+    const counts = this.getSkaterCounts(isOT);
+    const isClutch = isOT || (period === 3 && clockSec >= 980);
+
+    // Line selection weighted by tactics & ice time realism
+    const lineRoll = Math.random();
+    const userLineNumber: 1 | 2 | 3 | 4 =
+      isClutch || counts.homeHasPP
+        ? lineRoll < 0.56
+          ? 1
+          : lineRoll < 0.9
+          ? 2
+          : 3
+        : lineRoll < 0.36
+        ? 1
+        : lineRoll < 0.67
+        ? 2
+        : lineRoll < 0.87
+        ? 3
+        : 4;
+
+    const aiLineNumber: 1 | 2 | 3 | 4 =
+      lineRoll < 0.38 ? 1 : lineRoll < 0.7 ? 2 : lineRoll < 0.9 ? 3 : 4;
+
+    let kind: KeyMomentKind;
+    if (forceKind) {
+      kind = forceKind;
+    } else if (this.homeTeam.isGoaliePulled) {
+      kind = 'COMBO_6V5_SIEGE';
+    } else if (this.awayTeam.isGoaliePulled && Math.random() < 0.55) {
+      kind = 'COMBO_6V5_SIEGE';
+    } else {
+      // Tactical risk influences Attack vs Defense share!
+      let attackProb = 0.55 + this.momentum * 0.0018;
+      if (this.tactics.risk === 'HIGH_PRESSURE') attackProb += 0.1;
+      if (this.tactics.risk === 'CAUTIOUS') attackProb -= 0.08;
+      if (counts.homeHasPP) attackProb += 0.22;
+      if (counts.awayHasPP) attackProb -= 0.22;
+      attackProb = Math.min(0.84, Math.max(0.24, attackProb));
+
+      const isAttack = Math.random() < attackProb;
+      let comboProb = preset.comboChance;
+      if (this.tactics.shooting === 'PATIENT_COMBO') comboProb += 0.15;
+      if (counts.homeSkaters >= 5 && counts.awaySkaters <= 3) comboProb += 0.28;
+      const isCombo = Math.random() < comboProb;
+
+      if (isAttack) {
+        if (isCombo) {
+          const comboAttack: KeyMomentKind[] =
+            this.tactics.shooting === 'SHOOT_OFTEN'
+              ? ['COMBO_POINT_TIP', 'COMBO_2ON1_RUSH', 'COMBO_PASS_ONETIMER']
+              : this.tactics.shooting === 'PATIENT_COMBO'
+              ? ['COMBO_PASS_ONETIMER', 'COMBO_PASS_ONETIMER', 'COMBO_2ON1_RUSH']
+              : ['COMBO_PASS_ONETIMER', 'COMBO_POINT_TIP', 'COMBO_2ON1_RUSH'];
+          kind = comboAttack[Math.floor(Math.random() * comboAttack.length)];
+        } else {
+          const singleAttack: KeyMomentKind[] =
+            this.tactics.shooting === 'SHOOT_OFTEN'
+              ? ['WRIST_SLOT', 'CREASE_REBOUND', 'POINT_DEFLECTION', 'FACEOFF_PLAY', 'BREAKAWAY']
+              : this.tactics.shooting === 'PATIENT_COMBO'
+              ? ['ONE_TIMER', 'BREAKAWAY', 'WRIST_SLOT', 'FACEOFF_PLAY']
+              : ['WRIST_SLOT', 'ONE_TIMER', 'POINT_DEFLECTION', 'CREASE_REBOUND', 'BREAKAWAY', 'FACEOFF_PLAY'];
+          kind = singleAttack[Math.floor(Math.random() * singleAttack.length)];
+        }
+      } else {
+        if (isCombo) {
+          kind = counts.awayHasPP ? 'COMBO_PK_CREASE_CRISIS' : 'COMBO_DEFEND_2ON1';
+        } else if (counts.awayHasPP) {
+          kind = Math.random() < 0.6 ? 'GOALIE_PK_STAND' : 'SHOT_BLOCK';
+        } else if (this.tactics.risk === 'HIGH_PRESSURE' && Math.random() < 0.45) {
+          kind = Math.random() < 0.5 ? 'COMBO_DEFEND_2ON1' : 'POKE_DEFENSE';
+        } else {
+          const singleDef: KeyMomentKind[] = ['SHOT_BLOCK', 'BOARD_HIT', 'POKE_DEFENSE', 'GOALIE_PK_STAND'];
+          kind = singleDef[Math.floor(Math.random() * singleDef.length)];
+        }
+      }
+    }
+
+    const meta = KEY_MOMENT_SCENARIOS[kind];
+    return {
+      id: `km-p${period}-${Math.round(clockSec)}-${this.eventCounter}`,
+      period,
+      clockSec,
+      timeStr: formatClockAsc(clockSec),
+      cumTimeStr: formatCumulativeClock(period, clockSec),
+      userLineNumber,
+      aiLineNumber,
+      kind,
+      isPowerPlay: meta.context === 'USER_ATTACK' && counts.homeHasPP,
+      isShortHanded: meta.context === 'USER_ATTACK' && counts.awayHasPP,
+      isEmptyNetRisk: this.homeTeam.isGoaliePulled || this.awayTeam.isGoaliePulled,
+      strengthBadge: counts.strengthForHome,
+      isClutch,
+      faceoffSide: Math.random() < 0.5 ? 'RIGHT' : 'LEFT',
+    };
+  }
+
   /**
-   * Nasimuluje krátké běžné střídání mezi klíčovými momenty (buly, střely, zákroky, hity, energie lajn),
-   * aby běžící časomíra žila realistickými hokejovými statistikami (~30 střel za zápas).
+   * Pozadí zápasu mezi klíčovými momenty — 0 % NÁHODNÝCH GÓLŮ!
+   * Plně využívá 24/18 sub-atributů, frontu trestů, icingLock, hity, bloky, tyčky, komerční přestávky a energii.
    */
   public simulateBackgroundTick(
     period: 1 | 2 | 3 | 4,
     clockSec: number,
-    activeLineNum: 1 | 2 | 3 | 4
-  ): { zone: 'DEF' | 'NEU' | 'OFF'; tickerText: string } {
+    elapsedDeltaSec = 36
+  ): { zone: 'DEF' | 'NEU' | 'OFF'; tickerText: string; activeLineNum: 1 | 2 | 3 | 4 } {
+    const pIdx = Math.min(3, period - 1);
     const timeStr = formatClockAsc(clockSec);
-    const hLine = this.homeTeam.lines[activeLineNum - 1] ?? this.homeTeam.lines[0];
-    const aLine = this.awayTeam.lines[(activeLineNum + period) % 4] ?? this.awayTeam.lines[0];
+    const cumTimeStr = formatCumulativeClock(period, clockSec);
+    const isOT = period === 4;
 
-    // Drain active line energy & recover bench lines
-    for (const l of this.homeTeam.lines) {
-      l.energy = l.lineNumber === hLine.lineNumber ? Math.max(32, l.energy - 4.5) : Math.min(100, l.energy + 2.5);
-    }
-    for (const l of this.awayTeam.lines) {
-      l.energy = l.lineNumber === aLine.lineNumber ? Math.max(32, l.energy - 4.5) : Math.min(100, l.energy + 2.5);
+    // 1. Tick active penalties down!
+    const expired: ActivePenalty[] = [];
+    this.activePenalties = this.activePenalties.filter((pen) => {
+      pen.remainingSec -= elapsedDeltaSec;
+      if (pen.remainingSec <= 0) {
+        expired.push(pen);
+        return false;
+      }
+      return true;
+    });
+    for (const ex of expired) {
+      const tName = ex.side === 'HOME' ? this.homeTeam.name : this.awayTeam.name;
+      this.pushEvent({
+        period,
+        timeStr,
+        cumTimeStr,
+        teamSide: ex.side,
+        kind: 'PENALTY_END',
+        importance: 'DETAIL',
+        headline: `${tName} hraje v plném počtu`,
+        detail: `${ex.player.template.lastName} se vrací z trestné lavice na led.`,
+      });
     }
 
-    // Faceoff
-    const hC = getEffectiveSkaterSubAttributes(hLine.c.template, hLine.c.instance);
-    const aC = getEffectiveSkaterSubAttributes(aLine.c.template, aLine.c.instance);
-    const fo = resolveLogisticDuel(hC.vha, aC.vha, 0.055, 0, hC.kon);
+    // Pick lines (respect icingLock!)
+    const hLineIdx = this.icingLock.HOME ? 0 : (Math.floor(clockSec / 90) + period - 1) % 4;
+    const aLineIdx = this.icingLock.AWAY ? 0 : (Math.floor(clockSec / 95) + period) % 4;
+    const hLine = this.homeTeam.lines[hLineIdx] ?? this.homeTeam.lines[0];
+    const aLine = this.awayTeam.lines[aLineIdx] ?? this.awayTeam.lines[0];
+
+    // 2. Track TOI, Shifts, Goalie Sec & Energy drain/recovery
+    const drainMult =
+      (this.tactics.risk === 'HIGH_PRESSURE' ? 1.18 : this.tactics.risk === 'CAUTIOUS' ? 0.88 : 1) *
+      (this.tactics.physical === 'HEAVY_HITS' ? 1.1 : 1);
+
+    const updateTeamEnergyAndToi = (team: MatchTeamSetup, lineNum: number, side: 'HOME' | 'AWAY') => {
+      for (const l of team.lines) {
+        const skaters = [l.lw, l.c, l.rw, ...(l.lineNumber <= 3 ? [l.ld, l.rd] : [])];
+        if (l.lineNumber === lineNum) {
+          const avgVyd =
+            (getEffectiveSkaterSubAttributes(l.lw.template, l.lw.instance).vyd +
+              getEffectiveSkaterSubAttributes(l.c.template, l.c.instance).vyd +
+              getEffectiveSkaterSubAttributes(l.rw.template, l.rw.instance).vyd) /
+            3;
+          const drain = elapsedDeltaSec * 0.14 * (1.28 - 0.45 * ((avgVyd - 50) / 49)) * (side === 'HOME' ? drainMult : 1);
+          l.energy = Math.max(26, l.energy - drain);
+          for (const sk of skaters) {
+            const st = this.ensureStatLine(sk, side);
+            st.toiSec += elapsedDeltaSec;
+            st.shifts += Math.random() < 0.55 ? 1 : 0;
+          }
+        } else {
+          l.energy = Math.min(100, l.energy + elapsedDeltaSec * 0.085);
+        }
+      }
+      if (!team.isGoaliePulled) {
+        this.ensureStatLine(team.goalie, side).goalieSec += elapsedDeltaSec;
+      }
+    };
+    updateTeamEnergyAndToi(this.homeTeam, hLine.lineNumber, 'HOME');
+    updateTeamEnergyAndToi(this.awayTeam, aLine.lineNumber, 'AWAY');
+
+    // Clear icingLock after this shift
+    this.icingLock.HOME = false;
+    this.icingLock.AWAY = false;
+
+    // 3. Commercial break check (up to 3 per reg period)
+    if (
+      period <= 3 &&
+      this.commercialBreaksUsed[pIdx] < 3 &&
+      ((clockSec >= 340 && this.commercialBreaksUsed[pIdx] === 0) ||
+        (clockSec >= 610 && this.commercialBreaksUsed[pIdx] === 1) ||
+        (clockSec >= 860 && this.commercialBreaksUsed[pIdx] === 2)) &&
+      Math.random() < 0.35
+    ) {
+      this.commercialBreaksUsed[pIdx] += 1;
+      for (const l of [...this.homeTeam.lines, ...this.awayTeam.lines]) {
+        l.energy = Math.min(100, l.energy + 10);
+      }
+      const txt = formatStoppageText('COMMERCIAL', this.homeTeam.name);
+      this.pushEvent({
+        period,
+        timeStr,
+        cumTimeStr,
+        teamSide: 'HOME',
+        kind: 'STOPPAGE',
+        importance: 'DETAIL',
+        headline: txt.headline,
+        detail: txt.detail,
+      });
+      return {
+        zone: 'NEU',
+        tickerText: 'Komerční přestávka — týmy doplňují energii před vhazováním.',
+        activeLineNum: hLine.lineNumber,
+      };
+    }
+
+    // 4. Faceoff (real VHA + SÍL + L/R hand!)
+    const hC = getEffectiveSkaterSubAttributes(hLine.c.template, hLine.c.instance, {
+      energy: hLine.energy,
+    });
+    const aC = getEffectiveSkaterSubAttributes(aLine.c.template, aLine.c.instance, {
+      energy: aLine.energy,
+    });
+    const fo = resolveLogisticDuel(
+      0.85 * hC.vha + 0.15 * hC.sil + 1.5,
+      0.85 * aC.vha + 0.15 * aC.sil,
+      0.055,
+      0,
+      hC.kon
+    );
     this.homeStats.faceoffsTotal += 1;
     this.awayStats.faceoffsTotal += 1;
     this.ensureStatLine(hLine.c, 'HOME').faceoffsTaken += 1;
     this.ensureStatLine(aLine.c, 'AWAY').faceoffsTaken += 1;
-
     if (fo.success) {
       this.homeStats.faceoffsWon += 1;
+      this.homeStats.periodFaceoffsWon[pIdx] += 1;
       this.ensureStatLine(hLine.c, 'HOME').faceoffsWon += 1;
+      this.shiftMomentum(2);
     } else {
       this.awayStats.faceoffsWon += 1;
+      this.awayStats.periodFaceoffsWon[pIdx] += 1;
       this.ensureStatLine(aLine.c, 'AWAY').faceoffsWon += 1;
+      this.shiftMomentum(-2);
     }
 
+    const counts = this.getSkaterCounts(isOT);
     const roll = Math.random();
-    if (roll < 0.36) {
-      // Home regular shot & save
-      const shooters = [hLine.lw, hLine.c, hLine.rw, hLine.ld];
-      const sh = shooters[Math.floor(Math.random() * shooters.length)];
-      this.homeStats.shots += 1;
-      this.ensureStatLine(sh, 'HOME').shots += 1;
-      this.ensureStatLine(this.awayTeam.goalie, 'AWAY').shotsAgainst += 1;
-      this.ensureStatLine(this.awayTeam.goalie, 'AWAY').saves += 1;
 
-      if (Math.random() < 0.25) {
+    // 5. Real Penalties (minor, double-minor, fight, bench minor, coincidental 4v4, rare 5m+DKU)
+    const homeFoulsMult =
+      this.refereeStrictness *
+      (this.tactics.physical === 'HEAVY_HITS'
+        ? 1.48
+        : this.tactics.physical === 'DISCIPLINED'
+        ? 0.58
+        : 1.0);
+    if (!isOT && this.activePenalties.length < 3 && roll < 0.085 * this.refereeStrictness) {
+      const offendingSide: 'HOME' | 'AWAY' =
+        Math.random() < homeFoulsMult / (homeFoulsMult + 1.0) ? 'HOME' : 'AWAY';
+      const offTeam = offendingSide === 'HOME' ? this.homeTeam : this.awayTeam;
+      const oppTeam = offendingSide === 'HOME' ? this.awayTeam : this.homeTeam;
+      const offLine = offendingSide === 'HOME' ? hLine : aLine;
+      const oppLine = offendingSide === 'HOME' ? aLine : hLine;
+      const offStats = offendingSide === 'HOME' ? this.homeStats : this.awayStats;
+      const oppStats = offendingSide === 'HOME' ? this.awayStats : this.homeStats;
+
+      const candidates = [offLine.lw, offLine.c, offLine.rw, offLine.ld, offLine.rd];
+      // Lower DIS players take more penalties!
+      const offender = candidates.reduce((worst, cur) => {
+        const wD = getEffectiveSkaterSubAttributes(worst.template, worst.instance).dis - Math.random() * 14;
+        const cD = getEffectiveSkaterSubAttributes(cur.template, cur.instance).dis - Math.random() * 14;
+        return cD < wD ? cur : worst;
+      }, candidates[0]);
+
+      const reasons = [
+        'hákování',
+        'podražení',
+        'nedovolené bránění',
+        'držení',
+        'krosček',
+        'seknutí',
+        'zdržování hry (puk mimo hřiště)',
+      ];
+      const reason = reasons[Math.floor(Math.random() * reasons.length)];
+      const typeRoll = Math.random();
+
+      if (typeRoll < 0.07) {
+        // Fight! 5m + 5m coincidental
+        const oppFighter = oppLine.rd;
+        this.activePenalties.push(
+          {
+            id: `pen-${this.penCounter++}`,
+            side: offendingSide,
+            player: offender,
+            remainingSec: 300,
+            totalSec: 300,
+            isMajor: true,
+            isDoubleMinor: false,
+            isCoincidental: true,
+            reason: 'bitka',
+          },
+          {
+            id: `pen-${this.penCounter++}`,
+            side: offendingSide === 'HOME' ? 'AWAY' : 'HOME',
+            player: oppFighter,
+            remainingSec: 300,
+            totalSec: 300,
+            isMajor: true,
+            isDoubleMinor: false,
+            isCoincidental: true,
+            reason: 'bitka',
+          }
+        );
+        offStats.penaltyMinutes += 5;
+        offStats.periodPIM[pIdx] += 5;
+        oppStats.penaltyMinutes += 5;
+        oppStats.periodPIM[pIdx] += 5;
+        this.ensureStatLine(offender, offendingSide).pim += 5;
+        this.ensureStatLine(oppFighter, offendingSide === 'HOME' ? 'AWAY' : 'HOME').pim += 5;
+        const txt = formatPenaltyText(
+          'FIGHT',
+          offTeam.name,
+          offender.template.fullName,
+          'bitka',
+          oppFighter.template.fullName
+        );
         this.pushEvent({
           period,
           timeStr,
-          teamSide: 'HOME',
-          kind: 'SAVE',
-          headline: `${this.awayTeam.goalie.template.lastName} kryje pokus ${sh.template.lastName}`,
-          detail: `${hLine.lineNumber}. formace kombinuje v útočném pásmu, brankář soupeře drží čistý zákrok.`,
+          cumTimeStr,
+          teamSide: offendingSide,
+          kind: 'PENALTY',
+          importance: 'PENALTY',
+          headline: txt.headline,
+          detail: txt.detail,
         });
+        return { zone: 'NEU', tickerText: txt.headline, activeLineNum: hLine.lineNumber };
+      } else if (typeRoll < 0.14) {
+        // Coincidental 2+2 -> 4v4!
+        const oppPen = oppLine.lw;
+        this.activePenalties.push(
+          {
+            id: `pen-${this.penCounter++}`,
+            side: offendingSide,
+            player: offender,
+            remainingSec: 120,
+            totalSec: 120,
+            isMajor: false,
+            isDoubleMinor: false,
+            isCoincidental: false,
+            reason,
+          },
+          {
+            id: `pen-${this.penCounter++}`,
+            side: offendingSide === 'HOME' ? 'AWAY' : 'HOME',
+            player: oppPen,
+            remainingSec: 120,
+            totalSec: 120,
+            isMajor: false,
+            isDoubleMinor: false,
+            isCoincidental: false,
+            reason: 'hrubost',
+          }
+        );
+        offStats.penaltyMinutes += 2;
+        offStats.periodPIM[pIdx] += 2;
+        oppStats.penaltyMinutes += 2;
+        oppStats.periodPIM[pIdx] += 2;
+        this.ensureStatLine(offender, offendingSide).pim += 2;
+        this.ensureStatLine(oppPen, offendingSide === 'HOME' ? 'AWAY' : 'HOME').pim += 2;
+        const txt = formatPenaltyText(
+          'COINCIDENTAL',
+          offTeam.name,
+          offender.template.fullName,
+          reason,
+          oppPen.template.fullName
+        );
+        this.pushEvent({
+          period,
+          timeStr,
+          cumTimeStr,
+          teamSide: offendingSide,
+          kind: 'PENALTY',
+          importance: 'PENALTY',
+          headline: txt.headline,
+          detail: txt.detail,
+        });
+        return { zone: 'NEU', tickerText: txt.headline, activeLineNum: hLine.lineNumber };
+      } else if (typeRoll < 0.21) {
+        // Bench minor — too many men
+        this.activePenalties.push({
+          id: `pen-${this.penCounter++}`,
+          side: offendingSide,
+          player: offender,
+          remainingSec: 120,
+          totalSec: 120,
+          isMajor: false,
+          isDoubleMinor: false,
+          isCoincidental: false,
+          reason: 'příliš mnoho hráčů na ledě',
+        });
+        offStats.penaltyMinutes += 2;
+        offStats.periodPIM[pIdx] += 2;
+        oppStats.powerPlays += 1;
+        this.ensureStatLine(offender, offendingSide).pim += 2;
+        const txt = formatPenaltyText('BENCH', offTeam.name, offender.template.fullName, reason);
+        this.pushEvent({
+          period,
+          timeStr,
+          cumTimeStr,
+          teamSide: offendingSide,
+          kind: 'PENALTY',
+          importance: 'PENALTY',
+          headline: txt.headline,
+          detail: txt.detail,
+        });
+        return { zone: 'NEU', tickerText: txt.headline, activeLineNum: hLine.lineNumber };
+      } else if (typeRoll < 0.26) {
+        // Double minor 2+2
+        this.activePenalties.push({
+          id: `pen-${this.penCounter++}`,
+          side: offendingSide,
+          player: offender,
+          remainingSec: 240,
+          totalSec: 240,
+          isMajor: false,
+          isDoubleMinor: true,
+          isCoincidental: false,
+          reason: 'vysoká hůl / hrubost',
+        });
+        offStats.penaltyMinutes += 4;
+        offStats.periodPIM[pIdx] += 4;
+        oppStats.powerPlays += 1;
+        this.ensureStatLine(offender, offendingSide).pim += 4;
+        const txt = formatPenaltyText(
+          'DOUBLE_MINOR',
+          offTeam.name,
+          offender.template.fullName,
+          'vysoká hůl / hrubost'
+        );
+        this.pushEvent({
+          period,
+          timeStr,
+          cumTimeStr,
+          teamSide: offendingSide,
+          kind: 'PENALTY',
+          importance: 'PENALTY',
+          headline: txt.headline,
+          detail: txt.detail,
+        });
+        return { zone: 'NEU', tickerText: txt.headline, activeLineNum: hLine.lineNumber };
+      } else if (typeRoll < 0.28 && this.tactics.physical === 'HEAVY_HITS') {
+        // Rare 5m + Game Misconduct!
+        this.activePenalties.push({
+          id: `pen-${this.penCounter++}`,
+          side: offendingSide,
+          player: offender,
+          remainingSec: 300,
+          totalSec: 300,
+          isMajor: true,
+          isDoubleMinor: false,
+          isCoincidental: false,
+          reason: 'zásah do oblasti hlavy',
+        });
+        offStats.penaltyMinutes += 25;
+        offStats.periodPIM[pIdx] += 25;
+        oppStats.powerPlays += 1;
+        const offSt = this.ensureStatLine(offender, offendingSide);
+        offSt.pim += 25;
+        offSt.injuryOccurred = {
+          status: 'SUSPENDED',
+          games: 1,
+          note: 'Disciplinární stopka (DKU)',
+        };
+        const txt = formatPenaltyText(
+          'GAME_MISCONDUCT',
+          offTeam.name,
+          offender.template.fullName,
+          'zásah do oblasti hlavy'
+        );
+        this.pushEvent({
+          period,
+          timeStr,
+          cumTimeStr,
+          teamSide: offendingSide,
+          kind: 'PENALTY',
+          importance: 'IMPORTANT',
+          headline: txt.headline,
+          detail: txt.detail,
+        });
+        return { zone: 'NEU', tickerText: txt.headline, activeLineNum: hLine.lineNumber };
+      } else {
+        // Standard 2m minor
+        this.activePenalties.push({
+          id: `pen-${this.penCounter++}`,
+          side: offendingSide,
+          player: offender,
+          remainingSec: 120,
+          totalSec: 120,
+          isMajor: false,
+          isDoubleMinor: false,
+          isCoincidental: false,
+          reason,
+        });
+        offStats.penaltyMinutes += 2;
+        offStats.periodPIM[pIdx] += 2;
+        oppStats.powerPlays += 1;
+        this.ensureStatLine(offender, offendingSide).pim += 2;
+        this.shiftMomentum(offendingSide === 'HOME' ? -8 : 8);
+        const txt = formatPenaltyText('MINOR', offTeam.name, offender.template.fullName, reason);
+        this.pushEvent({
+          period,
+          timeStr,
+          cumTimeStr,
+          teamSide: offendingSide,
+          kind: 'PENALTY',
+          importance: 'PENALTY',
+          headline: `${txt.headline}`,
+          detail: `${txt.detail} Přesilovka pro ${oppTeam.shortCode}.`,
+        });
+        return { zone: 'NEU', tickerText: txt.headline, activeLineNum: hLine.lineNumber };
       }
-      return {
-        zone: 'OFF',
-        tickerText: `${hLine.lineNumber}. lajna v útočném pásmu — ${sh.template.lastName} prověřil ${this.awayTeam.goalie.template.lastName}.`,
-      };
     }
 
-    if (roll < 0.72) {
-      // Away regular shot & save (or occasional AI background goal if huge OVR gap, rare so key moments shine!)
-      const shooters = [aLine.lw, aLine.c, aLine.rw, aLine.rd];
-      const sh = shooters[Math.floor(Math.random() * shooters.length)];
-      this.awayStats.shots += 1;
-      this.ensureStatLine(sh, 'AWAY').shots += 1;
-      this.ensureStatLine(this.homeTeam.goalie, 'HOME').shotsAgainst += 1;
+    // 6. Regular Play (ZERO GOALS — only Shots/Saves, Shots Wide, Posts, Hits, Blocks, Stoppages, Broken Sticks, Injuries!)
+    const homeAttackShare =
+      0.5 +
+      (counts.homeHasPP ? 0.16 : counts.awayHasPP ? -0.16 : 0) +
+      (this.tactics.risk === 'HIGH_PRESSURE' ? 0.06 : this.tactics.risk === 'CAUTIOUS' ? -0.05 : 0) +
+      this.momentum * 0.0012;
 
-      const ovrEdge = this.awayTeam.avgOvr - this.homeTeam.avgOvr;
-      const rareBgGoalProb = period === 4 ? 0 : Math.max(0.025, Math.min(0.08, 0.042 + ovrEdge * 0.004));
-      if (Math.random() < rareBgGoalProb) {
-        this.awayStats.goals += 1;
-        this.awayStats.periodGoals[Math.min(3, period - 1)] += 1;
-        this.ensureStatLine(sh, 'AWAY').goals += 1;
-        this.ensureStatLine(aLine.c, 'AWAY').assists += sh.template.id !== aLine.c.template.id ? 1 : 0;
-        this.pushEvent({
-          period,
-          timeStr,
-          teamSide: 'AWAY',
-          kind: 'GOAL',
-          goalMethod: 'WRIST',
-          headline: `Rychlý úder soupeře: ${sh.template.fullName} (${this.awayTeam.shortCode})!`,
-          detail: `Nenápadné nahození z rychlého protiútoku zapadlo za záda ${this.homeTeam.goalie.template.lastName}.`,
-        });
+    const attSide: 'HOME' | 'AWAY' = Math.random() < homeAttackShare ? 'HOME' : 'AWAY';
+    const defSide: 'HOME' | 'AWAY' = attSide === 'HOME' ? 'AWAY' : 'HOME';
+    const attTeam = attSide === 'HOME' ? this.homeTeam : this.awayTeam;
+    const defTeam = attSide === 'HOME' ? this.awayTeam : this.homeTeam;
+    const attLine = attSide === 'HOME' ? hLine : aLine;
+    const defLine = attSide === 'HOME' ? aLine : hLine;
+    const attStats = attSide === 'HOME' ? this.homeStats : this.awayStats;
+    const defStats = attSide === 'HOME' ? this.awayStats : this.homeStats;
+
+    if (attSide === 'HOME') this.homeStats.timeInAttackSec += Math.round(elapsedDeltaSec * 0.65);
+    else this.awayStats.timeInAttackSec += Math.round(elapsedDeltaSec * 0.65);
+
+    const shooters = [attLine.lw, attLine.c, attLine.rw, attLine.ld, attLine.rd];
+    const shooter = shooters[Math.floor(Math.random() * shooters.length)];
+    const defender = [defLine.ld, defLine.rd, defLine.c][Math.floor(Math.random() * 3)];
+
+    // Tactical shooting cadence boosts shot attempts
+    const shotBoost =
+      attSide === 'HOME' && this.tactics.shooting === 'SHOOT_OFTEN'
+        ? 0.16
+        : attSide === 'HOME' && this.tactics.shooting === 'PATIENT_COMBO'
+        ? -0.08
+        : 0;
+
+    if (roll < 0.56 + shotBoost) {
+      // Shot attempt -> Block / Wide / Rare Post / Saved SOG (NEVER a goal!)
+      const shSub = getEffectiveSkaterSubAttributes(shooter.template, shooter.instance, {
+        energy: attLine.energy,
+      });
+      const defSub = getEffectiveSkaterSubAttributes(defender.template, defender.instance, {
+        energy: defLine.energy,
+      });
+      const outcomeRoll = Math.random();
+
+      if (resolveLogisticDuel(defSub.blk, shSub.zap * 0.6 + shSub.nap * 0.4, 0.06, -1.35, defSub.kon).success) {
+        defStats.blockedShots += 1;
+        defStats.periodBlocks[pIdx] += 1;
+        this.ensureStatLine(defender, defSide).blocks += 1;
+        if (Math.random() < 0.25) {
+          this.pushEvent({
+            period,
+            timeStr,
+            cumTimeStr,
+            teamSide: defSide,
+            kind: 'BLOCK',
+            importance: 'DETAIL',
+            headline: `Zblokovaná střela: ${defender.template.lastName} zastavil ${shooter.template.lastName}`,
+            detail: 'Obětavý blok zmařil nadějnou střeleckou pozici.',
+          });
+        }
         return {
-          zone: 'DEF',
-          tickerText: `Gól soupeře z rychlého brejku — ${sh.template.lastName} upravuje na ${this.homeStats.goals}:${this.awayStats.goals}.`,
+          zone: attSide === 'HOME' ? 'OFF' : 'DEF',
+          tickerText: `${defender.template.lastName} zblokoval ránu ${shooter.template.lastName}.`,
+          activeLineNum: hLine.lineNumber,
         };
       }
 
-      this.ensureStatLine(this.homeTeam.goalie, 'HOME').saves += 1;
-      if (Math.random() < 0.25) {
+      if (outcomeRoll < 0.2) {
+        // Shot wide
+        attStats.shotsWide += 1;
+        this.ensureStatLine(shooter, attSide).shotsWide += 1;
+        return {
+          zone: attSide === 'HOME' ? 'OFF' : 'DEF',
+          tickerText: `${shooter.template.lastName} pálil mimo branku ${defTeam.goalie.template.lastName}.`,
+          activeLineNum: hLine.lineNumber,
+        };
+      }
+
+      if (outcomeRoll < 0.235) {
+        // Dramatic post/crossbar ring (no goal!)
+        attStats.postsHit += 1;
+        attStats.shotsWide += 1;
+        const shSt = this.ensureStatLine(shooter, attSide);
+        shSt.postsHit += 1;
+        shSt.shotsWide += 1;
+        const txt = formatPostHitText(
+          shooter.template.fullName,
+          defTeam.goalie.template.lastName,
+          Math.random() < 0.35
+        );
         this.pushEvent({
           period,
           timeStr,
-          teamSide: 'HOME',
+          cumTimeStr,
+          teamSide: attSide,
+          kind: 'POST_HIT',
+          importance: 'IMPORTANT',
+          headline: txt.headline,
+          detail: txt.detail,
+        });
+        this.shiftMomentum(attSide === 'HOME' ? 6 : -6);
+        return {
+          zone: attSide === 'HOME' ? 'OFF' : 'DEF',
+          tickerText: txt.headline,
+          activeLineNum: hLine.lineNumber,
+        };
+      }
+
+      // Shot on goal -> SAVED!
+      attStats.shots += 1;
+      attStats.periodShots[pIdx] += 1;
+      this.ensureStatLine(shooter, attSide).shots += 1;
+      const gSt = this.ensureStatLine(defTeam.goalie, defSide);
+      gSt.shotsAgainst += 1;
+      gSt.saves += 1;
+      const txt = formatShotSaveText(
+        shooter.template.lastName,
+        defTeam.goalie.template.lastName,
+        Math.random() < 0.45
+      );
+      if (Math.random() < 0.28) {
+        this.pushEvent({
+          period,
+          timeStr,
+          cumTimeStr,
+          teamSide: defSide,
           kind: 'SAVE',
-          headline: `${this.homeTeam.goalie.template.lastName} podržel tým proti střele ${sh.template.lastName}`,
-          detail: `Jistý zákrok vyrážečkou uklidnil hru v obranném pásmu.`,
+          importance: 'DETAIL',
+          headline: txt.headline,
+          detail: txt.detail,
         });
       }
       return {
-        zone: 'DEF',
-        tickerText: `Obranné pásmo: ${this.homeTeam.goalie.template.lastName} likviduje střelu ${sh.template.lastName}.`,
+        zone: attSide === 'HOME' ? 'OFF' : 'DEF',
+        tickerText: txt.headline,
+        activeLineNum: hLine.lineNumber,
       };
     }
 
-    // Neutral zone hit / block / battle
-    if (Math.random() < 0.5) {
-      this.homeStats.hits += 1;
-      this.ensureStatLine(hLine.rd, 'HOME').hits += 1;
+    // 7. Physical hits (draining opponent energy!) + Stoppages + Broken Sticks + Rare Injury
+    const hitChance =
+      defSide === 'HOME' && this.tactics.physical === 'HEAVY_HITS'
+        ? 0.65
+        : defSide === 'HOME' && this.tactics.physical === 'DISCIPLINED'
+        ? 0.25
+        : 0.42;
+
+    if (Math.random() < hitChance) {
+      defStats.hits += 1;
+      defStats.periodHits[pIdx] += 1;
+      this.ensureStatLine(defender, defSide).hits += 1;
+      // Heavy hits wear down opponent line energy!
+      attLine.energy = Math.max(24, attLine.energy - (this.tactics.physical === 'HEAVY_HITS' && defSide === 'HOME' ? 4.2 : 2.2));
+      this.shiftMomentum(defSide === 'HOME' ? 3 : -3);
+
+      // Rare injury knock from heavy physicality!
+      const injProb = this.tactics.physical === 'HEAVY_HITS' ? 0.012 : 0.005;
+      if (Math.random() < injProb) {
+        const victim = shooter;
+        const vSt = this.ensureStatLine(victim, attSide);
+        const isOut = Math.random() < 0.35;
+        vSt.injuryOccurred = {
+          status: isOut ? 'INJURED' : 'SHAKEN',
+          games: isOut ? 1 + Math.floor(Math.random() * 2) : 1,
+          note: isOut ? 'Zranění po tvrdém střetu' : 'Lehký šrám po hitu',
+        };
+        this.pushEvent({
+          period,
+          timeStr,
+          cumTimeStr,
+          teamSide: attSide,
+          kind: 'INJURY',
+          importance: 'IMPORTANT',
+          headline: isOut
+            ? `Zranění! ${victim.template.fullName} zamířil do kabiny`
+            : `Otřesený ${victim.template.fullName} odjel na střídačku`,
+          detail: `Po tvrdém střetu s ${defender.template.lastName} bude potřeba ošetření.`,
+        });
+      }
       return {
         zone: 'NEU',
-        tickerText: `Střední pásmo: #${hLine.rd.template.number} ${hLine.rd.template.lastName} přitvrdil hru u mantinelu.`,
+        tickerText: `${defender.template.lastName} rozdal tvrdý hit proti ${shooter.template.lastName}.`,
+        activeLineNum: hLine.lineNumber,
       };
+    }
+
+    // Stoppages & icingLock & broken sticks
+    const stopKinds: Array<'ICING' | 'WAIVED_ICING' | 'OFFSIDE' | 'NETTING' | 'HAND_PASS' | 'HIGH_STICK' | 'DISLODGED_NET' | 'BROKEN_STICK' | 'PK_CLEAR'> =
+      counts.awayHasPP
+        ? ['PK_CLEAR', 'PK_CLEAR', 'OFFSIDE', 'ICING']
+        : ['ICING', 'WAIVED_ICING', 'OFFSIDE', 'NETTING', 'HAND_PASS', 'HIGH_STICK', 'DISLODGED_NET', 'BROKEN_STICK'];
+    const sk = stopKinds[Math.floor(Math.random() * stopKinds.length)];
+    if (sk === 'ICING') this.icingLock[attSide] = true;
+
+    const stTxt = formatStoppageText(sk, attTeam.name, shooter.template.lastName);
+    this.pushEvent({
+      period,
+      timeStr,
+      cumTimeStr,
+      teamSide: attSide,
+      kind: sk === 'BROKEN_STICK' ? 'BROKEN_STICK' : 'STOPPAGE',
+      importance: sk === 'BROKEN_STICK' ? 'IMPORTANT' : 'DETAIL',
+      headline: stTxt.headline,
+      detail: stTxt.detail,
+    });
+    return {
+      zone: 'NEU',
+      tickerText: stTxt.headline,
+      activeLineNum: hLine.lineNumber,
+    };
+  }
+
+  private applyPlusMinusOnGoal(
+    scoringSide: 'HOME' | 'AWAY',
+    scoringUnit: MatchRosterSlot[],
+    defendingUnit: MatchRosterSlot[],
+    isPowerPlay: boolean
+  ): { plusPlayers: string[]; minusPlayers: string[] } {
+    const plusPlayers = scoringUnit.map((s) => s.template.lastName);
+    const minusPlayers = defendingUnit.map((s) => s.template.lastName);
+    if (!isPowerPlay) {
+      // Standard NHL +/- rule (skip PP goals)
+      const defSide = scoringSide === 'HOME' ? 'AWAY' : 'HOME';
+      for (const s of scoringUnit) this.ensureStatLine(s, scoringSide).plusMinus += 1;
+      for (const s of defendingUnit) this.ensureStatLine(s, defSide).plusMinus -= 1;
+    }
+    return { plusPlayers, minusPlayers };
+  }
+
+  private clearMinorPenaltyOnPPG(defendingSide: 'HOME' | 'AWAY') {
+    const idx = this.activePenalties.findIndex(
+      (p) => p.side === defendingSide && !p.isMajor && !p.isCoincidental
+    );
+    if (idx < 0) return;
+    const pen = this.activePenalties[idx];
+    if (pen.isDoubleMinor && pen.remainingSec > 120) {
+      pen.remainingSec = 120;
+      pen.isDoubleMinor = false;
     } else {
-      this.homeStats.blockedShots += 1;
-      this.ensureStatLine(hLine.ld, 'HOME').blocks += 1;
-      return {
-        zone: 'NEU',
-        tickerText: `Boj o střední pásmo — ${hLine.c.template.lastName} vybojoval kotouč pro ${hLine.lineNumber}. lajnu.`,
-      };
+      this.activePenalties.splice(idx, 1);
     }
   }
 
   /**
-   * Vyhodnotí klíčovou 2D situaci (s vynesenou kartou třetiny nebo v režimu Dohrát AI)
-   * a zapíše přesné hokejové statistiky i událost do přenosu.
+   * Vyhodnotí 1-karetní NEBO 2-karetní Kombo Klíčový moment.
+   * Toto je JEDINÉ místo, kde může během zápasu (mimo nájezdy) padnout gól!
    */
   public resolveKeyMoment(
     moment: ScheduledKeyMoment,
-    chosenSlot: MatchRosterSlot,
-    usedCardToken: boolean
+    primarySlot: MatchRosterSlot,
+    usePrimaryBoost: boolean,
+    secondarySlot?: MatchRosterSlot,
+    useSecondaryBoost = false
   ): KeyMomentResolution {
-    const evalResult = evaluateKeyMomentCardOption(
-      chosenSlot,
-      this.homeTeam,
-      this.awayTeam,
-      moment,
-      usedCardToken
-    );
-
-    const roll = Math.random() * 100;
-    const userWonDuel = roll < evalResult.winProbabilityPct;
-
+    const meta = KEY_MOMENT_SCENARIOS[moment.kind];
+    const isDual = meta.cardCount === 2 && Boolean(secondarySlot);
     const uLine = this.homeTeam.lines[moment.userLineNumber - 1] ?? this.homeTeam.lines[0];
     const aLine = this.awayTeam.lines[moment.aiLineNumber - 1] ?? this.awayTeam.lines[0];
-    const meta = KEY_MOMENT_SCENARIOS[moment.kind];
     const pIdx = moment.period <= 3 ? moment.period - 1 : 3;
 
-    // Pick supporting teammates for assists & 2D choreography
-    const passers = [uLine.c, uLine.lw, uLine.rw, uLine.ld].filter(
-      (s) => s.template.id !== chosenSlot.template.id
-    );
-    const passerSlot = passers[0] ?? uLine.c;
-    const pointShooterSlot =
-      chosenSlot.assignedSlot === 'LD' || chosenSlot.assignedSlot === 'RD'
-        ? chosenSlot
-        : uLine.ld;
+    const uSkatersOnIce = [uLine.lw, uLine.c, uLine.rw, uLine.ld, uLine.rd];
+    const aSkatersOnIce = [aLine.lw, aLine.c, aLine.rw, aLine.ld, aLine.rd];
 
-    if (moment.isPowerPlay) {
-      if (meta.context === 'USER_ATTACK') this.homeStats.powerPlays += 1;
-      else this.awayStats.powerPlays += 1;
+    let evalResult: CardOptionEvaluation;
+    let secondaryEvalResult: CardOptionEvaluation | undefined;
+    let comboSynergyBonus = 0;
+    let comboSynergyLabel: string | null = null;
+    let legsWon: 0 | 1 | 2 | undefined;
+    let userWonDuel = false;
+    let hitPost = false;
+    let isEmptyNetGoal = false;
+    let duelBadge = '';
+
+    if (isDual && secondarySlot) {
+      const dual = evaluateDualCardMoment(
+        primarySlot,
+        secondarySlot,
+        this.homeTeam,
+        this.awayTeam,
+        moment,
+        usePrimaryBoost || useSecondaryBoost,
+        this.momentum,
+        this.lengthMode
+      );
+      evalResult = dual.leg1;
+      secondaryEvalResult = dual.leg2;
+      comboSynergyBonus = dual.comboSynergyBonus;
+      comboSynergyLabel = dual.comboSynergyLabel;
+
+      const w1 = Math.random() * 100 < dual.leg1.winProbabilityPct;
+      const w2 = Math.random() * 100 < dual.leg2.winProbabilityPct;
+      legsWon = ((w1 ? 1 : 0) + (w2 ? 1 : 0)) as 0 | 1 | 2;
+
+      const p1St = this.ensureStatLine(primarySlot, 'HOME');
+      const p2St = this.ensureStatLine(secondarySlot, 'HOME');
+      p1St.duelsPlayed += 1;
+      p2St.duelsPlayed += 1;
+      if (w1) p1St.duelsWon += 1;
+      if (w2) p2St.duelsWon += 1;
+
+      if (legsWon === 2) {
+        userWonDuel = true;
+      } else if (legsWon === 1) {
+        // Split duel -> tense tiebreaker weighted by clutch!
+        userWonDuel = Math.random() < 0.54;
+        if (!userWonDuel && meta.context === 'USER_ATTACK') {
+          hitPost = Math.random() < 0.55;
+        }
+      } else {
+        userWonDuel = false;
+      }
+      duelBadge = `Kombo ${legsWon}/2${comboSynergyBonus ? ` · +${comboSynergyBonus} syn.` : ''} (${dual.combinedWinProbPct} %)`;
+    } else {
+      evalResult = evaluateKeyMomentCardOption(
+        primarySlot,
+        this.homeTeam,
+        this.awayTeam,
+        moment,
+        usePrimaryBoost,
+        1,
+        0,
+        this.momentum,
+        this.lengthMode
+      );
+      userWonDuel = Math.random() * 100 < evalResult.winProbabilityPct;
+      if (!userWonDuel && meta.context === 'USER_ATTACK' && Math.random() < 0.28) {
+        hitPost = true;
+      }
+      const pSt = this.ensureStatLine(primarySlot, 'HOME');
+      pSt.duelsPlayed += 1;
+      if (userWonDuel) pSt.duelsWon += 1;
+
+      duelBadge = `${evalResult.stat1Code} ${evalResult.finalUserScore} vs ${evalResult.oppStat1Code} ${evalResult.opponentScore} (${evalResult.winProbabilityPct} %)`;
     }
 
-    const duelBadge = `${evalResult.stat1Code} ${evalResult.finalUserScore} vs ${evalResult.oppStat1Code} ${evalResult.opponentScore} (${evalResult.winProbabilityPct} %)`;
+    const passerSlot =
+      isDual && secondarySlot
+        ? primarySlot
+        : uSkatersOnIce.find((s) => s.template.id !== primarySlot.template.id) ?? uLine.c;
+    const scorerSlot = isDual && secondarySlot ? secondarySlot : primarySlot;
+    const pointShooterSlot =
+      primarySlot.assignedSlot === 'LD' || primarySlot.assignedSlot === 'RD'
+        ? primarySlot
+        : uLine.ld;
 
     let goalScoredBy: 'HOME' | 'AWAY' | null = null;
     let headline = '';
     let detail = '';
 
-    if (meta.context === 'USER_ATTACK') {
-      // User is attacking!
-      this.homeStats.shots += 1;
-      this.ensureStatLine(chosenSlot, 'HOME').shots += 1;
-      this.ensureStatLine(this.awayTeam.goalie, 'AWAY').shotsAgainst += 1;
-      if (moment.kind === 'POINT_DEFLECTION') this.homeStats.deflections += 1;
-      if (moment.kind === 'CREASE_REBOUND') this.homeStats.reboundChances += 1;
-      if (moment.kind === 'FACEOFF_PLAY') {
-        this.homeStats.faceoffsTotal += 1;
-        this.awayStats.faceoffsTotal += 1;
-        this.homeStats.faceoffsWon += 1;
-        this.ensureStatLine(uLine.c, 'HOME').faceoffsTaken += 1;
-        this.ensureStatLine(uLine.c, 'HOME').faceoffsWon += 1;
+    const recordGoal = (
+      side: 'HOME' | 'AWAY',
+      scorer: MatchRosterSlot,
+      a1: MatchRosterSlot | null,
+      a2: MatchRosterSlot | null,
+      gMethod: GoalMethod,
+      isEN: boolean
+    ) => {
+      goalScoredBy = side;
+      const stats = side === 'HOME' ? this.homeStats : this.awayStats;
+      const oppStats = side === 'HOME' ? this.awayStats : this.homeStats;
+      const oppTeam = side === 'HOME' ? this.awayTeam : this.homeTeam;
+      const scoringTeam = side === 'HOME' ? this.homeTeam : this.awayTeam;
+      const counts = this.getSkaterCounts(moment.period === 4);
+      const isPP = side === 'HOME' ? counts.homeHasPP : counts.awayHasPP;
+      const isSH = side === 'HOME' ? counts.awayHasPP : counts.homeHasPP;
+
+      stats.goals += 1;
+      stats.periodGoals[pIdx] += 1;
+      if (isPP) stats.powerPlayGoals += 1;
+      if (isSH) stats.shortHandedGoals += 1;
+      if (isEN) stats.emptyNetGoals += 1;
+      if (gMethod === 'DEFLECTION' || moment.kind === 'COMBO_POINT_TIP') stats.deflectionGoals += 1;
+      if (gMethod === 'REBOUND') stats.reboundGoals += 1;
+
+      const sSt = this.ensureStatLine(scorer, side);
+      sSt.goals += 1;
+      if (isPP) sSt.ppGoals += 1;
+      if (isSH) sSt.shGoals += 1;
+      if (a1 && a1.template.id !== scorer.template.id) {
+        this.ensureStatLine(a1, side).assists += 1;
+      }
+      if (a2 && a2.template.id !== scorer.template.id && (!a1 || a2.template.id !== a1.template.id)) {
+        this.ensureStatLine(a2, side).assists += 1;
+      }
+      if (!isEN && !oppTeam.isGoaliePulled) {
+        this.ensureStatLine(oppTeam.goalie, side === 'HOME' ? 'AWAY' : 'HOME').goalsAgainst += 1;
       }
 
+      // Track game-winning goal candidate when a team takes the lead
+      const leadDiff = stats.goals - oppStats.goals;
+      const key = `${side}:${scorer.template.id}`;
+      if (leadDiff === 1) {
+        if (side === 'HOME') this.homeGwgCandidateKey = key;
+        else this.awayGwgCandidateKey = key;
+      }
+      this.lastGoalSide = side;
+      this.lastScorerStatKey = key;
+
+      const { plusPlayers, minusPlayers } = this.applyPlusMinusOnGoal(
+        side,
+        side === 'HOME' ? uSkatersOnIce : aSkatersOnIce,
+        side === 'HOME' ? aSkatersOnIce : uSkatersOnIce,
+        isPP
+      );
+
+      if (isPP) this.clearMinorPenaltyOnPPG(side === 'HOME' ? 'AWAY' : 'HOME');
+      this.shiftMomentum(side === 'HOME' ? 18 : -18);
+
+      const gTxt = formatGoalText(
+        scoringTeam.name,
+        scorer.template.fullName,
+        isEN ? 'PB' : moment.strengthBadge,
+        meta.title,
+        a1?.template.lastName,
+        a2?.template.lastName,
+        isEN,
+        moment.period === 4
+      );
+      headline = gTxt.headline;
+      detail = gTxt.detail;
+
+      this.pushEvent({
+        period: moment.period,
+        timeStr: moment.timeStr,
+        cumTimeStr: moment.cumTimeStr,
+        teamSide: side,
+        kind: 'GOAL',
+        importance: 'GOAL',
+        strengthBadge: isEN ? 'PB' : moment.strengthBadge,
+        goalMethod: gMethod,
+        isPowerPlay: isPP,
+        isShortHanded: isSH,
+        isEmptyNet: isEN,
+        isClutch: moment.isClutch,
+        isComboMoment: isDual,
+        plusPlayers,
+        minusPlayers,
+        headline,
+        detail,
+        duelBadge,
+      });
+    };
+
+    if (meta.context === 'USER_ATTACK') {
+      this.homeStats.shots += 1;
+      this.homeStats.periodShots[pIdx] += 1;
+      this.ensureStatLine(scorerSlot, 'HOME').shots += 1;
+      if (!this.awayTeam.isGoaliePulled) {
+        this.ensureStatLine(this.awayTeam.goalie, 'AWAY').shotsAgainst += 1;
+      }
+      if (moment.kind === 'POINT_DEFLECTION' || moment.kind === 'COMBO_POINT_TIP') {
+        this.homeStats.deflections += 1;
+      }
+      if (moment.kind === 'CREASE_REBOUND') this.homeStats.reboundChances += 1;
+
       if (userWonDuel) {
-        goalScoredBy = 'HOME';
-        this.homeStats.goals += 1;
-        this.homeStats.periodGoals[pIdx] += 1;
-        if (moment.isPowerPlay) this.homeStats.powerPlayGoals += 1;
-        if (moment.kind === 'POINT_DEFLECTION') this.homeStats.deflectionGoals += 1;
-        if (moment.kind === 'CREASE_REBOUND') this.homeStats.reboundGoals += 1;
-
-        this.ensureStatLine(chosenSlot, 'HOME').goals += 1;
-        if (passerSlot && passerSlot.template.id !== chosenSlot.template.id) {
-          this.ensureStatLine(passerSlot, 'HOME').assists += 1;
-        }
-
-        const methodMap: Partial<Record<KeyMomentKind, GoalMethod>> = {
-          WRIST_SLOT: 'WRIST',
-          ONE_TIMER: 'ONE_TIMER',
-          POINT_DEFLECTION: 'DEFLECTION',
-          CREASE_REBOUND: 'REBOUND',
-          BREAKAWAY: 'BREAKAWAY',
-          FACEOFF_PLAY: 'FACEOFF_PLAY',
-        };
-
-        headline = `🚨 GÓL (${meta.title})! #${chosenSlot.template.number} ${chosenSlot.template.fullName}!`;
-        detail = `${usedCardToken ? '★ Vynesená karta rozhodla! ' : ''}Překonal ${evalResult.opponentSlot.template.lastName}. Asistence: ${passerSlot.template.lastName}.`;
-
+        isEmptyNetGoal = this.awayTeam.isGoaliePulled;
+        const gMethod: GoalMethod = isEmptyNetGoal
+          ? 'EMPTY_NET'
+          : isDual
+          ? 'COMBO_PLAY'
+          : moment.kind === 'BREAKAWAY'
+          ? 'BREAKAWAY'
+          : moment.kind === 'PENALTY_SHOT_LIVE'
+          ? 'PENALTY_SHOT'
+          : moment.kind === 'POINT_DEFLECTION'
+          ? 'DEFLECTION'
+          : moment.kind === 'CREASE_REBOUND'
+          ? 'REBOUND'
+          : moment.kind === 'ONE_TIMER'
+          ? 'ONE_TIMER'
+          : moment.kind === 'FACEOFF_PLAY'
+          ? 'FACEOFF_PLAY'
+          : 'WRIST';
+        recordGoal('HOME', scorerSlot, passerSlot, null, gMethod, isEmptyNetGoal);
+      } else if (this.homeTeam.isGoaliePulled && isDual && legsWon === 0) {
+        // Pulled-goalie gamble failed 0/2 -> opponent scores Empty Net Goal (ENG)!
+        isEmptyNetGoal = true;
+        recordGoal('AWAY', evalResult.opponentSlot, aLine.c, null, 'EMPTY_NET', true);
+      } else if (hitPost) {
+        this.homeStats.postsHit += 1;
+        this.ensureStatLine(scorerSlot, 'HOME').postsHit += 1;
+        const txt = formatPostHitText(
+          scorerSlot.template.fullName,
+          this.awayTeam.goalie.template.lastName,
+          Math.random() < 0.4
+        );
+        headline = txt.headline;
+        detail = `${txt.detail} (${meta.title})`;
         this.pushEvent({
           period: moment.period,
           timeStr: moment.timeStr,
+          cumTimeStr: moment.cumTimeStr,
           teamSide: 'HOME',
-          kind: 'GOAL',
-          goalMethod: methodMap[moment.kind] ?? 'WRIST',
-          isPowerPlay: moment.isPowerPlay,
-          isClutch: moment.isClutch,
+          kind: 'POST_HIT',
+          importance: 'IMPORTANT',
+          isComboMoment: isDual,
           headline,
           detail,
           duelBadge,
@@ -843,143 +2126,102 @@ export class LiveMatchController {
         if (moment.kind === 'CREASE_REBOUND') {
           this.ensureStatLine(this.awayTeam.goalie, 'AWAY').reboundSaves += 1;
         }
-        headline = `🧤 ZÁKROK! ${evalResult.opponentSlot.template.fullName} vychytal ${chosenSlot.template.lastName}!`;
-        detail = `Velká šance (${meta.title}) — gólman soupeře vytáhl klíčový zákrok.`;
-
+        headline = `Zákrok! ${this.awayTeam.goalie.template.fullName} vychytal ${scorerSlot.template.lastName}!`;
+        detail = `Klíčová šance (${meta.title}) skončila na brankáři soupeře.`;
+        this.shiftMomentum(-4);
         this.pushEvent({
           period: moment.period,
           timeStr: moment.timeStr,
+          cumTimeStr: moment.cumTimeStr,
           teamSide: 'AWAY',
           kind: moment.kind === 'CREASE_REBOUND' ? 'REBOUND_SAVE' : 'SAVE',
-          isPowerPlay: moment.isPowerPlay,
-          isClutch: moment.isClutch,
+          importance: 'IMPORTANT',
+          isComboMoment: isDual,
           headline,
           detail,
           duelBadge,
         });
       }
     } else {
-      // Defensive / Goalie Stand Scenario (SHOT_BLOCK, BOARD_HIT, POKE_DEFENSE, GOALIE_PK_STAND)
+      // USER_DEFENSE / USER_GOALIE — stopping an opponent scoring chance!
       if (userWonDuel) {
         if (moment.kind === 'SHOT_BLOCK') {
           this.homeStats.blockedShots += 1;
-          this.ensureStatLine(chosenSlot, 'HOME').blocks += 1;
-          headline = `🛡️ OBĚTAVÝ BLOK! #${chosenSlot.template.number} ${chosenSlot.template.fullName} lehl do dělovky!`;
-          detail = `Zastavil ránu ${evalResult.opponentSlot.template.lastName} a odrazil puk mimo nebezpečí.`;
-          this.pushEvent({
-            period: moment.period,
-            timeStr: moment.timeStr,
-            teamSide: 'HOME',
-            kind: 'BLOCK',
-            isClutch: moment.isClutch,
-            headline,
-            detail,
-            duelBadge,
-          });
+          this.homeStats.periodBlocks[pIdx] += 1;
+          this.ensureStatLine(primarySlot, 'HOME').blocks += 1;
+          headline = `Obětavý blok! ${primarySlot.template.fullName} lehl do rány!`;
+          detail = `Zastavil gólovou střelu ${evalResult.opponentSlot.template.lastName}.`;
         } else if (moment.kind === 'BOARD_HIT') {
           this.homeStats.hits += 1;
-          this.ensureStatLine(chosenSlot, 'HOME').hits += 1;
-          headline = `💥 DRTIVÝ HIT! #${chosenSlot.template.number} ${chosenSlot.template.fullName} ovládl mantinel!`;
-          detail = `Čistým bodyčekem odstavil ${evalResult.opponentSlot.template.lastName} a vybojoval puk pro náš tým.`;
-          this.pushEvent({
-            period: moment.period,
-            timeStr: moment.timeStr,
-            teamSide: 'HOME',
-            kind: 'HIT',
-            isClutch: moment.isClutch,
-            headline,
-            detail,
-            duelBadge,
-          });
-        } else if (moment.kind === 'POKE_DEFENSE') {
-          headline = `⚡ ČISTÉ VYPÍCHNUTÍ! #${chosenSlot.template.number} ${chosenSlot.template.fullName} zastavil průnik!`;
-          detail = `Skvělou prací holí obral unikajícího ${evalResult.opponentSlot.template.lastName} bez faulu.`;
-          this.pushEvent({
-            period: moment.period,
-            timeStr: moment.timeStr,
-            teamSide: 'HOME',
-            kind: 'BLOCK',
-            isClutch: moment.isClutch,
-            headline,
-            detail,
-            duelBadge,
-          });
+          this.homeStats.periodHits[pIdx] += 1;
+          this.ensureStatLine(primarySlot, 'HOME').hits += 1;
+          headline = `Drtivý hit! ${primarySlot.template.fullName} zastavil akci soupeře!`;
+          detail = `Čistým bodyčekem odstavil ${evalResult.opponentSlot.template.lastName} a získal puk.`;
         } else {
-          // GOALIE_PK_STAND win
           this.awayStats.shots += 1;
+          this.awayStats.periodShots[pIdx] += 1;
           this.ensureStatLine(evalResult.opponentSlot, 'AWAY').shots += 1;
-          this.ensureStatLine(this.homeTeam.goalie, 'HOME').shotsAgainst += 1;
-          this.ensureStatLine(this.homeTeam.goalie, 'HOME').saves += 1;
-          this.ensureStatLine(this.homeTeam.goalie, 'HOME').reboundSaves += 1;
-          headline = `🧤 HEROICKÝ ZÁKROK V OSLABENÍ! ${this.homeTeam.goalie.template.fullName}!`;
-          detail = `Bleskovým přesunem od tyče k tyči ukradl jasný gól ${evalResult.opponentSlot.template.lastName}!`;
-          this.pushEvent({
-            period: moment.period,
-            timeStr: moment.timeStr,
-            teamSide: 'HOME',
-            kind: 'REBOUND_SAVE',
-            isPowerPlay: true,
-            isClutch: moment.isClutch,
-            headline,
-            detail,
-            duelBadge,
-          });
+          const gSt = this.ensureStatLine(this.homeTeam.goalie, 'HOME');
+          gSt.shotsAgainst += 1;
+          gSt.saves += 1;
+          gSt.reboundSaves += 1;
+          headline = isDual
+            ? `Ubráněno (Kombo)! ${primarySlot.template.lastName} & ${this.homeTeam.goalie.template.lastName}!`
+            : `Skvělý zákrok! ${this.homeTeam.goalie.template.fullName} podržel tým!`;
+          detail = `Soupeř (${evalResult.opponentSlot.template.lastName}) neprolomil naši defenzivu.`;
         }
+        this.shiftMomentum(8);
+        this.pushEvent({
+          period: moment.period,
+          timeStr: moment.timeStr,
+          cumTimeStr: moment.cumTimeStr,
+          teamSide: 'HOME',
+          kind:
+            moment.kind === 'BOARD_HIT'
+              ? 'HIT'
+              : moment.kind === 'SHOT_BLOCK'
+              ? 'BLOCK'
+              : 'REBOUND_SAVE',
+          importance: 'IMPORTANT',
+          isComboMoment: isDual,
+          headline,
+          detail,
+          duelBadge,
+        });
       } else {
-        // User lost defensive duel -> opponent gets dangerous shot on goal (68% results in AI goal, 32% goalie bails them out unless GOALIE_PK_STAND)
+        // User lost defensive duel -> OPPONENT SCORES (100 % of AI goals come from key moments!)
         this.awayStats.shots += 1;
-        this.ensureStatLine(evalResult.opponentSlot, 'AWAY').shots += 1;
-        this.ensureStatLine(this.homeTeam.goalie, 'HOME').shotsAgainst += 1;
-
-        const aiScoresOnBreak = moment.kind === 'GOALIE_PK_STAND' ? true : Math.random() < 0.72;
-        if (aiScoresOnBreak) {
-          goalScoredBy = 'AWAY';
-          this.awayStats.goals += 1;
-          this.awayStats.periodGoals[pIdx] += 1;
-          if (moment.isPowerPlay) this.awayStats.powerPlayGoals += 1;
-          this.ensureStatLine(evalResult.opponentSlot, 'AWAY').goals += 1;
-          this.ensureStatLine(aLine.c, 'AWAY').assists +=
-            aLine.c.template.id !== evalResult.opponentSlot.template.id ? 1 : 0;
-
-          headline = `🚨 GÓL SOUPEŘE! ${evalResult.opponentSlot.template.fullName} (${this.awayTeam.shortCode}) skóruje!`;
-          detail = `Soupeř přetlačil naši obranu (${meta.title}) a nekompromisně zakončil.`;
-          this.pushEvent({
-            period: moment.period,
-            timeStr: moment.timeStr,
-            teamSide: 'AWAY',
-            kind: 'GOAL',
-            goalMethod: moment.kind === 'GOALIE_PK_STAND' ? 'ONE_TIMER' : 'WRIST',
-            isPowerPlay: moment.isPowerPlay,
-            isClutch: moment.isClutch,
-            headline,
-            detail,
-            duelBadge,
-          });
-        } else {
-          // Goalie saved the day after defensive lapse — keep goalScoredBy null so 2D shows save!
-          this.ensureStatLine(this.homeTeam.goalie, 'HOME').saves += 1;
-          headline = `🧤 ${this.homeTeam.goalie.template.lastName} zachránil obranu po průniku ${evalResult.opponentSlot.template.lastName}!`;
-          detail = `Obránce nestihl zakročit, ale náš gólman vytáhl pohotový beton.`;
-          this.pushEvent({
-            period: moment.period,
-            timeStr: moment.timeStr,
-            teamSide: 'HOME',
-            kind: 'SAVE',
-            isClutch: moment.isClutch,
-            headline,
-            detail,
-            duelBadge,
-          });
+        this.awayStats.periodShots[pIdx] += 1;
+        const aiScorer = secondaryEvalResult?.opponentSlot ?? evalResult.opponentSlot;
+        this.ensureStatLine(aiScorer, 'AWAY').shots += 1;
+        if (!this.homeTeam.isGoaliePulled) {
+          this.ensureStatLine(this.homeTeam.goalie, 'HOME').shotsAgainst += 1;
         }
+        isEmptyNetGoal = this.homeTeam.isGoaliePulled;
+        recordGoal(
+          'AWAY',
+          aiScorer,
+          aLine.c.template.id !== aiScorer.template.id ? aLine.c : aLine.lw,
+          null,
+          isEmptyNetGoal ? 'EMPTY_NET' : isDual ? 'COMBO_PLAY' : 'WRIST',
+          isEmptyNetGoal
+        );
       }
     }
 
     return {
       moment,
-      usedCardToken,
+      usedCardToken: usePrimaryBoost,
+      usedSecondaryToken: useSecondaryBoost,
       evalResult,
+      secondaryEvalResult,
+      comboSynergyBonus,
+      comboSynergyLabel,
+      legsWon,
       userWonDuel,
       goalScoredBy,
+      hitPost,
+      isEmptyNetGoal,
       passerSlot,
       pointShooterSlot,
       headline,
@@ -991,18 +2233,24 @@ export class LiveMatchController {
   public recordPeriodEnd(period: 1 | 2 | 3) {
     for (const l of this.homeTeam.lines) l.energy = Math.min(100, l.energy + 22);
     for (const l of this.awayTeam.lines) l.energy = Math.min(100, l.energy + 22);
+    this.icingLock.HOME = false;
+    this.icingLock.AWAY = false;
+
     this.pushEvent({
       period,
       timeStr: '20:00',
+      cumTimeStr: formatCumulativeClock(period, 1200),
       teamSide: this.homeStats.goals >= this.awayStats.goals ? 'HOME' : 'AWAY',
       kind: 'PERIOD_END',
+      importance: 'IMPORTANT',
       headline: `Konec ${period}. třetiny — stav ${this.homeStats.goals}:${this.awayStats.goals}`,
-      detail: `Střely ${this.homeStats.shots}:${this.awayStats.shots} · Buly ${this.homeStats.faceoffsWon}:${this.awayStats.faceoffsWon} · Hity ${this.homeStats.hits}:${this.awayStats.hits}`,
+      detail: `Střely ${this.homeStats.shots}:${this.awayStats.shots} · Buly ${this.homeStats.faceoffsWon}:${this.awayStats.faceoffsWon} · Hity ${this.homeStats.hits}:${this.awayStats.hits} · TM ${this.homeStats.penaltyMinutes}:${this.awayStats.penaltyMinutes}`,
     });
   }
 
   public getTopShootoutOrder(side: 'HOME' | 'AWAY'): MatchRosterSlot[] {
     const team = side === 'HOME' ? this.homeTeam : this.awayTeam;
+    if (team.shootoutPickOrder.length >= 5) return team.shootoutPickOrder;
     const map = new Map<string, MatchRosterSlot>();
     for (const l of team.lines) {
       for (const s of [l.lw, l.c, l.rw, l.ld, l.rd]) {
@@ -1018,7 +2266,8 @@ export class LiveMatchController {
 
   public evaluateShootoutAttempt(
     shooter: MatchRosterSlot,
-    goalie: MatchRosterSlot
+    goalie: MatchRosterSlot,
+    goalieSide: 'HOME' | 'AWAY'
   ): { isGoal: boolean; shooterScore: number; goalieScore: number; probPct: number } {
     const sEff = getEffectiveSkaterSubAttributes(shooter.template, shooter.instance, {
       isClutchMoment: true,
@@ -1029,6 +2278,11 @@ export class LiveMatchController {
     const sVal = Math.round(0.5 * sEff.kli + 0.35 * sEff.zap + 0.15 * sEff.clu);
     const gVal = Math.round(0.5 * gEff.uni + 0.25 * gEff.hpk + 0.25 * gEff.gclu);
     const duel = resolveLogisticDuel(sVal, gVal, 0.08, -0.45, sEff.kon);
+
+    const gSt = this.ensureStatLine(goalie, goalieSide);
+    gSt.shootoutShotsAgainst += 1;
+    if (!duel.success) gSt.shootoutSaves += 1;
+
     return {
       isGoal: duel.success,
       shooterScore: sVal,
@@ -1048,17 +2302,24 @@ export class LiveMatchController {
     const st = winSide === 'HOME' ? this.homeStats : this.awayStats;
     st.goals += 1;
     st.periodGoals[3] += 1;
-    this.ensureStatLine(decidingShooter, winSide).goals += 1;
+    const ds = this.ensureStatLine(decidingShooter, winSide);
+    ds.goals += 1;
+    ds.gwGoals += 1;
+    this.lastGoalSide = winSide;
+    this.lastScorerStatKey = `${winSide}:${decidingShooter.template.id}`;
 
     this.pushEvent({
       period: 5,
       timeStr: 'SN',
+      cumTimeStr: '65:00',
       teamSide: winSide,
       kind: 'SHOOTOUT',
+      importance: 'GOAL',
+      strengthBadge: 'SN',
       goalMethod: 'SHOOTOUT',
       isClutch: true,
-      headline: `ROZHODUJÍCÍ NÁJEZD! ${decidingShooter.template.fullName} rozhodl sérii (${homeSoGoals}:${awaySoGoals})!`,
-      detail: `Vítězný bod v samostatných nájezdech získává ${
+      headline: `ROZHODUJÍCÍ NÁJEZD! ${decidingShooter.template.fullName} rozhodl (${homeSoGoals}:${awaySoGoals})!`,
+      detail: `Vítězný bod v nájezdech získává ${
         winSide === 'HOME' ? this.homeTeam.shortCode : this.awayTeam.shortCode
       }.`,
       duelBadge: `Nájezdy ${homeSoGoals}:${awaySoGoals}`,
@@ -1068,8 +2329,17 @@ export class LiveMatchController {
   public buildFinalResult(): MatchSimulationResult {
     const winner: 'HOME' | 'AWAY' =
       this.homeStats.goals >= this.awayStats.goals ? 'HOME' : 'AWAY';
-    const allLines = Object.values(this.playerStats);
 
+    // Mark game-winning goal on winner's deciding scorer
+    const gwgKey =
+      winner === 'HOME'
+        ? this.homeGwgCandidateKey ?? (this.lastGoalSide === 'HOME' ? this.lastScorerStatKey : null)
+        : this.awayGwgCandidateKey ?? (this.lastGoalSide === 'AWAY' ? this.lastScorerStatKey : null);
+    if (gwgKey && this.playerStats[gwgKey] && this.playerStats[gwgKey].gwGoals === 0) {
+      this.playerStats[gwgKey].gwGoals = 1;
+    }
+
+    const allLines = Object.values(this.playerStats);
     const scoreStar = (p: PlayerMatchStatLine): number => {
       const winBonus = p.teamSide === winner ? 2.5 : 0;
       if (p.position === 'G') {
@@ -1103,6 +2373,117 @@ export class LiveMatchController {
       winner,
       threeStars,
       playerStats: { ...this.playerStats },
+      lengthMode: this.lengthMode,
+      momentumFinal: this.momentum,
     };
   }
+}
+
+/**
+ * Spustí kompletní automatický zápas přes LiveMatchController (100 % gólů jen z klíčových momentů).
+ */
+export function runUnifiedAutoSimulation(
+  homeSetup: MatchTeamSetup,
+  awaySetup: MatchTeamSetup,
+  lengthMode: MatchLengthMode = 'STANDARD'
+): MatchSimulationResult {
+  const ctrl = new LiveMatchController(homeSetup, awaySetup, lengthMode);
+  const preset = MATCH_LENGTH_PRESETS[lengthMode];
+
+  for (const period of [1, 2, 3] as const) {
+    const momentTimes = ctrl.buildMomentTimestampsForPeriod(period);
+    let mIdx = 0;
+    let boostLeft = preset.boostTokensPerPeriod;
+
+    for (let sec = 36; sec <= 1200; sec += 36) {
+      ctrl.simulateBackgroundTick(period, sec, 36);
+      while (mIdx < momentTimes.length && momentTimes[mIdx] <= sec) {
+        const m = ctrl.createDynamicMomentAt(period, momentTimes[mIdx]);
+        const s1 = pickDefaultAiControlledUserSlot(ctrl.homeTeam, ctrl.awayTeam, m, 1);
+        const s2 =
+          KEY_MOMENT_SCENARIOS[m.kind].cardCount === 2
+            ? pickDefaultAiControlledUserSlot(
+                ctrl.homeTeam,
+                ctrl.awayTeam,
+                m,
+                2,
+                s1.template.id
+              )
+            : undefined;
+        const useBoost = boostLeft > 0;
+        if (useBoost) boostLeft -= 1;
+        ctrl.resolveKeyMoment(m, s1, useBoost, s2, useBoost);
+        mIdx += 1;
+      }
+      // AI pulls goalie late when trailing by 1–2 goals
+      if (period === 3 && sec >= 1060 && ctrl.awayStats.goals - ctrl.homeStats.goals >= 1 && ctrl.awayStats.goals - ctrl.homeStats.goals <= 2 && !ctrl.homeTeam.isGoaliePulled) {
+        ctrl.togglePullGoalie('HOME', true, 3, sec);
+      }
+      if (period === 3 && sec >= 1060 && ctrl.homeStats.goals - ctrl.awayStats.goals >= 1 && ctrl.homeStats.goals - ctrl.awayStats.goals <= 2 && !ctrl.awayTeam.isGoaliePulled) {
+        ctrl.togglePullGoalie('AWAY', true, 3, sec);
+      }
+      // AI backup goalie swap after conceding 4+ goals in first two periods
+      if (period <= 2 && ctrl.homeStats.goals >= 4 && ctrl.awayTeam.activeGoalieRole === 'STARTER') {
+        ctrl.swapActiveGoalie('AWAY', period, sec, 'Trenér soupeře reaguje po čtvrtém inkasovaném gólu.');
+      }
+    }
+    ctrl.recordPeriodEnd(period);
+  }
+
+  // 3v3 Overtime
+  if (ctrl.homeStats.goals === ctrl.awayStats.goals) {
+    ctrl.wentToOvertime = true;
+    ctrl.homeTeam.isGoaliePulled = false;
+    ctrl.awayTeam.isGoaliePulled = false;
+    const otTimes = ctrl.buildMomentTimestampsForPeriod(4);
+    for (const otSec of otTimes) {
+      ctrl.simulateBackgroundTick(4, otSec, 30);
+      const m = ctrl.createDynamicMomentAt(4, otSec);
+      const s1 = pickDefaultAiControlledUserSlot(ctrl.homeTeam, ctrl.awayTeam, m, 1);
+      const s2 =
+        KEY_MOMENT_SCENARIOS[m.kind].cardCount === 2
+          ? pickDefaultAiControlledUserSlot(ctrl.homeTeam, ctrl.awayTeam, m, 2, s1.template.id)
+          : undefined;
+      ctrl.resolveKeyMoment(m, s1, true, s2, true);
+      if (ctrl.homeStats.goals !== ctrl.awayStats.goals) break;
+    }
+  }
+
+  // Shootout
+  if (ctrl.homeStats.goals === ctrl.awayStats.goals) {
+    ctrl.wentToShootout = true;
+    const hOrder = ctrl.getTopShootoutOrder('HOME');
+    const aOrder = ctrl.getTopShootoutOrder('AWAY');
+    let hGoals = 0;
+    let aGoals = 0;
+    let round = 0;
+    let hero = hOrder[0];
+
+    while (round < 10) {
+      const hs = hOrder[round % hOrder.length];
+      const as = aOrder[round % aOrder.length];
+      const hTry = ctrl.evaluateShootoutAttempt(hs, ctrl.awayTeam.goalie, 'AWAY');
+      if (hTry.isGoal) {
+        hGoals += 1;
+        hero = hs;
+      }
+      const aTry = ctrl.evaluateShootoutAttempt(as, ctrl.homeTeam.goalie, 'HOME');
+      if (aTry.isGoal) {
+        aGoals += 1;
+        if (aGoals > hGoals) hero = as;
+      }
+      round += 1;
+      if (round >= 3 && hGoals !== aGoals) break;
+    }
+
+    const winSide: 'HOME' | 'AWAY' =
+      hGoals > aGoals ? 'HOME' : aGoals > hGoals ? 'AWAY' : Math.random() < 0.5 ? 'HOME' : 'AWAY';
+    if (hGoals === aGoals) {
+      if (winSide === 'HOME') hGoals += 1;
+      else aGoals += 1;
+    }
+    ctrl.finalizeShootoutWinner(winSide, hero, hGoals, aGoals);
+  }
+
+  return ctrl.buildFinalResult();
 }

@@ -1,13 +1,21 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
+  CaptaincySetup,
   CrestArchetype,
   LineFormation,
+  MatchHistoryEntry,
+  MatchLengthMode,
   OwnedCardInstance,
+  PlayerCareerStats,
   PlayerTemplate,
+  SpecialTeamsSetup,
   UserClubProfile,
+  createEmptyCareerStats,
+  getXpRequiredForNextLevel,
 } from '../types/game';
 import { PLAYERS, getPlayerById } from '../data/players';
 import { getEffectiveCardStats } from '../engine/cardMath';
+import type { MatchSimulationResult, PlayerMatchStatLine } from '../engine/matchEngine';
 
 const STORAGE_KEY = 'iceclash_profile_v1';
 
@@ -34,6 +42,36 @@ export interface NewClubInput {
   goalHornId: string;
 }
 
+export interface MatchCompletionPayload {
+  won: boolean;
+  coinReward: number;
+  result: MatchSimulationResult;
+  opponentClubId: string;
+  lengthMode: MatchLengthMode;
+}
+
+function isAvailableForLineup(inst: OwnedCardInstance): boolean {
+  if (!inst.condition || inst.condition.gamesRemaining <= 0) return true;
+  return inst.condition.status === 'HEALTHY' || inst.condition.status === 'SHAKEN';
+}
+
+function normalizeInstance(inst: OwnedCardInstance): OwnedCardInstance {
+  return {
+    ...inst,
+    careerStats: {
+      ...createEmptyCareerStats(),
+      ...(inst.careerStats ?? {}),
+    },
+    condition: inst.condition
+      ? {
+          status: inst.condition.status,
+          gamesRemaining: Math.max(0, inst.condition.gamesRemaining ?? 0),
+          note: inst.condition.note,
+        }
+      : { status: 'HEALTHY', gamesRemaining: 0 },
+  };
+}
+
 function arrangeForwardsIntoTrios(
   items: Array<{ inst: OwnedCardInstance; tpl: PlayerTemplate; ovr: number; vha: number }>
 ): Array<{ lw: string | null; c: string | null; rw: string | null }> {
@@ -53,12 +91,9 @@ function arrangeForwardsIntoTrios(
     return remaining.splice(bestIdx, 1)[0].inst.instanceId;
   };
 
-  // Pick 4 best faceoff/OVR centers first so every line has a true Center on buly
   const centers: Array<string | null> = [];
   for (let l = 0; l < 4; l++) {
-    centers.push(
-      popBest((x) => x.ovr * 1.0 + x.vha * 0.45 + (x.tpl.slot === 'C' ? 8 : 0))
-    );
+    centers.push(popBest((x) => x.ovr * 1.0 + x.vha * 0.45 + (x.tpl.slot === 'C' ? 8 : 0)));
   }
 
   const trios: Array<{ lw: string | null; c: string | null; rw: string | null }> = [];
@@ -95,19 +130,129 @@ function arrangeDefendersIntoPairs(
   return pairs;
 }
 
-/**
- * Generates a balanced 20-card Bronze/Silver Starter Roster (12 F with at least 4 Centers, 6 D, 2 G)
- * from baseOvr 75–77 players so collecting upgrades immediately feels rewarding.
- */
+export function buildAutoSpecialTeamsAndCaptaincy(
+  collection: OwnedCardInstance[],
+  lines: [LineFormation, LineFormation, LineFormation, LineFormation]
+): { specialTeams: SpecialTeamsSetup; captaincy: CaptaincySetup } {
+  const activeSkaterIds = new Set<string>();
+  for (const l of lines) {
+    if (l.lw) activeSkaterIds.add(l.lw);
+    if (l.c) activeSkaterIds.add(l.c);
+    if (l.rw) activeSkaterIds.add(l.rw);
+    if (l.ld) activeSkaterIds.add(l.ld);
+    if (l.rd) activeSkaterIds.add(l.rd);
+  }
+
+  const enriched = collection
+    .map((inst) => {
+      const tpl = getPlayerById(inst.templateId);
+      if (!tpl || tpl.position === 'G') return null;
+      const eff = getEffectiveCardStats(tpl, inst);
+      if (!eff.skaterSubStats) return null;
+      return {
+        inst,
+        tpl,
+        eff,
+        sub: eff.skaterSubStats,
+        active: activeSkaterIds.has(inst.instanceId),
+        healthy: isAvailableForLineup(inst),
+      };
+    })
+    .filter((x): x is NonNullable<typeof x> => Boolean(x));
+
+  const rank = (
+    pos: 'F' | 'D' | 'ANY',
+    scoreFn: (x: (typeof enriched)[number]) => number
+  ) => {
+    const pool = enriched.filter((x) => pos === 'ANY' || x.tpl.position === pos);
+    const preferred = pool.filter((x) => x.active && x.healthy);
+    const secondary = pool.filter((x) => !(x.active && x.healthy));
+    return [
+      ...preferred.sort((a, b) => scoreFn(b) - scoreFn(a)),
+      ...secondary.sort((a, b) => scoreFn(b) - scoreFn(a)),
+    ];
+  };
+
+  const ppF = rank(
+    'F',
+    (x) => x.sub.zap * 0.3 + x.sub.nap * 0.25 + x.sub.pas * 0.25 + x.sub.tec * 0.1 + x.sub.dor * 0.1
+  );
+  const ppD = rank('D', (x) => x.sub.nap * 0.45 + x.sub.pas * 0.3 + x.sub.roz * 0.25);
+
+  const pkF = rank('F', (x) => x.sub.vha * 0.35 + x.sub.poz * 0.35 + x.sub.vyp * 0.3);
+  const pkD = rank('D', (x) => x.sub.blk * 0.4 + x.sub.poz * 0.35 + x.sub.sil * 0.25);
+
+  const otF = rank('F', (x) => x.sub.ryc * 0.35 + x.sub.kli * 0.35 + x.sub.zap * 0.3);
+  const otD = rank('D', (x) => x.sub.ryc * 0.35 + x.sub.agi * 0.3 + x.sub.roz * 0.35);
+
+  const soPool = rank('ANY', (x) => x.sub.kli * 0.5 + x.sub.zap * 0.35 + x.sub.clu * 0.15);
+  const capPool = rank('ANY', (x) => x.eff.ovr + x.sub.clu * 0.4 + (x.sub.dis * 0.15));
+
+  const idAt = (arr: typeof enriched, idx: number): string | null =>
+    arr[idx]?.inst.instanceId ?? arr[idx % Math.max(1, arr.length)]?.inst.instanceId ?? null;
+
+  const specialTeams: SpecialTeamsSetup = {
+    pp1: {
+      f1: idAt(ppF, 0),
+      f2: idAt(ppF, 1),
+      f3: idAt(ppF, 2),
+      f4: idAt(ppF, 3),
+      d1: idAt(ppD, 0),
+    },
+    pp2: {
+      f1: idAt(ppF, 4),
+      f2: idAt(ppF, 5),
+      f3: idAt(ppF, 6),
+      f4: idAt(ppF, 7),
+      d1: idAt(ppD, 1),
+    },
+    pk1: {
+      f1: idAt(pkF, 0),
+      f2: idAt(pkF, 1),
+      d1: idAt(pkD, 0),
+      d2: idAt(pkD, 1),
+    },
+    pk2: {
+      f1: idAt(pkF, 2),
+      f2: idAt(pkF, 3),
+      d1: idAt(pkD, 2),
+      d2: idAt(pkD, 3),
+    },
+    ot1: {
+      f1: idAt(otF, 0),
+      f2: idAt(otF, 1),
+      d1: idAt(otD, 0),
+    },
+    ot2: {
+      f1: idAt(otF, 2),
+      f2: idAt(otF, 3),
+      d1: idAt(otD, 1),
+    },
+    shootoutOrder: [
+      idAt(soPool, 0),
+      idAt(soPool, 1),
+      idAt(soPool, 2),
+      idAt(soPool, 3),
+      idAt(soPool, 4),
+    ],
+  };
+
+  const captaincy: CaptaincySetup = {
+    captainId: idAt(capPool, 0),
+    alternate1Id: idAt(capPool, 1),
+    alternate2Id: idAt(capPool, 2),
+  };
+
+  return { specialTeams, captaincy };
+}
+
 function createStarterProfile(input: NewClubInput): UserClubProfile {
   const now = Date.now();
   const starterPool = PLAYERS.filter((p) => p.baseOvr >= 75 && p.baseOvr <= 77);
 
   const centersPool = shuffle(starterPool.filter((p) => p.position === 'F' && p.slot === 'C')).slice(0, 4);
   const centerIds = new Set(centersPool.map((p) => p.id));
-  const wingsPool = shuffle(
-    starterPool.filter((p) => p.position === 'F' && !centerIds.has(p.id))
-  ).slice(0, 8);
+  const wingsPool = shuffle(starterPool.filter((p) => p.position === 'F' && !centerIds.has(p.id))).slice(0, 8);
 
   const forwards = [...centersPool, ...wingsPool].sort((a, b) => b.baseOvr - a.baseOvr);
   const defenders = shuffle(starterPool.filter((p) => p.position === 'D'))
@@ -124,6 +269,8 @@ function createStarterProfile(input: NewClubInput): UserClubProfile {
     xp: 0,
     isPro: false,
     acquiredAt: now,
+    careerStats: createEmptyCareerStats(),
+    condition: { status: 'HEALTHY', gamesRemaining: 0 },
   });
 
   const fItems = forwards.map((tpl) => {
@@ -147,9 +294,13 @@ function createStarterProfile(input: NewClubInput): UserClubProfile {
     { lineNumber: 4, ...trios[3] },
   ];
 
+  const collection = [...fItems.map((x) => x.inst), ...dItems.map((x) => x.inst), ...gInsts];
+  const { specialTeams, captaincy } = buildAutoSpecialTeamsAndCaptaincy(collection, lines);
+
   return {
     clubName: input.clubName.trim() || 'HC Polární Vlci',
-    shortCode: (input.shortCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 3) || 'PVL'),
+    shortCode:
+      input.shortCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 3) || 'PVL',
     primaryColor: input.primaryColor,
     secondaryColor: input.secondaryColor,
     crest: input.crest,
@@ -159,10 +310,13 @@ function createStarterProfile(input: NewClubInput): UserClubProfile {
     wins: 0,
     losses: 0,
     packsOpened: 0,
-    collection: [...fItems.map((x) => x.inst), ...dItems.map((x) => x.inst), ...gInsts],
+    collection,
     lines,
     starterGoalieId: gInsts[0]?.instanceId ?? null,
     backupGoalieId: gInsts[1]?.instanceId ?? null,
+    specialTeams,
+    captaincy,
+    matchHistory: [],
   };
 }
 
@@ -175,7 +329,19 @@ function loadProfile(): UserClubProfile | null {
     if (!parsed || !Array.isArray(parsed.collection) || !Array.isArray(parsed.lines)) {
       return null;
     }
-    return parsed;
+
+    const collection = parsed.collection.map(normalizeInstance);
+    const lines = parsed.lines as [LineFormation, LineFormation, LineFormation, LineFormation];
+    const auto = buildAutoSpecialTeamsAndCaptaincy(collection, lines);
+
+    return {
+      ...parsed,
+      collection,
+      lines,
+      specialTeams: parsed.specialTeams ?? auto.specialTeams,
+      captaincy: parsed.captaincy ?? auto.captaincy,
+      matchHistory: Array.isArray(parsed.matchHistory) ? parsed.matchHistory.slice(0, 10) : [],
+    };
   } catch {
     return null;
   }
@@ -213,7 +379,8 @@ export function useGameStore() {
         ...(patch.shortCode !== undefined
           ? {
               shortCode:
-                patch.shortCode.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 3) || prev.shortCode,
+                patch.shortCode.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 3) ||
+                prev.shortCode,
             }
           : {}),
         ...(patch.primaryColor !== undefined ? { primaryColor: patch.primaryColor } : {}),
@@ -229,7 +396,6 @@ export function useGameStore() {
     setProfile((prev) => {
       if (!prev) return prev;
 
-      // Remove instanceId from any current slot so a card is never duplicated across lines
       const nextLines = prev.lines.map((line) => ({
         ...line,
         lw: line.lw === instanceId ? null : line.lw,
@@ -262,6 +428,20 @@ export function useGameStore() {
     });
   }, []);
 
+  const updateSpecialTeams = useCallback((specialTeams: SpecialTeamsSetup) => {
+    setProfile((prev) => {
+      if (!prev) return prev;
+      return { ...prev, specialTeams };
+    });
+  }, []);
+
+  const updateCaptaincy = useCallback((captaincy: CaptaincySetup) => {
+    setProfile((prev) => {
+      if (!prev) return prev;
+      return { ...prev, captaincy };
+    });
+  }, []);
+
   const autoOptimizeLineup = useCallback(() => {
     setProfile((prev) => {
       if (!prev) return prev;
@@ -275,19 +455,14 @@ export function useGameStore() {
             tpl,
             ovr: eff.ovr,
             vha: eff.skaterSubStats?.vha ?? 60,
+            healthy: isAvailableForLineup(inst),
           };
         })
-        .filter(
-          (
-            x
-          ): x is {
-            inst: OwnedCardInstance;
-            tpl: PlayerTemplate;
-            ovr: number;
-            vha: number;
-          } => Boolean(x)
-        )
-        .sort((a, b) => b.ovr - a.ovr);
+        .filter((x): x is NonNullable<typeof x> => Boolean(x))
+        .sort((a, b) => {
+          if (a.healthy !== b.healthy) return a.healthy ? -1 : 1;
+          return b.ovr - a.ovr;
+        });
 
       const usedTemplates = new Set<string>();
       const pickBestItems = (pos: 'F' | 'D' | 'G', count: number) => {
@@ -327,11 +502,18 @@ export function useGameStore() {
         { lineNumber: 4, ...trios[3] },
       ];
 
+      const { specialTeams, captaincy } = buildAutoSpecialTeamsAndCaptaincy(
+        prev.collection,
+        lines
+      );
+
       return {
         ...prev,
         lines,
         starterGoalieId: gs[0]?.inst.instanceId ?? null,
         backupGoalieId: gs[1]?.inst.instanceId ?? null,
+        specialTeams,
+        captaincy,
       };
     });
   }, []);
@@ -345,6 +527,8 @@ export function useGameStore() {
       xp: 0,
       isPro: false,
       acquiredAt: now,
+      careerStats: createEmptyCareerStats(),
+      condition: { status: 'HEALTHY', gamesRemaining: 0 },
     }));
 
     setProfile((prev) => {
@@ -367,14 +551,174 @@ export function useGameStore() {
     });
   }, []);
 
-  const recordMatchResult = useCallback((won: boolean, coinReward: number) => {
+  const recordMatchResult = useCallback((payload: MatchCompletionPayload) => {
     setProfile((prev) => {
       if (!prev) return prev;
+      const { won, coinReward, result, opponentClubId, lengthMode } = payload;
+
+      const homeStatsList = Object.values(result.playerStats).filter(
+        (p) => p.teamSide === 'HOME'
+      );
+      const byInstanceId = new Map<string, PlayerMatchStatLine>();
+      const byTemplateId = new Map<string, PlayerMatchStatLine>();
+      for (const line of homeStatsList) {
+        if (line.instanceId) byInstanceId.set(line.instanceId, line);
+        byTemplateId.set(line.playerId, line);
+      }
+
+      const starSet = new Set(
+        result.threeStars
+          .filter((s) => s.teamSide === 'HOME')
+          .map((s) => s.instanceId ?? s.playerId)
+      );
+
+      const decisionGoalieId =
+        result.homeTeam.goalie.instanceId ?? result.homeTeam.goalie.template.id;
+
+      const nextCollection = prev.collection.map((rawInst) => {
+        const inst = normalizeInstance(rawInst);
+        const line =
+          byInstanceId.get(inst.instanceId) ??
+          (rawInst.instanceId && byInstanceId.size === 0
+            ? byTemplateId.get(inst.templateId)
+            : undefined);
+
+        const played =
+          Boolean(line) &&
+          ((line!.toiSec ?? 0) > 0 || (line!.goalieSec ?? 0) > 0 || line!.shots > 0 || line!.saves > 0);
+
+        if (!line || !played) {
+          // Cards sitting out recover 1 game toward HEALTHY
+          if (inst.condition && inst.condition.gamesRemaining > 0) {
+            const left = inst.condition.gamesRemaining - 1;
+            return {
+              ...inst,
+              condition:
+                left <= 0
+                  ? { status: 'HEALTHY' as const, gamesRemaining: 0 }
+                  : { ...inst.condition, gamesRemaining: left },
+            };
+          }
+          return inst;
+        }
+
+        const c: PlayerCareerStats = { ...(inst.careerStats ?? createEmptyCareerStats()) };
+        c.gamesPlayed += 1;
+        c.goals += line.goals;
+        c.assists += line.assists;
+        c.plusMinus += line.plusMinus ?? 0;
+        c.shots += line.shots;
+        c.shotsWide += line.shotsWide ?? 0;
+        c.postsHit += line.postsHit ?? 0;
+        c.ppGoals += line.ppGoals ?? 0;
+        c.shGoals += line.shGoals ?? 0;
+        c.gwGoals += line.gwGoals ?? 0;
+        c.hits += line.hits;
+        c.blocks += line.blocks;
+        c.pim += line.pim ?? 0;
+        c.faceoffsWon += line.faceoffsWon;
+        c.faceoffsTaken += line.faceoffsTaken;
+        c.toiSec += line.toiSec ?? 0;
+        c.shifts += line.shifts ?? 0;
+        c.duelsWon += line.duelsWon ?? 0;
+        c.duelsPlayed += line.duelsPlayed ?? 0;
+
+        const gotStar = starSet.has(inst.instanceId) || starSet.has(inst.templateId);
+        if (gotStar) c.starsCount += 1;
+
+        let gotShutout = false;
+        if (line.position === 'G' && (line.goalieSec ?? 0) > 0) {
+          const gSec = line.goalieSec ?? 0;
+          const ga = line.goalsAgainst ?? Math.max(0, line.shotsAgainst - line.saves);
+          c.goalieSec += gSec;
+          c.saves += line.saves;
+          c.shotsAgainst += line.shotsAgainst;
+          c.goalsAgainst += ga;
+          c.reboundSaves += line.reboundSaves;
+          c.shootoutSaves += line.shootoutSaves ?? 0;
+          c.shootoutShotsAgainst += line.shootoutShotsAgainst ?? 0;
+
+          if (inst.instanceId === decisionGoalieId || line.playerId === result.homeTeam.goalie.template.id) {
+            if (won) c.wins += 1;
+            else c.losses += 1;
+          }
+          if (ga === 0 && result.awayStats.goals === 0 && gSec >= 2700) {
+            c.shutouts += 1;
+            gotShutout = true;
+          }
+        }
+
+        // XP & Level-up Progression!
+        const xpGain =
+          18 +
+          line.goals * 16 +
+          line.assists * 10 +
+          line.hits * 2 +
+          line.blocks * 2 +
+          (line.duelsWon ?? 0) * 7 +
+          (gotStar ? 20 : 0) +
+          (line.position === 'G' ? Math.round(line.saves * 1.4) + (gotShutout ? 25 : 0) : 0) +
+          (won ? 12 : 5);
+
+        const maxLevel = inst.isPro ? 15 : 10;
+        let nextXp = inst.xp + xpGain;
+        let nextLevel = inst.level;
+        while (nextLevel < maxLevel && nextXp >= getXpRequiredForNextLevel(nextLevel)) {
+          nextXp -= getXpRequiredForNextLevel(nextLevel);
+          nextLevel += 1;
+        }
+        if (nextLevel >= maxLevel) {
+          nextXp = Math.min(nextXp, getXpRequiredForNextLevel(maxLevel));
+        }
+
+        // Condition / Injury / Suspension update
+        let nextCondition = inst.condition ?? { status: 'HEALTHY' as const, gamesRemaining: 0 };
+        if (line.injuryOccurred) {
+          nextCondition = {
+            status: line.injuryOccurred.status,
+            gamesRemaining: line.injuryOccurred.games,
+            note: line.injuryOccurred.note,
+          };
+        } else if (nextCondition.status === 'SHAKEN') {
+          nextCondition = { status: 'HEALTHY', gamesRemaining: 0 };
+        }
+
+        return {
+          ...inst,
+          level: nextLevel,
+          xp: nextXp,
+          careerStats: c,
+          condition: nextCondition,
+        };
+      });
+
+      const historyEntry: MatchHistoryEntry = {
+        id: `m-${Date.now().toString(36)}`,
+        playedAt: Date.now(),
+        opponentClubId,
+        opponentName: result.awayTeam.name,
+        opponentCode: result.awayTeam.shortCode,
+        homeGoals: result.homeStats.goals,
+        awayGoals: result.awayStats.goals,
+        periodGoalsHome: [...result.homeStats.periodGoals] as [number, number, number, number],
+        periodGoalsAway: [...result.awayStats.periodGoals] as [number, number, number, number],
+        homeShots: result.homeStats.shots,
+        awayShots: result.awayStats.shots,
+        wentToOvertime: result.wentToOvertime,
+        wentToShootout: result.wentToShootout,
+        won,
+        coinReward,
+        lengthMode,
+        threeStarNames: result.threeStars.map((s) => s.fullName),
+      };
+
       return {
         ...prev,
         wins: prev.wins + (won ? 1 : 0),
         losses: prev.losses + (won ? 0 : 1),
         coins: Math.max(0, prev.coins + coinReward),
+        collection: nextCollection,
+        matchHistory: [historyEntry, ...(prev.matchHistory ?? [])].slice(0, 10),
       };
     });
   }, []);
@@ -388,6 +732,8 @@ export function useGameStore() {
     createClub,
     updateClubIdentity,
     assignCardToSlot,
+    updateSpecialTeams,
+    updateCaptaincy,
     autoOptimizeLineup,
     openPack,
     addCoins,

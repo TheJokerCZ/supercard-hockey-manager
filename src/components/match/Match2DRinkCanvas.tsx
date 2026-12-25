@@ -15,8 +15,12 @@ export interface Match2DRinkCanvasProps {
   userLine: MatchLineUnit;
   aiLine: MatchLineUnit;
   activeUserSlot: MatchRosterSlot;
+  secondaryUserSlot?: MatchRosterSlot;
   activeOpponentSlot: MatchRosterSlot;
   isPowerPlay?: boolean;
+  strengthLabel?: string;
+  defGoaliePulled?: boolean;
+  hitPost?: boolean;
   faceoffSide?: 'LEFT' | 'RIGHT';
   /** In PLAYBACK mode: did the user win the duel? */
   userWonDuel?: boolean;
@@ -130,8 +134,12 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
   userLine,
   aiLine,
   activeUserSlot,
+  secondaryUserSlot,
   activeOpponentSlot,
   isPowerPlay = false,
+  strengthLabel,
+  defGoaliePulled = false,
+  hitPost = false,
   faceoffSide = 'RIGHT',
   userWonDuel = true,
   goalScoredBy = null,
@@ -187,15 +195,21 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
 
     const topNetGoalie = userAttacksTop ? aiTeam.goalie : userTeam.goalie;
 
-    // Number of defenders on ice: 4 on PowerPlay / PenaltyKill, 5 on Even Strength!
-    const defCountOnIce =
-      playKind === 'SHOOTOUT_ATTEMPT'
-        ? 0
-        : isPowerPlay || playKind === 'GOALIE_PK_STAND'
-        ? 4
-        : 5;
+    // Number of skaters on ice: 6 on 6v5 siege, 4 on PK, 5 on Even Strength, 1 on shootout/penalty shot!
+    const isOneOnZero = playKind === 'SHOOTOUT_ATTEMPT' || playKind === 'PENALTY_SHOT_LIVE';
+    const defCountOnIce = isOneOnZero
+      ? 0
+      : isPowerPlay || playKind === 'GOALIE_PK_STAND' || playKind === 'COMBO_PK_CREASE_CRISIS'
+      ? 4
+      : 5;
 
-    const attCountOnIce = playKind === 'SHOOTOUT_ATTEMPT' ? 1 : 5;
+    const attCountOnIce = isOneOnZero ? 1 : playKind === 'COMBO_6V5_SIEGE' ? 6 : 5;
+    if (attCountOnIce === 6) {
+      const extraCand = userTeam.lines[1]?.lw ?? userLine.rw;
+      if (!attOrdered.some((s) => s.template.id === extraCand.template.id)) {
+        attOrdered.push(extraCand);
+      }
+    }
 
     const startTime = performance.now();
     const TOTAL_DURATION_MS = 3050;
@@ -577,7 +591,7 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
       const sw = (seed: number, amp = 2.2) => Math.sin(now * 0.004 + seed * 1.7) * amp;
       const cw = (seed: number, amp = 2.0) => Math.cos(now * 0.0036 + seed * 2.1) * amp;
 
-      // Default positions for 5 Attackers (attPos[0] = primary attacker actor)
+      // Default positions for up to 6 Attackers (attPos[0] = primary attacker actor)
       // and 5 Defenders (defPos[0] = primary defender actor)
       const attPos: Array<{ x: number; y: number; stick: number; kneel?: boolean }> = [
         { x: X(0.32), y: Y(0.54), stick: 0.3 },
@@ -585,6 +599,7 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
         { x: X(0.52), y: Y(0.31), stick: -0.5 },
         { x: X(0.76), y: Y(0.48), stick: 2.6 },
         { x: X(0.34), y: Y(0.80), stick: -1.4 },
+        { x: X(0.68), y: Y(0.78), stick: -1.6 },
       ];
 
       const defPos: Array<{ x: number; y: number; stick: number; kneel?: boolean }> = [
@@ -641,7 +656,7 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
           pX = lerp(attPos[0].x + 4, attackerScores ? cx - 12 : gX, st);
           pY = lerp(attPos[0].y - 8, attackerScores ? goalY - 6 : gY + 3, st);
         }
-      } else if (playKind === 'ONE_TIMER') {
+      } else if (playKind === 'ONE_TIMER' || playKind === 'COMBO_PASS_ONETIMER') {
         // 5v4 Power-Play Umbrella (or 5v5): Point [4] -> Left Circle Passer [1] -> Cross-ice saucer to Right Circle Actor [0]!
         attPos[4] = { x: cx + sw(4), y: Y(0.81) + cw(4, 1.2), stick: 2.2 }; // Umbrella Point
         attPos[1] = { x: X(0.21) + sw(1), y: Y(0.47) + cw(1), stick: 0.1 }; // Left circle QB
@@ -679,7 +694,7 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
           pX = lerp(attPos[0].x - 6, attackerScores ? cx + 12 : gX, st);
           pY = lerp(attPos[0].y - 4, attackerScores ? goalY - 6 : gY + 2, st);
         }
-      } else if (playKind === 'POINT_DEFLECTION') {
+      } else if (playKind === 'POINT_DEFLECTION' || playKind === 'COMBO_POINT_TIP') {
         // 5v5 Full Zone Traffic: D-to-D pass along blue line -> bomb through traffic -> deflection in front of crease!
         const actorIsD =
           activeUserSlot.assignedSlot === 'LD' || activeUserSlot.assignedSlot === 'RD';
@@ -726,7 +741,7 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
           pX = lerp(tipPt.x, attackerScores ? cx - 12 : cx + 1, st2);
           pY = lerp(tipPt.y, attackerScores ? goalY - 6 : gY + 3, st2);
         }
-      } else if (playKind === 'CREASE_REBOUND') {
+      } else if (playKind === 'CREASE_REBOUND' || playKind === 'COMBO_6V5_SIEGE') {
         // 5v5 Net-Front Scramble: Initial shot from right point [4], pad kick rebound, all front players crash the crease, Actor [0] buries rebound!
         const crash = easeOutCubic(Math.min(1, Math.max(0, (t - 0.22) / 0.36)));
         const rebSpotX = cx - 15;
@@ -765,7 +780,7 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
           pX = lerp(rebSpotX, attackerScores ? cx - 12 : gX, st2);
           pY = lerp(rebSpotY, attackerScores ? goalY - 6 : gY + 2, st2);
         }
-      } else if (playKind === 'BREAKAWAY') {
+      } else if (playKind === 'BREAKAWAY' || playKind === 'COMBO_2ON1_RUSH') {
         // Full 5v5 Transition Rush: Actor [0] breaks in alone from blue line, 2 defenders sprint hard behind him, remaining teammates & opponents trail across the blue line!
         const rush = Math.min(1, t / 0.66);
         const deke = rush > 0.54 ? Math.sin((rush - 0.54) * 14) * 18 : 0;
@@ -974,7 +989,7 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
             }
           }
         }
-      } else if (playKind === 'POKE_DEFENSE') {
+      } else if (playKind === 'POKE_DEFENSE' || playKind === 'COMBO_DEFEND_2ON1') {
         // 5v5 Zone-Entry 1-on-1 Deke vs Defensive Gap & Stick Poke-Check!
         const entry = Math.min(1, t / 0.52);
         attPos[0] = {
@@ -1013,7 +1028,7 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
           pX = lerp(attPos[0].x, attackerScores ? cx + 11 : cx, st);
           pY = lerp(attPos[0].y - 9, attackerScores ? goalY - 6 : gY + 3, st);
         }
-      } else if (playKind === 'GOALIE_PK_STAND') {
+      } else if (playKind === 'GOALIE_PK_STAND' || playKind === 'COMBO_PK_CREASE_CRISIS') {
         // 4v5 Penalty Kill! 5 AI attackers in PP umbrella vs OUR 4 PK defenders in box + OUR Goalie making desperate post-to-post save!
         attPos[4] = { x: cx + sw(4), y: Y(0.81), stick: 1.6 };
         attPos[1] = { x: X(0.20) + sw(1), y: Y(0.46), stick: 0.2 }; // Left circle passer
@@ -1086,32 +1101,38 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
         if (goalScoredBy === 'HOME') {
           sound.playGoalHorn(userTeam.shortCode, userGoalHornId);
           setResultOverlay({
-            text: `🚨 GÓÓÓL! #${activeUserSlot.template.number} ${activeUserSlot.template.lastName}!`,
+            text: `GÓÓÓL! #${activeUserSlot.template.number} ${activeUserSlot.template.lastName}!`,
             tone: 'GOAL_USER',
           });
         } else if (goalScoredBy === 'AWAY') {
           sound.playWhistle();
           setResultOverlay({
-            text: `🚨 GÓL SOUPEŘE (${aiTeam.shortCode})!`,
+            text: `GÓL SOUPEŘE (${aiTeam.shortCode})!`,
             tone: 'GOAL_AI',
+          });
+        } else if (hitPost && context === 'USER_ATTACK') {
+          sound.playPostPing();
+          setResultOverlay({
+            text: `TYČKA! Zazvonila branková konstrukce!`,
+            tone: 'SAVE',
           });
         } else if (context !== 'USER_ATTACK' && userWonDuel) {
           sound.playWinChime();
           setResultOverlay({
             text:
               playKind === 'SHOT_BLOCK'
-                ? `🛡️ ZBLOKOVÁNO! #${activeUserSlot.template.number} ${activeUserSlot.template.lastName}!`
+                ? `ZBLOKOVÁNO! #${activeUserSlot.template.number} ${activeUserSlot.template.lastName}!`
                 : playKind === 'BOARD_HIT'
-                ? `💥 DRTIVÝ HIT! #${activeUserSlot.template.number} ${activeUserSlot.template.lastName}!`
-                : playKind === 'GOALIE_PK_STAND'
-                ? `🧤 ZÁZRAČNÝ ZÁKROK! ${userTeam.goalie.template.lastName}!`
-                : `⚡ VYPÍCHNUTO! #${activeUserSlot.template.number} ${activeUserSlot.template.lastName}!`,
+                ? `DRTIVÝ HIT! #${activeUserSlot.template.number} ${activeUserSlot.template.lastName}!`
+                : playKind === 'GOALIE_PK_STAND' || playKind === 'COMBO_PK_CREASE_CRISIS'
+                ? `ZÁZRAČNÝ ZÁKROK! ${userTeam.goalie.template.lastName}!`
+                : `UBRÁNĚNO! #${activeUserSlot.template.number} ${activeUserSlot.template.lastName}!`,
             tone: 'DEF_WIN',
           });
         } else {
           sound.playWhistle();
           setResultOverlay({
-            text: `🧤 ZÁKROK BRANKÁŘE (${topNetGoalie.template.lastName})!`,
+            text: `ZÁKROK BRANKÁŘE (${topNetGoalie.template.lastName})!`,
             tone: 'SAVE',
           });
         }
@@ -1130,7 +1151,7 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
           if (playKind === 'ONE_TIMER') {
             drawTacticalArrow(attPos[1].x + 8, attPos[1].y, attPos[0].x - 8, attPos[0].y, 'rgba(245, 158, 11, 0.85)');
             drawTacticalArrow(attPos[0].x - 4, attPos[0].y - 8, cx + 10, goalY + 2, 'rgba(239, 68, 68, 0.85)');
-          } else if (playKind === 'POINT_DEFLECTION') {
+          } else if (playKind === 'POINT_DEFLECTION' || playKind === 'COMBO_POINT_TIP') {
             const actorIsD =
               activeUserSlot.assignedSlot === 'LD' || activeUserSlot.assignedSlot === 'RD';
             const sh = attPos[actorIsD ? 0 : 3];
@@ -1140,7 +1161,7 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
           } else {
             drawTacticalArrow(attPos[0].x, attPos[0].y - 12, cx, goalY + 6, 'rgba(245, 158, 11, 0.85)');
           }
-        } else if (playKind === 'GOALIE_PK_STAND') {
+        } else if (playKind === 'GOALIE_PK_STAND' || playKind === 'COMBO_PK_CREASE_CRISIS') {
           drawTacticalArrow(attPos[1].x + 8, attPos[1].y, attPos[0].x - 8, attPos[0].y, 'rgba(239, 68, 68, 0.75)');
           drawTacticalArrow(cx - 8, gY + 4, cx + 11, gY + 4, 'rgba(56, 189, 248, 0.9)');
         } else {
@@ -1163,12 +1184,20 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
         ctx.restore();
       }
 
-      // 1. Render Top-Net Goalie
-      drawGoalie(gX, gY, topNetGoalie, defKit, {
-        butterfly: gButterfly,
-        pokeProgress: gPoke,
-        isStar: topNetGoalie.template.id === activeUserSlot.template.id,
-      });
+      // 1. Render Top-Net Goalie (hidden if empty net!)
+      if (!defGoaliePulled) {
+        drawGoalie(gX, gY, topNetGoalie, defKit, {
+          butterfly: gButterfly,
+          pokeProgress: gPoke,
+          isStar:
+            topNetGoalie.template.id === activeUserSlot.template.id ||
+            topNetGoalie.template.id === secondaryUserSlot?.template.id,
+        });
+      }
+
+      if (hitPost && mode === 'PLAYBACK' && t > 0.7 && t < 0.94) {
+        drawImpactRing(cx + 19, goalY, '#fbbf24', 7 + (t - 0.7) * 58);
+      }
 
       // 2. Render All Defending Skaters on Ice (4 on PK, 5 on Even Strength)
       for (let i = 0; i < defCountOnIce; i++) {
@@ -1176,18 +1205,24 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
         const pt = defPos[i];
         if (!slot || !pt) continue;
         drawSkater(pt.x, pt.y, slot, defKit, pt.stick, {
-          isStar: !userAttacksTop && slot.template.id === activeUserSlot.template.id,
+          isStar:
+            !userAttacksTop &&
+            (slot.template.id === activeUserSlot.template.id ||
+              slot.template.id === secondaryUserSlot?.template.id),
           kneeling: pt.kneel,
         });
       }
 
-      // 3. Render All Attacking Skaters on Ice (5 on 5v5/5v4, 1 on Shootout)
+      // 3. Render All Attacking Skaters on Ice (6 on 6v5, 5 on 5v5/5v4, 1 on Shootout)
       for (let i = 0; i < attCountOnIce; i++) {
         const slot = attOrdered[i];
         const pt = attPos[i];
         if (!slot || !pt) continue;
         drawSkater(pt.x, pt.y, slot, attKit, pt.stick, {
-          isStar: userAttacksTop && slot.template.id === activeUserSlot.template.id,
+          isStar:
+            userAttacksTop &&
+            (slot.template.id === activeUserSlot.template.id ||
+              slot.template.id === secondaryUserSlot?.template.id),
           kneeling: pt.kneel,
         });
       }
@@ -1218,8 +1253,11 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
     userLine,
     aiLine,
     activeUserSlot,
+    secondaryUserSlot,
     activeOpponentSlot,
     isPowerPlay,
+    defGoaliePulled,
+    hitPost,
     faceoffSide,
     userWonDuel,
     goalScoredBy,
@@ -1227,13 +1265,16 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
   ]);
 
   const formationTag =
-    playKind === 'SHOOTOUT_ATTEMPT'
-      ? 'NÁJEZD 1v1'
-      : playKind === 'GOALIE_PK_STAND'
+    strengthLabel ??
+    (playKind === 'SHOOTOUT_ATTEMPT' || playKind === 'PENALTY_SHOT_LIVE'
+      ? 'NÁJEZD 1v0'
+      : playKind === 'COMBO_6V5_SIEGE'
+      ? 'ZÁMEK 6v5'
+      : playKind === 'GOALIE_PK_STAND' || playKind === 'COMBO_PK_CREASE_CRISIS'
       ? 'OSLABENÍ 4v5'
       : isPowerPlay
       ? 'PŘESILOVKA 5v4'
-      : 'HRA 5v5';
+      : 'HRA 5v5');
 
   return (
     <div

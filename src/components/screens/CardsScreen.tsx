@@ -5,6 +5,7 @@ import {
   PlayerTemplate,
   Position,
   UserClubProfile,
+  createEmptyCareerStats,
 } from '../../types/game';
 import { CLUBS } from '../../data/clubs';
 import { PLAYERS, getPlayerById } from '../../data/players';
@@ -25,6 +26,7 @@ interface CardsScreenProps {
 type ViewMode = 'OWNED' | 'CATALOG';
 type PosFilter = 'ALL' | Position;
 type SeriesFilter = 'ALL' | CardSeriesId;
+type SortKey = 'OVR' | 'PTS' | 'GOALS' | 'SHOTS' | 'HITS' | 'BLOCKS' | 'PIM' | 'FO' | 'SV';
 
 export const CardsScreen: React.FC<CardsScreenProps> = ({ profile }) => {
   const [mode, setMode] = useState<ViewMode>('OWNED');
@@ -33,6 +35,7 @@ export const CardsScreen: React.FC<CardsScreenProps> = ({ profile }) => {
   const [posFilter, setPosFilter] = useState<PosFilter>('ALL');
   const [seriesFilter, setSeriesFilter] = useState<SeriesFilter>('ALL');
   const [clubFilter, setClubFilter] = useState<string>('ALL');
+  const [sortBy, setSortBy] = useState<SortKey>('OVR');
   const [selected, setSelected] = useState<{
     template: PlayerTemplate;
     instance?: OwnedCardInstance;
@@ -53,6 +56,57 @@ export const CardsScreen: React.FC<CardsScreenProps> = ({ profile }) => {
     []
   );
 
+  const getMetricValue = (inst: OwnedCardInstance | undefined, ovr: number): number => {
+    if (!inst || sortBy === 'OVR') return ovr;
+    const c = inst.careerStats ?? createEmptyCareerStats();
+    switch (sortBy) {
+      case 'PTS':
+        return c.goals + c.assists;
+      case 'GOALS':
+        return c.goals;
+      case 'SHOTS':
+        return c.shots;
+      case 'HITS':
+        return c.hits;
+      case 'BLOCKS':
+        return c.blocks;
+      case 'PIM':
+        return c.pim;
+      case 'FO':
+        return c.faceoffsTaken > 0 ? (c.faceoffsWon / c.faceoffsTaken) * 100 : -1;
+      case 'SV':
+        return c.shotsAgainst > 0 ? (c.saves / c.shotsAgainst) * 100 : -1;
+    }
+  };
+
+  const getMetricLabel = (inst: OwnedCardInstance): string => {
+    const c = inst.careerStats ?? createEmptyCareerStats();
+    switch (sortBy) {
+      case 'PTS':
+        return `${c.goals + c.assists} B (${c.goals}+${c.assists})`;
+      case 'GOALS':
+        return `${c.goals} G`;
+      case 'SHOTS':
+        return `${c.shots} S`;
+      case 'HITS':
+        return `${c.hits} HIT`;
+      case 'BLOCKS':
+        return `${c.blocks} BLK`;
+      case 'PIM':
+        return `${c.pim} TM`;
+      case 'FO':
+        return c.faceoffsTaken > 0
+          ? `${Math.round((c.faceoffsWon / c.faceoffsTaken) * 100)}% buly`
+          : '0 buly';
+      case 'SV':
+        return c.shotsAgainst > 0
+          ? `${((c.saves / c.shotsAgainst) * 100).toFixed(1)}% SV`
+          : '—';
+      default:
+        return '';
+    }
+  };
+
   const visibleItems = useMemo(() => {
     const q = search.trim().toLowerCase();
 
@@ -65,15 +119,28 @@ export const CardsScreen: React.FC<CardsScreenProps> = ({ profile }) => {
           const seriesId = getCardSeriesFromOvr(eff.ovr, inst.isPro);
           return { template: tpl, instance: inst, ovr: eff.ovr, seriesId };
         })
-        .filter((x): x is { template: PlayerTemplate; instance: OwnedCardInstance; ovr: number; seriesId: CardSeriesId } => {
-          if (!x) return false;
-          if (posFilter !== 'ALL' && x.template.position !== posFilter) return false;
-          if (seriesFilter !== 'ALL' && x.seriesId !== seriesFilter) return false;
-          if (clubFilter !== 'ALL' && x.template.clubId !== clubFilter) return false;
-          if (q && !x.template.fullName.toLowerCase().includes(q)) return false;
-          return true;
-        })
-        .sort((a, b) => b.ovr - a.ovr);
+        .filter(
+          (
+            x
+          ): x is {
+            template: PlayerTemplate;
+            instance: OwnedCardInstance;
+            ovr: number;
+            seriesId: CardSeriesId;
+          } => {
+            if (!x) return false;
+            if (posFilter !== 'ALL' && x.template.position !== posFilter) return false;
+            if (seriesFilter !== 'ALL' && x.seriesId !== seriesFilter) return false;
+            if (clubFilter !== 'ALL' && x.template.clubId !== clubFilter) return false;
+            if (q && !x.template.fullName.toLowerCase().includes(q)) return false;
+            return true;
+          }
+        )
+        .sort(
+          (a, b) =>
+            getMetricValue(b.instance, b.ovr) - getMetricValue(a.instance, a.ovr) ||
+            b.ovr - a.ovr
+        );
     }
 
     return PLAYERS.map((tpl) => {
@@ -89,7 +156,7 @@ export const CardsScreen: React.FC<CardsScreenProps> = ({ profile }) => {
         return true;
       })
       .sort((a, b) => b.ovr - a.ovr);
-  }, [mode, profile.collection, search, posFilter, seriesFilter, clubFilter]);
+  }, [mode, profile.collection, search, posFilter, seriesFilter, clubFilter, sortBy]);
 
   const uniqueOwnedCount = Object.keys(duplicateCounts).length;
 
@@ -124,37 +191,55 @@ export const CardsScreen: React.FC<CardsScreenProps> = ({ profile }) => {
         </button>
       </div>
 
-      <div className="flex items-center justify-between text-[11px] px-0.5">
-        <span className="t-text-muted">
+      <div className="flex items-center justify-between text-[11px] px-0.5 gap-2">
+        <span className="t-text-muted truncate">
           Unikátních:{' '}
           <strong className="t-text font-mono-num">
             {uniqueOwnedCount}/{PLAYERS.length}
           </strong>{' '}
-          · Zobrazeno: <strong className="t-accent-text font-mono-num">{visibleItems.length}</strong>
+          · <strong className="t-accent-text font-mono-num">{visibleItems.length}</strong>
         </span>
-        <div className="inline-flex items-center gap-0.5 p-0.5 t-segmented">
-          <button
-            onClick={() => {
-              sound.playClick();
-              setColumns(2);
-            }}
-            className={`p-1 rounded-md transition ${columns === 2 ? 't-btn-primary' : 't-text-muted'}`}
-            title="2 sloupce"
-            aria-label="2 sloupce"
-          >
-            <Grid2X2 className="w-3.5 h-3.5" />
-          </button>
-          <button
-            onClick={() => {
-              sound.playClick();
-              setColumns(3);
-            }}
-            className={`p-1 rounded-md transition ${columns === 3 ? 't-btn-primary' : 't-text-muted'}`}
-            title="3 sloupce"
-            aria-label="3 sloupce"
-          >
-            <Grid3X3 className="w-3.5 h-3.5" />
-          </button>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          {mode === 'OWNED' && (
+            <select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as SortKey)}
+              className="t-input px-2 py-1 text-[10.5px] font-semibold"
+            >
+              <option value="OVR">OVR ▾</option>
+              <option value="PTS">Body ▾</option>
+              <option value="GOALS">Góly ▾</option>
+              <option value="SHOTS">Střely ▾</option>
+              <option value="HITS">Hity ▾</option>
+              <option value="BLOCKS">Bloky ▾</option>
+              <option value="PIM">Tresty (TM) ▾</option>
+              <option value="FO">Buly % ▾</option>
+              <option value="SV">Gólmani SV % ▾</option>
+            </select>
+          )}
+          <div className="inline-flex items-center gap-0.5 p-0.5 t-segmented">
+            <button
+              onClick={() => {
+                sound.playClick();
+                setColumns(2);
+              }}
+              className={`p-1 rounded-md transition ${columns === 2 ? 't-btn-primary' : 't-text-muted'}`}
+              title="2 sloupce"
+            >
+              <Grid2X2 className="w-3.5 h-3.5" />
+            </button>
+            <button
+              onClick={() => {
+                sound.playClick();
+                setColumns(3);
+              }}
+              className={`p-1 rounded-md transition ${columns === 3 ? 't-btn-primary' : 't-text-muted'}`}
+              title="3 sloupce"
+            >
+              <Grid3X3 className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
       </div>
 
@@ -171,7 +256,6 @@ export const CardsScreen: React.FC<CardsScreenProps> = ({ profile }) => {
             <button
               onClick={() => setSearch('')}
               className="absolute right-2 top-1/2 -translate-y-1/2 t-text-muted"
-              aria-label="Vymazat"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -216,7 +300,6 @@ export const CardsScreen: React.FC<CardsScreenProps> = ({ profile }) => {
         ))}
       </div>
 
-      {/* Filter by 5 New Physical Card Series */}
       <div className="flex flex-wrap gap-1.5">
         <button
           onClick={() => {
@@ -240,10 +323,7 @@ export const CardsScreen: React.FC<CardsScreenProps> = ({ profile }) => {
               seriesFilter === s.id ? 't-chip-active' : 't-chip'
             }`}
           >
-            <span
-              className="w-1.5 h-1.5 rounded-full"
-              style={{ backgroundColor: s.accentHex }}
-            />
+            <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: s.accentHex }} />
             {s.shortName}
           </button>
         ))}
@@ -251,9 +331,7 @@ export const CardsScreen: React.FC<CardsScreenProps> = ({ profile }) => {
 
       {visibleItems.length === 0 ? (
         <div className="t-panel py-12 text-center px-4">
-          <p className="font-heading text-sm font-bold t-text">
-            Žádné karty neodpovídají filtru
-          </p>
+          <p className="font-heading text-sm font-bold t-text">Žádné karty neodpovídají filtru</p>
           <p className="text-xs t-text-muted mt-1">
             Zkus upravit hledání nebo přepnout na Katalog ligy.
           </p>
@@ -264,18 +342,35 @@ export const CardsScreen: React.FC<CardsScreenProps> = ({ profile }) => {
             const key = item.instance?.instanceId ?? item.template.id;
             const dup = duplicateCounts[item.template.id] ?? 0;
             const inLineup = item.instance ? activeIds.has(item.instance.instanceId) : false;
+            const cond = item.instance?.condition;
+            const isOut = cond && cond.status !== 'HEALTHY' && cond.gamesRemaining > 0;
+            const metricText = item.instance && sortBy !== 'OVR' ? getMetricLabel(item.instance) : '';
+
             return (
-              <HockeyCard
-                key={key}
-                template={item.template}
-                instance={item.instance}
-                size={columns === 2 ? 'grid' : 'slot'}
-                duplicateCount={mode === 'OWNED' ? dup : 0}
-                isInLineup={inLineup}
-                onClick={() =>
-                  setSelected({ template: item.template, instance: item.instance })
-                }
-              />
+              <div key={key} className="flex flex-col gap-1">
+                <HockeyCard
+                  template={item.template}
+                  instance={item.instance}
+                  size={columns === 2 ? 'grid' : 'slot'}
+                  duplicateCount={mode === 'OWNED' ? dup : 0}
+                  isInLineup={inLineup}
+                  onClick={() => setSelected({ template: item.template, instance: item.instance })}
+                />
+                {(metricText || isOut) && (
+                  <div className="flex items-center justify-between px-1 text-[9.5px] font-mono-num">
+                    <span className="font-bold t-accent-text">{metricText}</span>
+                    {isOut && (
+                      <span className="text-rose-400 font-bold">
+                        {cond.status === 'SUSPENDED'
+                          ? `Stop ${cond.gamesRemaining}z`
+                          : cond.status === 'SHAKEN'
+                          ? 'Šrám'
+                          : `Zraněn ${cond.gamesRemaining}z`}
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
             );
           })}
         </div>

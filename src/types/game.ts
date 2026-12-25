@@ -197,6 +197,87 @@ export interface PlayerTemplate {
   ability?: SpecialAbility;
 }
 
+export interface PlayerCareerStats {
+  gamesPlayed: number;
+  goals: number;
+  assists: number;
+  plusMinus: number;
+  shots: number;
+  shotsWide: number;
+  postsHit: number;
+  ppGoals: number;
+  shGoals: number;
+  gwGoals: number;
+  hits: number;
+  blocks: number;
+  pim: number;
+  faceoffsWon: number;
+  faceoffsTaken: number;
+  toiSec: number;
+  shifts: number;
+  duelsWon: number;
+  duelsPlayed: number;
+  starsCount: number;
+  // Goalie metrics
+  goalieSec: number;
+  wins: number;
+  losses: number;
+  saves: number;
+  shotsAgainst: number;
+  goalsAgainst: number;
+  shutouts: number;
+  reboundSaves: number;
+  shootoutSaves: number;
+  shootoutShotsAgainst: number;
+}
+
+export function createEmptyCareerStats(): PlayerCareerStats {
+  return {
+    gamesPlayed: 0,
+    goals: 0,
+    assists: 0,
+    plusMinus: 0,
+    shots: 0,
+    shotsWide: 0,
+    postsHit: 0,
+    ppGoals: 0,
+    shGoals: 0,
+    gwGoals: 0,
+    hits: 0,
+    blocks: 0,
+    pim: 0,
+    faceoffsWon: 0,
+    faceoffsTaken: 0,
+    toiSec: 0,
+    shifts: 0,
+    duelsWon: 0,
+    duelsPlayed: 0,
+    starsCount: 0,
+    goalieSec: 0,
+    wins: 0,
+    losses: 0,
+    saves: 0,
+    shotsAgainst: 0,
+    goalsAgainst: 0,
+    shutouts: 0,
+    reboundSaves: 0,
+    shootoutSaves: 0,
+    shootoutShotsAgainst: 0,
+  };
+}
+
+export type PlayerHealthStatus = 'HEALTHY' | 'SHAKEN' | 'INJURED' | 'SUSPENDED';
+
+export interface PlayerConditionState {
+  status: PlayerHealthStatus;
+  gamesRemaining: number;
+  note?: string;
+}
+
+export function getXpRequiredForNextLevel(level: number): number {
+  return 55 + (Math.max(1, level) - 1) * 35;
+}
+
 export interface OwnedCardInstance {
   instanceId: string;
   templateId: string;
@@ -204,6 +285,82 @@ export interface OwnedCardInstance {
   xp: number;
   isPro: boolean;
   acquiredAt: number;
+  careerStats?: PlayerCareerStats;
+  condition?: PlayerConditionState;
+}
+
+export interface PowerPlayUnit {
+  f1: string | null;
+  f2: string | null;
+  f3: string | null;
+  f4: string | null;
+  d1: string | null;
+}
+
+export interface PenaltyKillUnit {
+  f1: string | null;
+  f2: string | null;
+  d1: string | null;
+  d2: string | null;
+}
+
+export interface OvertimeUnit {
+  f1: string | null;
+  f2: string | null;
+  d1: string | null;
+}
+
+export interface SpecialTeamsSetup {
+  pp1: PowerPlayUnit;
+  pp2: PowerPlayUnit;
+  pk1: PenaltyKillUnit;
+  pk2: PenaltyKillUnit;
+  ot1: OvertimeUnit;
+  ot2: OvertimeUnit;
+  shootoutOrder: [string | null, string | null, string | null, string | null, string | null];
+}
+
+export interface CaptaincySetup {
+  captainId: string | null;
+  alternate1Id: string | null;
+  alternate2Id: string | null;
+}
+
+export type MatchLengthMode = 'QUICK' | 'STANDARD' | 'FULL';
+export type TacticalRiskMode = 'CAUTIOUS' | 'BALANCED' | 'HIGH_PRESSURE';
+export type TacticalShootingMode = 'SHOOT_OFTEN' | 'MIXED' | 'PATIENT_COMBO';
+export type TacticalPhysicalMode = 'DISCIPLINED' | 'NORMAL' | 'HEAVY_HITS';
+
+export interface MatchTacticsState {
+  risk: TacticalRiskMode;
+  shooting: TacticalShootingMode;
+  physical: TacticalPhysicalMode;
+}
+
+export const DEFAULT_MATCH_TACTICS: MatchTacticsState = {
+  risk: 'BALANCED',
+  shooting: 'MIXED',
+  physical: 'NORMAL',
+};
+
+export interface MatchHistoryEntry {
+  id: string;
+  playedAt: number;
+  opponentClubId: string;
+  opponentName: string;
+  opponentCode: string;
+  homeGoals: number;
+  awayGoals: number;
+  periodGoalsHome: [number, number, number, number];
+  periodGoalsAway: [number, number, number, number];
+  homeShots: number;
+  awayShots: number;
+  wentToOvertime: boolean;
+  wentToShootout: boolean;
+  won: boolean;
+  coinReward: number;
+  lengthMode: MatchLengthMode;
+  threeStarNames: string[];
 }
 
 export interface LineFormation {
@@ -231,6 +388,9 @@ export interface UserClubProfile {
   lines: [LineFormation, LineFormation, LineFormation, LineFormation];
   starterGoalieId: string | null;
   backupGoalieId: string | null;
+  specialTeams?: SpecialTeamsSetup;
+  captaincy?: CaptaincySetup;
+  matchHistory?: MatchHistoryEntry[];
 }
 
 export type AppTab = 'HOME' | 'LINEUP' | 'CARDS' | 'SHOP' | 'CLUB';

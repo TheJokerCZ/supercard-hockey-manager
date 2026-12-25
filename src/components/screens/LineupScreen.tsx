@@ -1,8 +1,10 @@
 import React, { useMemo, useState } from 'react';
-import { Sparkles, Wand2, X } from 'lucide-react';
+import { Shield, Sparkles, Wand2, X } from 'lucide-react';
 import {
+  CaptaincySetup,
   OwnedCardInstance,
   PlayerTemplate,
+  SpecialTeamsSetup,
   UserClubProfile,
 } from '../../types/game';
 import { getPlayerById } from '../../data/players';
@@ -12,7 +14,7 @@ import {
   getEffectiveCardStats,
   getLineCards,
 } from '../../engine/cardMath';
-import { SlotTarget } from '../../store/useGameStore';
+import { SlotTarget, buildAutoSpecialTeamsAndCaptaincy } from '../../store/useGameStore';
 import { useDesignTheme } from '../../themes/ThemeContext';
 import { HockeyCard } from '../card/HockeyCard';
 import { sound } from '../../utils/sound';
@@ -20,10 +22,20 @@ import { sound } from '../../utils/sound';
 interface LineupScreenProps {
   profile: UserClubProfile;
   onAssignSlot: (target: SlotTarget, instanceId: string) => void;
+  onUpdateSpecialTeams: (next: SpecialTeamsSetup) => void;
+  onUpdateCaptaincy: (next: CaptaincySetup) => void;
   onAutoOptimize: () => void;
 }
 
-type LineTab = 1 | 2 | 3 | 4 | 'G';
+type LineTab = 1 | 2 | 3 | 4 | 'G' | 'SPECIAL';
+type SpecialSubTab = 'PP' | 'PK' | 'OT_SO' | 'CAP';
+
+type SpecialPickerTarget =
+  | { kind: 'PP'; unit: 'pp1' | 'pp2'; slot: 'f1' | 'f2' | 'f3' | 'f4' | 'd1'; pos: 'F' | 'D' }
+  | { kind: 'PK'; unit: 'pk1' | 'pk2'; slot: 'f1' | 'f2' | 'd1' | 'd2'; pos: 'F' | 'D' }
+  | { kind: 'OT'; unit: 'ot1' | 'ot2'; slot: 'f1' | 'f2' | 'd1'; pos: 'F' | 'D' }
+  | { kind: 'SO'; index: number }
+  | { kind: 'CAP'; role: 'captainId' | 'alternate1Id' | 'alternate2Id' };
 
 const SLOT_LABEL: Record<string, string> = {
   lw: 'LW',
@@ -38,11 +50,15 @@ const SLOT_LABEL: Record<string, string> = {
 export const LineupScreen: React.FC<LineupScreenProps> = ({
   profile,
   onAssignSlot,
+  onUpdateSpecialTeams,
+  onUpdateCaptaincy,
   onAutoOptimize,
 }) => {
   const { themeId } = useDesignTheme();
   const [activeTab, setActiveTab] = useState<LineTab>(1);
+  const [specialSubTab, setSpecialSubTab] = useState<SpecialSubTab>('PP');
   const [pickerTarget, setPickerTarget] = useState<SlotTarget | null>(null);
+  const [specialPicker, setSpecialPicker] = useState<SpecialPickerTarget | null>(null);
 
   const byId = useMemo(
     () => new Map(profile.collection.map((i) => [i.instanceId, i])),
@@ -50,14 +66,18 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
   );
   const activeIds = useMemo(() => getActiveInstanceIds(profile), [profile]);
 
-  const currentLine =
-    typeof activeTab === 'number' ? profile.lines[activeTab - 1] : null;
+  const fallbackSpecial = useMemo(
+    () => buildAutoSpecialTeamsAndCaptaincy(profile.collection, profile.lines),
+    [profile.collection, profile.lines]
+  );
+  const specialTeams = profile.specialTeams ?? fallbackSpecial.specialTeams;
+  const captaincy = profile.captaincy ?? fallbackSpecial.captaincy;
 
-  const lineCards = useMemo(() => {
-    if (!currentLine) return [];
-    return getLineCards(profile, currentLine);
-  }, [profile, currentLine]);
-
+  const currentLine = typeof activeTab === 'number' ? profile.lines[activeTab - 1] : null;
+  const lineCards = useMemo(
+    () => (currentLine ? getLineCards(profile, currentLine) : []),
+    [profile, currentLine]
+  );
   const chemistry = useMemo(
     () => calculateLineChemistry(lineCards.map((e) => e.template)),
     [lineCards]
@@ -67,6 +87,31 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
     themeId === 'pil-broadcast' ||
     themeId === 'slate-command' ||
     themeId === 'ice-bento';
+
+  const getCapBadge = (instId: string | null | undefined): 'C' | 'A' | null => {
+    if (!instId) return null;
+    if (captaincy.captainId === instId) return 'C';
+    if (captaincy.alternate1Id === instId || captaincy.alternate2Id === instId) return 'A';
+    return null;
+  };
+
+  const renderConditionPill = (inst: OwnedCardInstance | undefined) => {
+    if (!inst?.condition || inst.condition.status === 'HEALTHY' || inst.condition.gamesRemaining <= 0) {
+      return null;
+    }
+    const { status, gamesRemaining } = inst.condition;
+    return (
+      <span
+        className={`rounded px-1 py-[1px] font-mono-num text-[8px] font-extrabold leading-none ${
+          status === 'SHAKEN'
+            ? 'bg-amber-500/30 text-amber-200 border border-amber-400/50'
+            : 'bg-rose-600/35 text-rose-200 border border-rose-400/60'
+        }`}
+      >
+        {status === 'SUSPENDED' ? `STOP ${gamesRemaining}z` : status === 'SHAKEN' ? 'ŠRÁM' : `ZRAN. ${gamesRemaining}z`}
+      </span>
+    );
+  };
 
   const renderSlotCard = (
     label: string,
@@ -79,29 +124,35 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
     const bonus = tpl ? chemistry.cardBonuses[tpl.id] ?? 0 : 0;
     const isCenterSlot = target.kind === 'LINE' && target.slot === 'c';
     const centerVha = isCenterSlot && eff?.skaterSubStats ? eff.skaterSubStats.vha : null;
+    const cap = getCapBadge(instanceId);
 
     return (
       <div className="flex flex-col items-center gap-1 min-w-0">
-        <div className="flex items-center gap-1">
-          <span className={`font-mono-num text-[9.5px] font-bold ${darkRink ? 'text-slate-300' : 'text-slate-600'}`}>
+        <div className="flex items-center gap-1 flex-wrap justify-center">
+          <span
+            className={`font-mono-num text-[9.5px] font-bold ${
+              darkRink ? 'text-slate-300' : 'text-slate-600'
+            }`}
+          >
             {label}
           </span>
+          {cap && (
+            <span className="rounded bg-amber-400 text-slate-950 px-1 py-[1px] font-mono-num text-[8.5px] font-black leading-none">
+              {cap}
+            </span>
+          )}
           {centerVha !== null && (
             <span
-              className={`rounded px-1 py-[1px] font-mono-num text-[8.5px] font-bold leading-none ${
+              className={`rounded px-1 py-[1px] font-mono-num text-[8px] font-bold leading-none ${
                 centerVha >= 84
                   ? 'bg-emerald-500/25 text-emerald-300 border border-emerald-400/40'
-                  : centerVha < 72
-                  ? 'bg-amber-500/25 text-amber-300 border border-amber-400/40'
-                  : darkRink
-                  ? 'bg-slate-800 text-slate-300'
-                  : 'bg-slate-200 text-slate-700'
+                  : 'bg-slate-800 text-slate-300'
               }`}
-              title="Hodnocení na vhazování (VHA)"
             >
               VHA {centerVha}
             </span>
           )}
+          {renderConditionPill(inst)}
         </div>
         {tpl && inst ? (
           <HockeyCard
@@ -131,14 +182,53 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
     );
   };
 
+  const renderSpecialMiniSlot = (
+    label: string,
+    instanceId: string | null,
+    target: SpecialPickerTarget
+  ) => {
+    const inst = instanceId ? byId.get(instanceId) : undefined;
+    const tpl = inst ? getPlayerById(inst.templateId) : undefined;
+    const eff = tpl && inst ? getEffectiveCardStats(tpl, inst) : undefined;
+
+    return (
+      <button
+        type="button"
+        onClick={() => {
+          sound.playClick();
+          setSpecialPicker(target);
+        }}
+        className="t-panel-inset p-2 rounded-xl text-left flex items-center justify-between gap-2 hover:border-[var(--accent)] transition w-full"
+      >
+        <div className="min-w-0">
+          <span className="block font-mono-num text-[9px] font-bold t-accent-text">{label}</span>
+          <span className="block font-heading text-xs font-bold t-text truncate">
+            {tpl ? `#${tpl.number} ${tpl.lastName}` : '— Vybrat —'}
+          </span>
+        </div>
+        {eff && (
+          <span className="font-mono-num text-xs font-extrabold t-text-sec shrink-0">
+            {eff.ovr}
+          </span>
+        )}
+      </button>
+    );
+  };
+
   const pickerCandidates = useMemo(() => {
-    if (!pickerTarget) return [];
-    const wantPos =
-      pickerTarget.kind === 'GOALIE'
+    const wantPos = pickerTarget
+      ? pickerTarget.kind === 'GOALIE'
         ? 'G'
         : pickerTarget.slot === 'ld' || pickerTarget.slot === 'rd'
         ? 'D'
-        : 'F';
+        : 'F'
+      : specialPicker
+      ? specialPicker.kind === 'PP' || specialPicker.kind === 'PK' || specialPicker.kind === 'OT'
+        ? specialPicker.pos
+        : 'ANY'
+      : null;
+
+    if (!wantPos) return [];
 
     const list: Array<{
       instance: OwnedCardInstance;
@@ -152,11 +242,12 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
     }> = [];
 
     const wantSlotUpper =
-      pickerTarget.kind === 'LINE' ? pickerTarget.slot.toUpperCase() : 'G';
+      pickerTarget && pickerTarget.kind === 'LINE' ? pickerTarget.slot.toUpperCase() : 'G';
 
     for (const inst of profile.collection) {
       const tpl = getPlayerById(inst.templateId);
-      if (!tpl || tpl.position !== wantPos) continue;
+      if (!tpl) continue;
+      if (wantPos === 'ANY' ? tpl.position === 'G' : tpl.position !== wantPos) continue;
       const eff = getEffectiveCardStats(tpl, inst);
       list.push({
         instance: inst,
@@ -171,30 +262,58 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
     }
 
     list.sort((a, b) => {
-      if (a.inUse !== b.inUse) return a.inUse ? 1 : -1;
-      if (wantSlotUpper === 'C' && a.naturalMatch !== b.naturalMatch) {
-        return a.naturalMatch ? -1 : 1;
-      }
+      if (pickerTarget && a.inUse !== b.inUse) return a.inUse ? 1 : -1;
+      if (wantSlotUpper === 'C' && a.naturalMatch !== b.naturalMatch) return a.naturalMatch ? -1 : 1;
       return b.ovr - a.ovr;
     });
     return list;
-  }, [pickerTarget, profile.collection, activeIds]);
+  }, [pickerTarget, specialPicker, profile.collection, activeIds]);
 
-  const pickerTitle = pickerTarget
-    ? pickerTarget.kind === 'GOALIE'
-      ? `Vybrat: ${SLOT_LABEL[pickerTarget.role]}`
-      : `${pickerTarget.lineNumber}. lajna · pozice ${SLOT_LABEL[pickerTarget.slot]}`
-    : '';
+  const handleAssignSpecial = (instanceId: string) => {
+    if (!specialPicker) return;
+    if (specialPicker.kind === 'PP') {
+      onUpdateSpecialTeams({
+        ...specialTeams,
+        [specialPicker.unit]: {
+          ...specialTeams[specialPicker.unit],
+          [specialPicker.slot]: instanceId,
+        },
+      });
+    } else if (specialPicker.kind === 'PK') {
+      onUpdateSpecialTeams({
+        ...specialTeams,
+        [specialPicker.unit]: {
+          ...specialTeams[specialPicker.unit],
+          [specialPicker.slot]: instanceId,
+        },
+      });
+    } else if (specialPicker.kind === 'OT') {
+      onUpdateSpecialTeams({
+        ...specialTeams,
+        [specialPicker.unit]: {
+          ...specialTeams[specialPicker.unit],
+          [specialPicker.slot]: instanceId,
+        },
+      });
+    } else if (specialPicker.kind === 'SO') {
+      const nextOrder = [...specialTeams.shootoutOrder] as SpecialTeamsSetup['shootoutOrder'];
+      nextOrder[specialPicker.index] = instanceId;
+      onUpdateSpecialTeams({ ...specialTeams, shootoutOrder: nextOrder });
+    } else if (specialPicker.kind === 'CAP') {
+      onUpdateCaptaincy({ ...captaincy, [specialPicker.role]: instanceId });
+    }
+    setSpecialPicker(null);
+  };
 
   return (
     <div className="px-4 py-3.5 space-y-3 pb-6">
       <div className="flex items-center justify-between gap-2">
         <div>
           <h1 className="font-heading text-lg font-bold t-text leading-tight">
-            Sestava a formace
+            Sestava & formace
           </h1>
           <p className="text-[11px] t-text-muted">
-            Ťukni na kartu pro výměnu · <span className="font-mono-num">{activeIds.size}/20</span> hráčů
+            <span className="font-mono-num">{activeIds.size}/20</span> hráčů · Auto vyplní i PP/PK/C/A
           </p>
         </div>
         <button
@@ -204,15 +323,14 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
           }}
           className="t-btn-primary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs"
         >
-          <Wand2 className="w-3.5 h-3.5" />
-          Auto
+          <Wand2 className="w-3.5 h-3.5" /> Auto
         </button>
       </div>
 
-      {/* Formation Tabs */}
+      {/* 6 Formation Tabs */}
       <div className="t-panel overflow-hidden">
-        <div className="grid grid-cols-5 text-[11px]">
-          {([1, 2, 3, 4, 'G'] as LineTab[]).map((tab) => {
+        <div className="grid grid-cols-6 text-[10px]">
+          {([1, 2, 3, 4, 'G', 'SPECIAL'] as LineTab[]).map((tab) => {
             const active = activeTab === tab;
             return (
               <button
@@ -221,20 +339,19 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
                   sound.playClick();
                   setActiveTab(tab);
                 }}
-                className={`px-1 py-2.5 whitespace-nowrap truncate transition ${
+                className={`px-0.5 py-2.5 whitespace-nowrap truncate transition ${
                   active
                     ? 't-text font-bold border-b-2 border-white'
                     : 't-text-muted font-medium hover:t-text-sec'
                 }`}
               >
-                {tab === 'G' ? 'Gólmani' : `${tab}. lajna`}
+                {tab === 'G' ? 'Gól.' : tab === 'SPECIAL' ? 'Spec.' : `${tab}.L`}
               </button>
             );
           })}
         </div>
       </div>
 
-      {/* Chemistry Summary */}
       {typeof activeTab === 'number' && (
         <div className="t-panel px-3.5 py-2.5">
           <div className="flex items-center justify-between gap-2 mb-1.5">
@@ -265,7 +382,6 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
         </div>
       )}
 
-      {/* Tactical Ice Sheet */}
       {typeof activeTab === 'number' && currentLine ? (
         <div className="relative t-rink p-3.5 overflow-hidden">
           <div className="absolute inset-x-0 top-[46%] h-[1.5px] pointer-events-none" style={{ backgroundColor: 'var(--rink-line)' }} />
@@ -301,7 +417,7 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
             </p>
           )}
         </div>
-      ) : (
+      ) : activeTab === 'G' ? (
         <div className="relative t-rink p-5 overflow-hidden">
           <div className="absolute left-1/2 bottom-0 -translate-x-1/2 w-52 h-24 rounded-t-full border-t-2 border-x-2 pointer-events-none" style={{ borderColor: 'var(--rink-crease)' }} />
           <p className={`relative z-10 text-center text-[11px] font-semibold mb-4 ${darkRink ? 'text-slate-300' : 'text-slate-700'}`}>
@@ -312,16 +428,124 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
             {renderSlotCard('2. náhradník', profile.backupGoalieId, { kind: 'GOALIE', role: 'backup' })}
           </div>
           <p className={`relative z-10 mt-5 text-center text-[11px] ${darkRink ? 'text-slate-300' : 'text-slate-600'}`}>
-            V zápasech a nájezdech můžeš nasadit jedničku i náhradníka.
+            V živém zápase lze kdykoli přepnout z jedničky na náhradníka přes Střídačku!
           </p>
+        </div>
+      ) : (
+        /* SPECIAL TEAMS & CAPTAINCY TAB */
+        <div className="space-y-3">
+          <div className="grid grid-cols-4 p-0.5 t-segmented text-[10px]">
+            {(
+              [
+                ['PP', 'PP1/PP2'],
+                ['PK', 'PK1/PK2'],
+                ['OT_SO', '3v3 & SN'],
+                ['CAP', 'C / A'],
+              ] as Array<[SpecialSubTab, string]>
+            ).map(([id, lbl]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => {
+                  sound.playClick();
+                  setSpecialSubTab(id);
+                }}
+                className={`py-1.5 rounded-[7px] font-bold transition ${
+                  specialSubTab === id ? 't-btn-primary' : 't-text-muted'
+                }`}
+              >
+                {lbl}
+              </button>
+            ))}
+          </div>
+
+          {specialSubTab === 'PP' && (
+            <div className="space-y-2.5">
+              {(['pp1', 'pp2'] as const).map((unit, idx) => (
+                <div key={unit} className="t-panel p-3 space-y-2">
+                  <p className="font-heading text-xs font-bold t-text">
+                    {idx + 1}. Přesilová formace (5 na 4)
+                  </p>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {renderSpecialMiniSlot('Útočník 1', specialTeams[unit].f1, { kind: 'PP', unit, slot: 'f1', pos: 'F' })}
+                    {renderSpecialMiniSlot('Útočník 2', specialTeams[unit].f2, { kind: 'PP', unit, slot: 'f2', pos: 'F' })}
+                    {renderSpecialMiniSlot('Útočník 3', specialTeams[unit].f3, { kind: 'PP', unit, slot: 'f3', pos: 'F' })}
+                    {renderSpecialMiniSlot('Útočník 4', specialTeams[unit].f4, { kind: 'PP', unit, slot: 'f4', pos: 'F' })}
+                  </div>
+                  {renderSpecialMiniSlot('Bek na modré (QB)', specialTeams[unit].d1, { kind: 'PP', unit, slot: 'd1', pos: 'D' })}
+                </div>
+              ))}
+            </div>
+          )}
+
+          {specialSubTab === 'PK' && (
+            <div className="space-y-2.5">
+              {(['pk1', 'pk2'] as const).map((unit, idx) => (
+                <div key={unit} className="t-panel p-3 space-y-2">
+                  <p className="font-heading text-xs font-bold t-text">
+                    {idx + 1}. Oslabení (4 na 5)
+                  </p>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {renderSpecialMiniSlot('Útočník 1', specialTeams[unit].f1, { kind: 'PK', unit, slot: 'f1', pos: 'F' })}
+                    {renderSpecialMiniSlot('Útočník 2', specialTeams[unit].f2, { kind: 'PK', unit, slot: 'f2', pos: 'F' })}
+                    {renderSpecialMiniSlot('Obránce 1', specialTeams[unit].d1, { kind: 'PK', unit, slot: 'd1', pos: 'D' })}
+                    {renderSpecialMiniSlot('Obránce 2', specialTeams[unit].d2, { kind: 'PK', unit, slot: 'd2', pos: 'D' })}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {specialSubTab === 'OT_SO' && (
+            <div className="space-y-2.5">
+              {(['ot1', 'ot2'] as const).map((unit, idx) => (
+                <div key={unit} className="t-panel p-3 space-y-2">
+                  <p className="font-heading text-xs font-bold t-text">
+                    {idx + 1}. Trojice pro prodloužení 3v3
+                  </p>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {renderSpecialMiniSlot('Ú1', specialTeams[unit].f1, { kind: 'OT', unit, slot: 'f1', pos: 'F' })}
+                    {renderSpecialMiniSlot('Ú2', specialTeams[unit].f2, { kind: 'OT', unit, slot: 'f2', pos: 'F' })}
+                    {renderSpecialMiniSlot('O1', specialTeams[unit].d1, { kind: 'OT', unit, slot: 'd1', pos: 'D' })}
+                  </div>
+                </div>
+              ))}
+
+              <div className="t-panel p-3 space-y-2">
+                <p className="font-heading text-xs font-bold t-text">
+                  Pořadí samostatných nájezdů (1.–5.)
+                </p>
+                <div className="space-y-1.5">
+                  {specialTeams.shootoutOrder.map((id, i) =>
+                    renderSpecialMiniSlot(`${i + 1}. exekutor`, id, { kind: 'SO', index: i })
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {specialSubTab === 'CAP' && (
+            <div className="t-panel p-3.5 space-y-2.5">
+              <div className="flex items-center gap-2 text-xs font-bold t-text">
+                <Shield className="w-4 h-4 t-accent-text" />
+                <span>Lídři kabiny (C dostává +2, A dostává +1 do soubojů!)</span>
+              </div>
+              {renderSpecialMiniSlot('Kapitán (C)', captaincy.captainId, { kind: 'CAP', role: 'captainId' })}
+              {renderSpecialMiniSlot('Asistent 1 (A)', captaincy.alternate1Id, { kind: 'CAP', role: 'alternate1Id' })}
+              {renderSpecialMiniSlot('Asistent 2 (A)', captaincy.alternate2Id, { kind: 'CAP', role: 'alternate2Id' })}
+            </div>
+          )}
         </div>
       )}
 
-      {/* Bottom Sheet Slot Picker (2-col clean collector grid) */}
-      {pickerTarget && (
+      {/* Bottom Sheet Slot Picker (Shared for Lines & Special Teams) */}
+      {(pickerTarget || specialPicker) && (
         <div
           className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 backdrop-blur-sm animate-subtle-pop"
-          onClick={() => setPickerTarget(null)}
+          onClick={() => {
+            setPickerTarget(null);
+            setSpecialPicker(null);
+          }}
         >
           <div
             className="t-modal rounded-b-none w-full max-w-[430px] max-h-[80dvh] flex flex-col overflow-hidden"
@@ -329,12 +553,24 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
           >
             <div className="flex items-center justify-between px-4 py-3 border-b border-[var(--border-color)]">
               <div>
-                <h3 className="font-heading text-sm font-bold t-text">{pickerTitle}</h3>
+                <h3 className="font-heading text-sm font-bold t-text">
+                  {pickerTarget
+                    ? pickerTarget.kind === 'GOALIE'
+                      ? `Vybrat: ${SLOT_LABEL[pickerTarget.role]}`
+                      : `${pickerTarget.lineNumber}. lajna · ${SLOT_LABEL[pickerTarget.slot]}`
+                    : 'Vybrat hráče do speciální role'}
+                </h3>
                 <p className="text-[11px] t-text-muted">
-                  {pickerCandidates.length} dostupných karet ve sbírce
+                  {pickerCandidates.length} dostupných karet
                 </p>
               </div>
-              <button onClick={() => setPickerTarget(null)} className="w-8 h-8 rounded-lg t-btn-ghost flex items-center justify-center">
+              <button
+                onClick={() => {
+                  setPickerTarget(null);
+                  setSpecialPicker(null);
+                }}
+                className="w-8 h-8 rounded-lg t-btn-ghost flex items-center justify-center"
+              >
                 <X className="w-4 h-4" />
               </button>
             </div>
@@ -345,27 +581,32 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
                     template={template}
                     instance={instance}
                     size="grid"
-                    isInLineup={inUse}
+                    isInLineup={Boolean(pickerTarget) && inUse}
                     onClick={() => {
                       sound.playCardFlip();
-                      onAssignSlot(pickerTarget, instance.instanceId);
-                      setPickerTarget(null);
+                      if (pickerTarget) {
+                        onAssignSlot(pickerTarget, instance.instanceId);
+                        setPickerTarget(null);
+                      } else {
+                        handleAssignSpecial(instance.instanceId);
+                      }
                     }}
                   />
                   <div className="flex items-center justify-between px-1 text-[9.5px] font-mono-num">
                     <span className={naturalMatch ? 't-accent-text font-bold' : 't-text-muted'}>
-                      Post: {template.slot} ({template.hand})
+                      {template.slot} ({template.hand})
                     </span>
-                    {template.position === 'F' ? (
-                      <span className="t-text-muted">
-                        VHA <strong className="t-text">{vha}</strong> · TEČ{' '}
-                        <strong className="t-text">{tec}</strong>
-                      </span>
-                    ) : template.position === 'D' ? (
-                      <span className="t-text-muted">
-                        BLK <strong className="t-text">{blk}</strong>
-                      </span>
-                    ) : null}
+                    {renderConditionPill(instance) ??
+                      (template.position === 'F' ? (
+                        <span className="t-text-muted">
+                          VHA <strong className="t-text">{vha}</strong> · TEČ{' '}
+                          <strong className="t-text">{tec}</strong>
+                        </span>
+                      ) : template.position === 'D' ? (
+                        <span className="t-text-muted">
+                          BLK <strong className="t-text">{blk}</strong>
+                        </span>
+                      ) : null)}
                   </div>
                 </div>
               ))}

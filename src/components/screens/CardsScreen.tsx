@@ -17,7 +17,6 @@ import {
 import { getActiveInstanceIds, getEffectiveCardStats } from '../../engine/cardMath';
 import { HockeyCard } from '../card/HockeyCard';
 import { CardDetailModal } from '../card/CardDetailModal';
-import { sound } from '../../utils/sound';
 
 interface CardsScreenProps {
   profile: UserClubProfile;
@@ -165,7 +164,6 @@ export const CardsScreen: React.FC<CardsScreenProps> = ({ profile }) => {
       <div className="grid grid-cols-2 border-b border-[var(--border-color)]">
         <button
           onClick={() => {
-            sound.playClick();
             setMode('OWNED');
           }}
           className={`py-2.5 text-[12.5px] transition ${
@@ -178,7 +176,6 @@ export const CardsScreen: React.FC<CardsScreenProps> = ({ profile }) => {
         </button>
         <button
           onClick={() => {
-            sound.playClick();
             setMode('CATALOG');
           }}
           className={`py-2.5 text-[12.5px] transition ${
@@ -221,7 +218,6 @@ export const CardsScreen: React.FC<CardsScreenProps> = ({ profile }) => {
           <div className="inline-flex items-center gap-0.5 p-0.5 t-segmented">
             <button
               onClick={() => {
-                sound.playClick();
                 setColumns(2);
               }}
               className={`p-1 rounded-md transition ${columns === 2 ? 't-btn-primary' : 't-text-muted'}`}
@@ -231,7 +227,6 @@ export const CardsScreen: React.FC<CardsScreenProps> = ({ profile }) => {
             </button>
             <button
               onClick={() => {
-                sound.playClick();
                 setColumns(3);
               }}
               className={`p-1 rounded-md transition ${columns === 3 ? 't-btn-primary' : 't-text-muted'}`}
@@ -288,7 +283,6 @@ export const CardsScreen: React.FC<CardsScreenProps> = ({ profile }) => {
           <button
             key={val}
             onClick={() => {
-              sound.playClick();
               setPosFilter(val);
             }}
             className={`py-1.5 text-[11px] font-semibold ${
@@ -303,7 +297,6 @@ export const CardsScreen: React.FC<CardsScreenProps> = ({ profile }) => {
       <div className="flex flex-wrap gap-1.5">
         <button
           onClick={() => {
-            sound.playClick();
             setSeriesFilter('ALL');
           }}
           className={`px-2.5 py-1 text-[10.5px] font-semibold ${
@@ -316,7 +309,6 @@ export const CardsScreen: React.FC<CardsScreenProps> = ({ profile }) => {
           <button
             key={s.id}
             onClick={() => {
-              sound.playClick();
               setSeriesFilter(s.id);
             }}
             className={`px-2.5 py-1 text-[10.5px] font-semibold inline-flex items-center gap-1 ${

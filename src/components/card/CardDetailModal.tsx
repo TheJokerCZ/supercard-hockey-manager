@@ -21,7 +21,7 @@ import {
 } from '../../engine/attributeEngine';
 import { getCardCollectorMeta, getEffectiveCardStats } from '../../engine/cardMath';
 import { HockeyCard } from './HockeyCard';
-import { sound } from '../../utils/sound';
+import { audio } from '../../audio/audioEngine';
 
 interface CardDetailModalProps {
   template: PlayerTemplate;
@@ -141,7 +141,6 @@ export const CardDetailModal: React.FC<CardDetailModalProps> = ({
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 backdrop-blur-sm p-3.5 animate-subtle-pop"
       onClick={() => {
-        sound.playClick();
         onClose();
       }}
     >
@@ -151,7 +150,6 @@ export const CardDetailModal: React.FC<CardDetailModalProps> = ({
       >
         <button
           onClick={() => {
-            sound.playClick();
             onClose();
           }}
           className="absolute top-3.5 right-3.5 w-8 h-8 rounded-lg t-btn-ghost flex items-center justify-center"
@@ -184,7 +182,7 @@ export const CardDetailModal: React.FC<CardDetailModalProps> = ({
             interactiveTilt
             isFlipped={flipped}
             onClick={() => {
-              sound.playCardFlip();
+              audio.playCardFlip();
               setFlipped((v) => !v);
             }}
           />
@@ -192,7 +190,7 @@ export const CardDetailModal: React.FC<CardDetailModalProps> = ({
           <div className="mt-3 flex items-center gap-2 w-full">
             <button
               onClick={() => {
-                sound.playCardFlip();
+                audio.playCardFlip();
                 setFlipped((v) => !v);
               }}
               className="flex-1 t-btn-ghost flex items-center justify-center gap-1.5 py-2 px-3 text-xs"
@@ -204,7 +202,6 @@ export const CardDetailModal: React.FC<CardDetailModalProps> = ({
             {allowProPreview && (
               <button
                 onClick={() => {
-                  sound.playClick();
                   setPreviewPro((v) => !v);
                 }}
                 className={`flex-1 flex items-center justify-center gap-1.5 py-2 px-3 text-xs font-semibold rounded-[10px] transition ${
@@ -227,7 +224,6 @@ export const CardDetailModal: React.FC<CardDetailModalProps> = ({
                   key={s.code}
                   type="button"
                   onClick={() => {
-                    sound.playClick();
                     setDetailTab('ATTRS');
                     setSelectedPillarCode((prev) => (prev === s.code ? 'ALL' : s.code));
                   }}
@@ -255,7 +251,6 @@ export const CardDetailModal: React.FC<CardDetailModalProps> = ({
             <button
               type="button"
               onClick={() => {
-                sound.playClick();
                 setDetailTab('ATTRS');
               }}
               className={`py-1.5 text-[11px] font-bold rounded-[7px] inline-flex items-center justify-center gap-1 transition ${
@@ -267,7 +262,6 @@ export const CardDetailModal: React.FC<CardDetailModalProps> = ({
             <button
               type="button"
               onClick={() => {
-                sound.playClick();
                 setDetailTab('CAREER');
               }}
               className={`py-1.5 text-[11px] font-bold rounded-[7px] inline-flex items-center justify-center gap-1 transition ${
@@ -419,7 +413,6 @@ export const CardDetailModal: React.FC<CardDetailModalProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      sound.playClick();
                       setSelectedPillarCode('ALL');
                     }}
                     className="text-[10.5px] font-semibold t-accent-text"
@@ -500,7 +493,6 @@ export const CardDetailModal: React.FC<CardDetailModalProps> = ({
         {actionLabel && onAction && (
           <button
             onClick={() => {
-              sound.playClick();
               onAction();
             }}
             className="mt-3 w-full t-btn-primary py-2.5 text-sm"

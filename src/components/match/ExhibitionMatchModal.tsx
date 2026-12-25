@@ -17,6 +17,8 @@ import {
   Timer,
   Trophy,
   Users,
+  Volume2,
+  VolumeX,
   X,
   Zap,
 } from 'lucide-react';
@@ -52,7 +54,7 @@ import { ClubCrest } from '../club/ClubCrest';
 import { HockeyCard } from '../card/HockeyCard';
 import { Match2DRinkCanvas } from './Match2DRinkCanvas';
 import { MatchCardClashOverlay } from './MatchCardClashOverlay';
-import { sound } from '../../utils/sound';
+import { audio, useAudioPreferences } from '../../audio/audioEngine';
 
 interface ExhibitionMatchModalProps {
   profile: UserClubProfile;
@@ -108,6 +110,9 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
   onRecordResult,
   onClose,
 }) => {
+  const { prefs: audioPrefs } = useAudioPreferences();
+  const [audioMenuOpen, setAudioMenuOpen] = useState(false);
+
   const [selectedClubId, setSelectedClubId] = useState<string>(() => {
     const idx = Math.floor(Math.random() * CLUBS.length);
     return CLUBS[idx]?.id ?? 'hkd';
@@ -195,14 +200,14 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
           lengthMode,
         });
         setRewardClaimed(true);
-        if (won) sound.playWinChime();
+        if (won) audio.playMatchVictory();
+        else audio.playMatchDefeat();
       }
     },
     [difficulty, lengthMode, onRecordResult, opponentClub.id, rewardClaimed]
   );
 
   const startInstantSimulation = () => {
-    sound.playClick();
     const sim = simulateHockeyMatch(userSetup, opponentPreview, lengthMode);
     setRewardClaimed(false);
     setActiveTab('FEED');
@@ -211,7 +216,7 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
   };
 
   const startInteractiveMatch = () => {
-    sound.playWhistle();
+    audio.playWhistle('faceoff');
     const ctrl = new LiveMatchController(userSetup, opponentPreview, lengthMode);
     controllerRef.current = ctrl;
 
@@ -243,7 +248,6 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
   const openMomentSelection = useCallback((moment: ScheduledKeyMoment) => {
     const ctrl = controllerRef.current;
     if (!ctrl) return;
-    sound.playWhistle();
 
     const meta = KEY_MOMENT_SCENARIOS[moment.kind];
     const auto1 = pickDefaultAiControlledUserSlot(ctrl.homeTeam, ctrl.awayTeam, moment, 1);
@@ -305,11 +309,11 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
         window.clearInterval(timer);
         if (period < 3) {
           ctrl.recordPeriodEnd(period as 1 | 2);
-          sound.playWhistle();
+          audio.playPeriodBuzzer();
           setStage('INTERMISSION');
         } else if (period === 3) {
           ctrl.recordPeriodEnd(3);
-          sound.playWhistle();
+          audio.playPeriodBuzzer();
           if (ctrl.homeStats.goals !== ctrl.awayStats.goals) {
             finalizeMatch(ctrl.buildFinalResult());
           } else {
@@ -348,7 +352,6 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
   const handlePlayMoment = (useBoost: boolean, useAiAuto = false) => {
     const ctrl = controllerRef.current;
     if (!ctrl || !activeMoment) return;
-    sound.playClick();
 
     const meta = KEY_MOMENT_SCENARIOS[activeMoment.kind];
     const cands1 = getEligibleUserSlotsForMoment(ctrl.homeTeam, activeMoment, 1);
@@ -397,7 +400,7 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
   }, [finalizeMatch, period]);
 
   const handleStartNextPeriod = () => {
-    sound.playWhistle();
+    audio.playWhistle('faceoff');
     const preset = MATCH_LENGTH_PRESETS[lengthMode];
     if (period < 3 && clockSec >= 1200) {
       const nextP = (period + 1) as 2 | 3;
@@ -416,7 +419,6 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
   const handleSkipRemainingMatch = () => {
     const ctrl = controllerRef.current;
     if (!ctrl) return;
-    sound.playClick();
 
     for (const p of [1, 2, 3] as const) {
       if (p < period) continue;
@@ -457,7 +459,6 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
   const handleRunShootoutAttempt = () => {
     const ctrl = controllerRef.current;
     if (!ctrl || !shootout || shootout.animatingAttempt) return;
-    sound.playClick();
     const isHomeTurn = shootout.turn === 'HOME';
     const idx = (shootout.round - 1) % shootout.homeOrder.length;
     const shooter = isHomeTurn ? shootout.homeOrder[idx] : shootout.awayOrder[idx];
@@ -532,7 +533,6 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
   ) => {
     const ctrl = controllerRef.current;
     if (!ctrl) return;
-    sound.playClick();
     ctrl.setTactics(patch);
     setTickVersion((v) => v + 1);
   };
@@ -541,7 +541,7 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
     const ctrl = controllerRef.current;
     if (!ctrl) return;
     if (ctrl.useCoachTimeout('HOME', period, clockSec)) {
-      sound.playWhistle();
+      audio.playWhistle('stoppage');
       setLiveTicker('Oddechový čas! Všem lajnám přibylo +30 % energie.');
       setTickVersion((v) => v + 1);
     }
@@ -551,7 +551,7 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
     const ctrl = controllerRef.current;
     if (!ctrl) return;
     const nextPulled = !ctrl.homeTeam.isGoaliePulled;
-    sound.playWhistle();
+    audio.playWhistle('stoppage');
     ctrl.togglePullGoalie('HOME', nextPulled, period, clockSec);
     setTickVersion((v) => v + 1);
     if (nextPulled && stage === 'CLOCK_RUNNING') {
@@ -565,7 +565,7 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
     const ctrl = controllerRef.current;
     if (!ctrl) return;
     if (ctrl.swapActiveGoalie('HOME', period, clockSec)) {
-      sound.playWhistle();
+      audio.playWhistle('stoppage');
       setLiveTicker(`Nový brankář v brance: ${ctrl.homeTeam.goalie.template.fullName}.`);
       setTickVersion((v) => v + 1);
     }
@@ -706,7 +706,7 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
         onClick={(e) => e.stopPropagation()}
       >
         {/* Top Header */}
-        <div className="px-3.5 py-2.5 border-b border-[var(--border-color)] flex items-center justify-between shrink-0">
+        <div className="relative px-3.5 py-2.5 border-b border-[var(--border-color)] flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2 min-w-0">
             <div className="w-7 h-7 rounded-lg t-accent-pill flex items-center justify-center shrink-0">
               <Swords className="w-3.5 h-3.5" />
@@ -720,16 +720,73 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
               </p>
             </div>
           </div>
-          <button
-            onClick={() => {
-              sound.playClick();
-              onClose();
-            }}
-            className="w-8 h-8 rounded-lg t-btn-ghost flex items-center justify-center shrink-0"
-            aria-label="Zavřít"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => setAudioMenuOpen((v) => !v)}
+              className={`w-8 h-8 rounded-lg t-btn-ghost flex items-center justify-center ${
+                audioPrefs.masterEnabled ? 't-accent-text' : 't-text-muted opacity-70'
+              }`}
+              aria-label="Nastavení zvuku zápasu"
+              title="Zvuky zápasu a gólových sirén"
+            >
+              {audioPrefs.masterEnabled ? (
+                <Volume2 className="w-4 h-4" />
+              ) : (
+                <VolumeX className="w-4 h-4" />
+              )}
+            </button>
+            <button
+              onClick={() => {
+                audio.stopGoalHorn();
+                onClose();
+              }}
+              className="w-8 h-8 rounded-lg t-btn-ghost flex items-center justify-center shrink-0"
+              aria-label="Zavřít"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          {audioMenuOpen && (
+            <div className="absolute right-3 top-[52px] z-50 w-56 rounded-xl border border-[var(--border-color)] bg-[var(--surface-1)] shadow-2xl p-2 space-y-1.5">
+              <p className="text-[10px] font-bold uppercase tracking-wider t-text-muted px-1.5">
+                Zvuky v zápase
+              </p>
+              <button
+                type="button"
+                onClick={() => audio.toggleMaster()}
+                className="w-full flex items-center justify-between px-2 py-1.5 rounded-lg hover:bg-[var(--surface-2)] text-xs font-medium t-text"
+              >
+                <span>Všechny zvuky</span>
+                <span className="font-mono-num text-[10px] font-bold t-accent-text">
+                  {audioPrefs.masterEnabled ? 'ZAP' : 'VYP'}
+                </span>
+              </button>
+              <button
+                type="button"
+                disabled={!audioPrefs.masterEnabled}
+                onClick={() => audio.toggleCategory('goalHorns')}
+                className="w-full flex items-center justify-between px-2 py-1.5 rounded-lg hover:bg-[var(--surface-2)] text-xs font-medium t-text disabled:opacity-45"
+              >
+                <span>Gólové sirény</span>
+                <span className="font-mono-num text-[10px] font-bold t-accent-text">
+                  {audioPrefs.categories.goalHorns ? 'ZAP' : 'VYP'}
+                </span>
+              </button>
+              <button
+                type="button"
+                disabled={!audioPrefs.masterEnabled}
+                onClick={() => audio.toggleCategory('matchArena')}
+                className="w-full flex items-center justify-between px-2 py-1.5 rounded-lg hover:bg-[var(--surface-2)] text-xs font-medium t-text disabled:opacity-45"
+              >
+                <span>Zápas a aréna</span>
+                <span className="font-mono-num text-[10px] font-bold t-accent-text">
+                  {audioPrefs.categories.matchArena ? 'ZAP' : 'VYP'}
+                </span>
+              </button>
+            </div>
+          )}
         </div>
 
         {/* ===================================================================
@@ -801,7 +858,6 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
                       key={m}
                       type="button"
                       onClick={() => {
-                        sound.playClick();
                         setLengthMode(m);
                       }}
                       className={`p-2 rounded-xl border text-left transition ${
@@ -834,7 +890,6 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    sound.playClick();
                     const others = CLUBS.filter((c) => c.id !== selectedClubId);
                     const pick = others[Math.floor(Math.random() * others.length)];
                     if (pick) setSelectedClubId(pick.id);
@@ -862,7 +917,6 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  sound.playClick();
                   setDifficulty('MATCHED');
                 }}
                 className={`p-2 rounded-xl border text-left transition ${
@@ -877,7 +931,6 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  sound.playClick();
                   setDifficulty('FULL_PIL');
                 }}
                 className={`p-2 rounded-xl border text-left transition ${
@@ -1017,7 +1070,6 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
                       <button
                         type="button"
                         onClick={() => {
-                          sound.playClick();
                           setBenchExpanded((v) => !v);
                         }}
                         className="t-btn-ghost px-2 py-0.5 text-[9.5px] font-bold inline-flex items-center gap-1"
@@ -1035,7 +1087,6 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
                       <button
                         type="button"
                         onClick={() => {
-                          sound.playClick();
                           setClockSpeed((s) => (s === 1 ? 2 : 1));
                         }}
                         className="t-btn-ghost px-2 py-0.5 text-[9.5px] font-mono-num font-bold"
@@ -1264,7 +1315,6 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
                         <button
                           type="button"
                           onClick={() => {
-                            sound.playClick();
                             setEditingLeg(1);
                           }}
                           className={`p-2 rounded-xl border text-left transition ${
@@ -1287,7 +1337,6 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
                         <button
                           type="button"
                           onClick={() => {
-                            sound.playClick();
                             setEditingLeg(2);
                           }}
                           className={`p-2 rounded-xl border text-left transition ${
@@ -1334,7 +1383,6 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
                           key={cand.template.id}
                           type="button"
                           onClick={() => {
-                            sound.playClick();
                             if (isDualMoment) {
                               if (editingLeg === 1) {
                                 if (cand.template.id === selectedSlot2?.template.id) {
@@ -1792,7 +1840,6 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
                         key={id}
                         type="button"
                         onClick={() => {
-                          sound.playClick();
                           setActiveTab(id);
                         }}
                         className={`py-1.5 text-[11px] font-semibold rounded-[7px] transition ${
@@ -1823,7 +1870,6 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
                             key={f}
                             type="button"
                             onClick={() => {
-                              sound.playClick();
                               setFeedFilter(f);
                             }}
                             className={`px-2 py-0.5 rounded-full text-[9.5px] font-semibold transition ${
@@ -1911,7 +1957,6 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
                             key={String(p)}
                             type="button"
                             onClick={() => {
-                              sound.playClick();
                               setStatsPeriod(p);
                             }}
                             className={`flex-1 py-1 rounded-md text-[9.5px] font-bold ${
@@ -1981,7 +2026,6 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
                       <button
                         type="button"
                         onClick={() => {
-                          sound.playClick();
                           setShowPlayerBoxscore((v) => !v);
                         }}
                         className="w-full t-btn-ghost py-2 text-[11px] font-bold inline-flex items-center justify-center gap-1"
@@ -2097,7 +2141,6 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
                     <button
                       type="button"
                       onClick={() => {
-                        sound.playClick();
                         setFinalResult(null);
                         setRewardClaimed(false);
                         setStage('LOBBY');
@@ -2109,7 +2152,6 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
                     <button
                       type="button"
                       onClick={() => {
-                        sound.playClick();
                         onClose();
                       }}
                       className="t-btn-ghost py-2.5 text-xs font-semibold inline-flex items-center justify-center gap-1.5"

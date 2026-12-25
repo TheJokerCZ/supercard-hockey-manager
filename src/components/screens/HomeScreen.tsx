@@ -25,7 +25,6 @@ import { HockeyCard } from '../card/HockeyCard';
 import { CardDetailModal } from '../card/CardDetailModal';
 import { ExhibitionMatchModal } from '../match/ExhibitionMatchModal';
 import type { MatchCompletionPayload } from '../../store/useGameStore';
-import { sound } from '../../utils/sound';
 
 interface HomeScreenProps {
   profile: UserClubProfile;
@@ -163,7 +162,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             <button
               key={club.id}
               onClick={() => {
-                sound.playClick();
                 setShowExhibition(true);
               }}
               className="flex flex-col items-center gap-1.5 shrink-0 cursor-pointer group"
@@ -285,7 +283,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             <p className="text-[11.5px] font-bold t-text mb-1.5">Klíčová karta kádru</p>
             <button
               onClick={() => {
-                sound.playClick();
                 setInspectCard({ template: starCard.template, instance: starCard.instance });
               }}
               className="w-full t-panel-inset px-3 py-2.5 flex items-center justify-between gap-2.5 text-left hover:border-[#343942] transition"
@@ -324,7 +321,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         <div className="grid grid-cols-3 gap-2 pt-0.5">
           <button
             onClick={() => {
-              sound.playClick();
               onNavigate('LINEUP');
             }}
             className="nhl-outline-btn py-2 px-1.5 text-[11.5px] inline-flex items-center justify-center gap-1"
@@ -334,7 +330,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           </button>
           <button
             onClick={() => {
-              sound.playClick();
               onNavigate('CARDS');
             }}
             className="nhl-outline-btn py-2 px-1.5 text-[11.5px] inline-flex items-center justify-center gap-1"
@@ -344,7 +339,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           </button>
           <button
             onClick={() => {
-              sound.playClick();
               setShowExhibition(true);
             }}
             className="nhl-outline-btn py-2 px-1.5 text-[11.5px] inline-flex items-center justify-center gap-1"
@@ -410,7 +404,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
           <button
             onClick={() => {
-              sound.playClick();
               setShowExhibition(true);
             }}
             className="mt-3 w-full nhl-cta-pill py-3 text-[13px]"
@@ -435,7 +428,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               <button
                 key={id}
                 onClick={() => {
-                  sound.playClick();
                   setShowcaseTab(id);
                 }}
                 className={`py-3 text-center transition ${
@@ -466,7 +458,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               </div>
               <button
                 onClick={() => {
-                  sound.playClick();
                   onNavigate('CARDS');
                 }}
                 className="w-full nhl-outline-btn py-2.5 text-[12.5px]"
@@ -508,7 +499,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               </div>
               <button
                 onClick={() => {
-                  sound.playClick();
                   openStudio();
                 }}
                 className="w-full nhl-outline-btn py-2.5 text-[12.5px]"
@@ -534,7 +524,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 </div>
                 <button
                   onClick={() => {
-                    sound.playClick();
                     setPhaseNotice('SEASON');
                   }}
                   className="w-7 h-7 rounded-full bg-[#0a9cff] text-white flex items-center justify-center shrink-0"
@@ -546,7 +535,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               <div className="grid grid-cols-2 gap-2">
                 <button
                   onClick={() => {
-                    sound.playClick();
                     onNavigate('CLUB');
                   }}
                   className="nhl-outline-btn py-2.5 text-[12px]"
@@ -555,7 +543,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 </button>
                 <button
                   onClick={() => {
-                    sound.playClick();
                     setPhaseNotice('SEASON');
                   }}
                   className="nhl-outline-btn py-2.5 text-[12px]"

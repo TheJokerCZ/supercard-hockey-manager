@@ -2,11 +2,10 @@ import React, { useMemo, useState } from 'react';
 import {
   RotateCcw,
   Volume2,
-  VolumeX,
-  Vibrate,
   Coins,
   Sparkles,
   Trophy,
+  Square,
 } from 'lucide-react';
 import {
   Division,
@@ -23,7 +22,9 @@ import { ALL_CREST_OPTIONS, ClubCrest } from '../club/ClubCrest';
 import { PlayerKitGraphic } from '../card/PlayerKitGraphic';
 import { CardDetailModal } from '../card/CardDetailModal';
 import { CLUB_PALETTES } from './OnboardingScreen';
-import { GOAL_HORN_PRESETS, sound } from '../../utils/sound';
+import { GoalHornPicker } from '../audio/GoalHornPicker';
+import { AudioSettingsPanel } from '../audio/AudioSettingsPanel';
+import { audio, useAudioPreferences } from '../../audio/audioEngine';
 import { NewClubInput } from '../../store/useGameStore';
 
 interface ClubScreenProps {
@@ -48,8 +49,7 @@ export const ClubScreen: React.FC<ClubScreenProps> = ({
   const [section, setSection] = useState<ClubSection>('IDENTITY');
   const [leaderCat, setLeaderCat] = useState<LeaderCategory>('POINTS');
   const [activeDivision, setActiveDivision] = useState<Division>('Atlantic');
-  const [muted, setMuted] = useState(sound.isMuted());
-  const [haptics, setHaptics] = useState(sound.isHapticsEnabled());
+  const { activeHornId } = useAudioPreferences();
   const [inspectCard, setInspectCard] = useState<{
     template: PlayerTemplate;
     instance: OwnedCardInstance;
@@ -146,7 +146,6 @@ export const ClubScreen: React.FC<ClubScreenProps> = ({
           <button
             key={id}
             onClick={() => {
-              sound.playClick();
               setSection(id);
             }}
             className={`py-2.5 text-[12px] transition ${
@@ -198,7 +197,6 @@ export const ClubScreen: React.FC<ClubScreenProps> = ({
                 key={cat}
                 type="button"
                 onClick={() => {
-                  sound.playClick();
                   setLeaderCat(cat);
                 }}
                 className={`px-2.5 py-1 text-[10.5px] font-semibold ${
@@ -296,7 +294,6 @@ export const ClubScreen: React.FC<ClubScreenProps> = ({
                       <tr
                         key={inst.instanceId}
                         onClick={() => {
-                          sound.playClick();
                           setInspectCard({ template: tpl, instance: inst });
                         }}
                         className="hover:bg-white/5 cursor-pointer transition"
@@ -447,7 +444,6 @@ export const ClubScreen: React.FC<ClubScreenProps> = ({
               </span>
               <button
                 onClick={() => {
-                  sound.playClick();
                   openStudio();
                 }}
                 className="text-[11px] font-semibold t-accent-text"
@@ -460,7 +456,6 @@ export const ClubScreen: React.FC<ClubScreenProps> = ({
                 <button
                   key={s.id}
                   onClick={() => {
-                    sound.playClick();
                     openStudio();
                   }}
                   className="py-1.5 px-1 rounded-lg text-center t-chip transition hover:opacity-90"
@@ -522,7 +517,6 @@ export const ClubScreen: React.FC<ClubScreenProps> = ({
                 <button
                   key={p.id}
                   onClick={() => {
-                    sound.playClick();
                     onUpdateIdentity({ primaryColor: p.primary, secondaryColor: p.secondary });
                   }}
                   className={`rounded-lg p-1 ${profile.primaryColor === p.primary ? 't-accent-pill' : 't-chip'}`}
@@ -543,7 +537,6 @@ export const ClubScreen: React.FC<ClubScreenProps> = ({
                 <button
                   key={pat}
                   onClick={() => {
-                    sound.playClick();
                     onUpdateIdentity({ jerseyPattern: pat });
                   }}
                   className={`py-1.5 font-mono-num text-xs font-semibold ${
@@ -565,7 +558,6 @@ export const ClubScreen: React.FC<ClubScreenProps> = ({
                 <button
                   key={opt.id}
                   onClick={() => {
-                    sound.playClick();
                     onUpdateIdentity({ crest: opt.id });
                   }}
                   title={opt.label}
@@ -585,86 +577,40 @@ export const ClubScreen: React.FC<ClubScreenProps> = ({
           </div>
 
           <div>
-            <span className="text-[11px] font-medium t-text-muted">Gólová siréna</span>
-            <div className="mt-1.5 flex gap-2">
-              <select
+            <span className="text-[11px] font-medium t-text-muted">
+              Gólová siréna (32 unikátních sirén PIL)
+            </span>
+            <div className="mt-1.5">
+              <GoalHornPicker
                 value={profile.goalHornId}
-                onChange={(e) => onUpdateIdentity({ goalHornId: e.target.value })}
-                className="flex-1 t-input px-3 py-2 text-xs font-medium"
-              >
-                {GOAL_HORN_PRESETS.map((h) => (
-                  <option key={h.id} value={h.id}>
-                    {h.name} — {h.subtitle}
-                  </option>
-                ))}
-              </select>
-              <button
-                onClick={() => sound.playGoalHorn(profile.shortCode, profile.goalHornId)}
-                className="t-btn-ghost px-3 t-accent-text"
-              >
-                <Volume2 className="w-4 h-4" />
-              </button>
+                onChange={(goalHornId) => onUpdateIdentity({ goalHornId })}
+              />
             </div>
           </div>
 
-          <div className="t-panel p-3.5 space-y-2">
-            <p className="text-[11px] font-semibold t-text">Nastavení</p>
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                onClick={() => {
-                  const next = sound.toggleMute();
-                  setMuted(next);
-                  if (!next) sound.playClick();
-                }}
-                className="t-btn-ghost flex items-center justify-center gap-1.5 py-2 text-xs"
-              >
-                {muted ? (
-                  <VolumeX className="w-3.5 h-3.5" style={{ color: 'var(--danger-ink)' }} />
-                ) : (
-                  <Volume2 className="w-3.5 h-3.5" style={{ color: 'var(--success-ink)' }} />
-                )}
-                {muted ? 'Zvuky vyp.' : 'Zvuky zap.'}
-              </button>
-              <button
-                onClick={() => {
-                  const next = !haptics;
-                  sound.setHapticsEnabled(next);
-                  setHaptics(next);
-                  if (next) sound.haptic(20);
-                }}
-                className="t-btn-ghost flex items-center justify-center gap-1.5 py-2 text-xs"
-              >
-                <Vibrate
-                  className="w-3.5 h-3.5"
-                  style={{ color: haptics ? 'var(--success-ink)' : 'var(--text-muted)' }}
-                />
-                {haptics ? 'Vibrace zap.' : 'Vibrace vyp.'}
-              </button>
-            </div>
+          <AudioSettingsPanel />
 
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                onClick={() => {
-                  sound.playWinChime();
-                  onAddCoins(500);
-                }}
-                className="t-badge-warn rounded-lg flex items-center justify-center gap-1.5 py-2 text-xs font-semibold"
-              >
-                <Coins className="w-3.5 h-3.5" /> +500 (Dev)
-              </button>
-              <button
-                onClick={() => {
-                  if (window.confirm('Opravdu chceš resetovat klub a začít znovu?')) {
-                    sound.playClick();
-                    onResetClub();
-                  }
-                }}
-                className="t-btn-ghost flex items-center justify-center gap-1.5 py-2 text-xs"
-                style={{ color: 'var(--danger-ink)' }}
-              >
-                <RotateCcw className="w-3.5 h-3.5" /> Reset klubu
-              </button>
-            </div>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              onClick={() => {
+                audio.playCoinReward();
+                onAddCoins(500);
+              }}
+              className="t-badge-warn rounded-lg flex items-center justify-center gap-1.5 py-2 text-xs font-semibold"
+            >
+              <Coins className="w-3.5 h-3.5" /> +500 (Dev)
+            </button>
+            <button
+              onClick={() => {
+                if (window.confirm('Opravdu chceš resetovat klub a začít znovu?')) {
+                  onResetClub();
+                }
+              }}
+              className="t-btn-ghost flex items-center justify-center gap-1.5 py-2 text-xs"
+              style={{ color: 'var(--danger-ink)' }}
+            >
+              <RotateCcw className="w-3.5 h-3.5" /> Reset klubu
+            </button>
           </div>
         </>
       ) : (
@@ -674,7 +620,6 @@ export const ClubScreen: React.FC<ClubScreenProps> = ({
               <button
                 key={div}
                 onClick={() => {
-                  sound.playClick();
                   setActiveDivision(div);
                 }}
                 className={`py-2.5 text-[11px] truncate px-1 transition ${
@@ -731,7 +676,29 @@ export const ClubScreen: React.FC<ClubScreenProps> = ({
                     <td className="text-center t-text-sec">{rosterCount}</td>
                     <td className="text-center t-text-sec">{club.titles}</td>
                     <td className="text-right pr-3.5 font-extrabold text-[13px] t-text">
-                      {avgOvr}
+                      <div className="inline-flex items-center gap-1.5 justify-end">
+                        <span>{avgOvr}</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (activeHornId === club.id) audio.stopGoalHorn();
+                            else audio.playGoalHorn(club.id, { ignoreCategory: true });
+                          }}
+                          className={`w-6 h-6 rounded-md flex items-center justify-center transition ${
+                            activeHornId === club.id
+                              ? 'bg-rose-500/20 text-rose-300'
+                              : 't-btn-ghost t-accent-text'
+                          }`}
+                          title={`Přehrát sirénu ${club.fullName}`}
+                          aria-label={`Přehrát sirénu ${club.fullName}`}
+                        >
+                          {activeHornId === club.id ? (
+                            <Square className="w-2.5 h-2.5 fill-current" />
+                          ) : (
+                            <Volume2 className="w-3 h-3" />
+                          )}
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}

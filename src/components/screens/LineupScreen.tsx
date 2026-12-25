@@ -17,7 +17,7 @@ import {
 import { SlotTarget, buildAutoSpecialTeamsAndCaptaincy } from '../../store/useGameStore';
 import { useDesignTheme } from '../../themes/ThemeContext';
 import { HockeyCard } from '../card/HockeyCard';
-import { sound } from '../../utils/sound';
+import { audio } from '../../audio/audioEngine';
 
 interface LineupScreenProps {
   profile: UserClubProfile;
@@ -165,7 +165,6 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
         ) : (
           <button
             onClick={() => {
-              sound.playClick();
               setPickerTarget(target);
             }}
             className={`w-full aspect-[3/3.9] rounded-xl border-2 border-dashed flex flex-col items-center justify-center transition ${
@@ -195,7 +194,6 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
       <button
         type="button"
         onClick={() => {
-          sound.playClick();
           setSpecialPicker(target);
         }}
         className="t-panel-inset p-2 rounded-xl text-left flex items-center justify-between gap-2 hover:border-[var(--accent)] transition w-full"
@@ -318,7 +316,7 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
         </div>
         <button
           onClick={() => {
-            sound.playWinChime();
+            audio.playConfirm();
             onAutoOptimize();
           }}
           className="t-btn-primary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs"
@@ -336,7 +334,6 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
               <button
                 key={String(tab)}
                 onClick={() => {
-                  sound.playClick();
                   setActiveTab(tab);
                 }}
                 className={`px-0.5 py-2.5 whitespace-nowrap truncate transition ${
@@ -447,7 +444,6 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
                 key={id}
                 type="button"
                 onClick={() => {
-                  sound.playClick();
                   setSpecialSubTab(id);
                 }}
                 className={`py-1.5 rounded-[7px] font-bold transition ${
@@ -583,7 +579,7 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
                     size="grid"
                     isInLineup={Boolean(pickerTarget) && inUse}
                     onClick={() => {
-                      sound.playCardFlip();
+                      audio.playCardFlip();
                       if (pickerTarget) {
                         onAssignSlot(pickerTarget, instance.instanceId);
                         setPickerTarget(null);

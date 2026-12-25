@@ -20,7 +20,6 @@ import { LineupScreen } from './components/screens/LineupScreen';
 import { CardsScreen } from './components/screens/CardsScreen';
 import { ShopScreen } from './components/screens/ShopScreen';
 import { ClubScreen } from './components/screens/ClubScreen';
-import { sound } from './utils/sound';
 
 const NAV_ITEMS: Array<{
   id: AppTab;
@@ -85,7 +84,6 @@ function AppInner() {
           <div className="px-4 h-[56px] flex items-center justify-between gap-2">
             <button
               onClick={() => {
-                sound.playClick();
                 setTab('CLUB');
               }}
               className="flex items-center gap-2.5 min-w-0 text-left"
@@ -110,7 +108,6 @@ function AppInner() {
               <button
                 type="button"
                 onClick={() => {
-                  sound.playClick();
                   openStudio();
                 }}
                 className="inline-flex items-center gap-1 rounded-full t-accent-pill px-2.5 py-1.5 text-[11px] font-semibold hover:opacity-90 transition"
@@ -122,7 +119,6 @@ function AppInner() {
 
               <button
                 onClick={() => {
-                  sound.playClick();
                   setTab('SHOP');
                 }}
                 className="inline-flex items-center gap-1.5 rounded-full t-panel-inset px-2.5 py-1.5 text-xs font-semibold t-text hover:opacity-90 transition"
@@ -154,7 +150,6 @@ function AppInner() {
                     <button
                       key={id}
                       onClick={() => {
-                        sound.playClick();
                         setTab(id);
                       }}
                       className={`py-1.5 text-[11px] font-semibold rounded-[8px] transition truncate px-1 ${
@@ -222,7 +217,6 @@ function AppInner() {
                   <button
                     key={id}
                     onClick={() => {
-                      sound.playClick();
                       setTab(id);
                     }}
                     className="flex flex-col items-center justify-center gap-0.5 transition"
@@ -256,7 +250,6 @@ function AppInner() {
                   <button
                     key={id}
                     onClick={() => {
-                      sound.playClick();
                       setTab(id);
                     }}
                     className={`my-1.5 rounded-full flex flex-col items-center justify-center gap-0.5 transition ${
@@ -280,7 +273,6 @@ function AppInner() {
                   <button
                     key={id}
                     onClick={() => {
-                      sound.playClick();
                       setTab(id);
                     }}
                     className={`relative flex flex-col items-center justify-center gap-1 transition ${

@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link2, Sparkles, Swords, Zap } from 'lucide-react';
 import { HockeyCard } from '../card/HockeyCard';
 import { CardOptionEvaluation } from '../../engine/matchMoments';
-import { sound } from '../../utils/sound';
+import { audio } from '../../audio/audioEngine';
 
 interface MatchCardClashOverlayProps {
   evaluation: CardOptionEvaluation;
@@ -35,14 +35,12 @@ export const MatchCardClashOverlay: React.FC<MatchCardClashOverlayProps> = ({
 
   useEffect(() => {
     const t1 = window.setTimeout(() => {
-      sound.playCardFlip();
+      audio.playCardFlip();
       setOpponentRevealed(true);
     }, 450);
 
     const t2 = window.setTimeout(() => {
-      if (anyBoost || comboSynergyBonus > 0) {
-        sound.playPackReveal(comboSynergyBonus >= 3);
-      }
+      audio.playComboClash(anyBoost || comboSynergyBonus > 0, comboSynergyBonus >= 3);
       setBoostActivated(true);
     }, 980);
 

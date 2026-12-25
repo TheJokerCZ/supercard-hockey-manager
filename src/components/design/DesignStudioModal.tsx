@@ -5,7 +5,7 @@ import { PLAYERS } from '../../data/players';
 import { CARD_SERIES_LIST, CardSeriesId } from '../../data/cardSeries';
 import { useDesignTheme } from '../../themes/ThemeContext';
 import { HockeyCard } from '../card/HockeyCard';
-import { sound } from '../../utils/sound';
+import { audio } from '../../audio/audioEngine';
 
 interface DesignStudioModalProps {
   sampleTemplate?: PlayerTemplate | null;
@@ -58,7 +58,6 @@ export const DesignStudioModal: React.FC<DesignStudioModalProps> = ({ sampleTemp
           <button
             type="button"
             onClick={() => {
-              sound.playClick();
               closeStudio();
             }}
             className="w-8 h-8 rounded-lg t-btn-ghost flex items-center justify-center"
@@ -74,7 +73,6 @@ export const DesignStudioModal: React.FC<DesignStudioModalProps> = ({ sampleTemp
             <button
               type="button"
               onClick={() => {
-                sound.playClick();
                 setMode('ALL');
               }}
               className={`py-1.5 text-xs font-semibold rounded-lg transition ${
@@ -86,7 +84,6 @@ export const DesignStudioModal: React.FC<DesignStudioModalProps> = ({ sampleTemp
             <button
               type="button"
               onClick={() => {
-                sound.playClick();
                 setMode('DETAIL');
               }}
               className={`py-1.5 text-xs font-semibold rounded-lg transition ${
@@ -109,7 +106,6 @@ export const DesignStudioModal: React.FC<DesignStudioModalProps> = ({ sampleTemp
                 key={p}
                 type="button"
                 onClick={() => {
-                  sound.playClick();
                   setPosSample(p);
                 }}
                 className={`py-1 text-[11px] font-semibold ${
@@ -145,7 +141,6 @@ export const DesignStudioModal: React.FC<DesignStudioModalProps> = ({ sampleTemp
                   <button
                     type="button"
                     onClick={() => {
-                      sound.playClick();
                       setActiveSeries(series.id);
                       setFlipped(false);
                       setMode('DETAIL');
@@ -184,7 +179,6 @@ export const DesignStudioModal: React.FC<DesignStudioModalProps> = ({ sampleTemp
                     key={s.id}
                     type="button"
                     onClick={() => {
-                      sound.playClick();
                       setActiveSeries(s.id);
                       setFlipped(false);
                     }}
@@ -215,7 +209,7 @@ export const DesignStudioModal: React.FC<DesignStudioModalProps> = ({ sampleTemp
                   interactiveTilt
                   isFlipped={flipped}
                   onClick={() => {
-                    sound.playCardFlip();
+                    audio.playCardFlip();
                     setFlipped((v) => !v);
                   }}
                 />
@@ -223,7 +217,7 @@ export const DesignStudioModal: React.FC<DesignStudioModalProps> = ({ sampleTemp
                 <button
                   type="button"
                   onClick={() => {
-                    sound.playCardFlip();
+                    audio.playCardFlip();
                     setFlipped((v) => !v);
                   }}
                   className="mt-3.5 w-full t-btn-primary py-2.5 text-xs inline-flex items-center justify-center gap-1.5"

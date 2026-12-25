@@ -1,9 +1,11 @@
 import React, { useState } from 'react';
-import { Star, Volume2 } from 'lucide-react';
+import { Star } from 'lucide-react';
 import { CrestArchetype } from '../../types/game';
 import { ALL_CREST_OPTIONS, ClubCrest } from '../club/ClubCrest';
 import { PlayerKitGraphic } from '../card/PlayerKitGraphic';
-import { GOAL_HORN_PRESETS, sound } from '../../utils/sound';
+import { GoalHornPicker } from '../audio/GoalHornPicker';
+import { DEFAULT_GOAL_HORN_ID } from '../../audio/goalHorns';
+import { audio } from '../../audio/audioEngine';
 import { NewClubInput } from '../../store/useGameStore';
 
 export const CLUB_PALETTES: Array<{ id: string; label: string; primary: string; secondary: string }> = [
@@ -29,11 +31,11 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({ onCreateClub
   const [palette, setPalette] = useState(CLUB_PALETTES[0]);
   const [crest, setCrest] = useState<CrestArchetype>('wolf');
   const [jerseyPattern, setJerseyPattern] = useState<1 | 2 | 3 | 4 | 5>(1);
-  const [goalHornId, setGoalHornId] = useState('auto');
+  const [goalHornId, setGoalHornId] = useState(DEFAULT_GOAL_HORN_ID);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    sound.playPackReveal(true);
+    audio.playCardReveal('DIAMOND');
     onCreateClub({
       clubName: clubName.trim() || 'HC Polární Vlci',
       shortCode: shortCode.trim().toUpperCase().slice(0, 3) || 'PVL',
@@ -118,7 +120,6 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({ onCreateClub
                   type="button"
                   key={p.id}
                   onClick={() => {
-                    sound.playClick();
                     setPalette(p);
                   }}
                   className={`rounded-lg p-1.5 flex flex-col items-center gap-1 ${
@@ -145,7 +146,6 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({ onCreateClub
                     type="button"
                     key={opt.id}
                     onClick={() => {
-                      sound.playClick();
                       setCrest(opt.id);
                     }}
                     className={`relative h-[78px] px-1 flex flex-col items-center justify-center gap-1.5 border-[0.5px] transition ${
@@ -187,7 +187,7 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({ onCreateClub
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="space-y-3">
             <div>
               <span className="text-[11px] font-medium t-text-muted">Vzor dresu</span>
               <div className="mt-1.5 grid grid-cols-5 gap-1">
@@ -196,7 +196,6 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({ onCreateClub
                     type="button"
                     key={pat}
                     onClick={() => {
-                      sound.playClick();
                       setJerseyPattern(pat);
                     }}
                     className={`py-1.5 font-mono-num text-xs font-semibold ${
@@ -209,26 +208,11 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({ onCreateClub
               </div>
             </div>
             <div>
-              <span className="text-[11px] font-medium t-text-muted">Gólová siréna</span>
-              <div className="mt-1.5 flex gap-1.5">
-                <select
-                  value={goalHornId}
-                  onChange={(e) => setGoalHornId(e.target.value)}
-                  className="flex-1 min-w-0 t-input px-2 py-1.5 text-xs"
-                >
-                  {GOAL_HORN_PRESETS.slice(0, 7).map((h) => (
-                    <option key={h.id} value={h.id}>
-                      {h.name}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  onClick={() => sound.playGoalHorn(shortCode || 'pvl', goalHornId)}
-                  className="shrink-0 t-btn-ghost px-2.5 flex items-center justify-center t-accent-text"
-                >
-                  <Volume2 className="w-4 h-4" />
-                </button>
+              <span className="text-[11px] font-medium t-text-muted">
+                Gólová siréna (vyber z 32 unikátních sirén PIL)
+              </span>
+              <div className="mt-1.5">
+                <GoalHornPicker value={goalHornId} onChange={setGoalHornId} />
               </div>
             </div>
           </div>

@@ -160,6 +160,7 @@ export interface MatchLineUnit {
 }
 
 export interface MatchTeamSetup {
+  clubId?: string;
   name: string;
   shortCode: string;
   primaryColor: string;
@@ -716,6 +717,7 @@ export function buildMatchTeamFromClub(
   l2.c.captainRole = 'A';
 
   return {
+    clubId: club.id,
     name: club.fullName,
     shortCode: club.code,
     primaryColor: club.primaryColor,

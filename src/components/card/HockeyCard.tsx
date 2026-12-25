@@ -22,7 +22,7 @@ import { getCardCollectorMeta, getEffectiveCardStats } from '../../engine/cardMa
 import { ClubCrest } from '../club/ClubCrest';
 import { NationBadge } from '../club/NationBadge';
 import { AthletePortrait } from './AthletePortrait';
-import { sound } from '../../utils/sound';
+import { audio } from '../../audio/audioEngine';
 
 export type HockeyCardSize = 'slot' | 'grid' | 'hero';
 
@@ -147,12 +147,11 @@ export const HockeyCard: React.FC<HockeyCardProps> = ({
 
   const handleClick = () => {
     if (allowTapFlip) {
-      sound.playCardFlip();
+      audio.playCardFlip();
       setInternalFlip((v) => !v);
       return;
     }
     if (onClick) {
-      sound.playClick();
       onClick();
     }
   };

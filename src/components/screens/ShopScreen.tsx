@@ -1,10 +1,16 @@
 import React, { useState } from 'react';
-import { Coins, Package, Sparkles, X } from 'lucide-react';
-import { OwnedCardInstance, PlayerTemplate, UserClubProfile } from '../../types/game';
+import { Coins, Package, Sparkles, Volume2, VolumeX, X } from 'lucide-react';
+import {
+  OwnedCardInstance,
+  PlayerTemplate,
+  RARITY_ORDER,
+  UserClubProfile,
+  getRarityFromOvr,
+} from '../../types/game';
 import { PLAYERS, getPlayerById } from '../../data/players';
 import { HockeyCard } from '../card/HockeyCard';
 import { CardDetailModal } from '../card/CardDetailModal';
-import { sound } from '../../utils/sound';
+import { audio, useAudioPreferences } from '../../audio/audioEngine';
 
 interface ShopScreenProps {
   profile: UserClubProfile;
@@ -146,6 +152,9 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
   onOpenPack,
   onAddCoins,
 }) => {
+  const { prefs } = useAudioPreferences();
+  const packAudioOn = prefs.masterEnabled && prefs.categories.packsAndCards;
+
   const [revealState, setRevealState] = useState<{
     packName: string;
     cards: Array<{ instance: OwnedCardInstance; template: PlayerTemplate; revealed: boolean }>;
@@ -157,10 +166,10 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
 
   const handleBuy = (pack: PackDef) => {
     if (profile.coins < pack.cost) {
-      sound.playError();
+      audio.playError();
       return;
     }
-    sound.playFoilTear(0.7);
+    audio.playFoilTear();
     const templates = drawFromPack(pack);
     const created = onOpenPack(templates.map((t) => t.id), pack.cost);
     const items = created
@@ -178,7 +187,7 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
       if (!prev) return prev;
       const target = prev.cards[idx];
       if (!target || target.revealed) return prev;
-      sound.playPackReveal(target.template.baseOvr >= 83);
+      audio.playCardReveal(getRarityFromOvr(target.template.baseOvr));
       return { ...prev, cards: prev.cards.map((c, i) => (i === idx ? { ...c, revealed: true } : c)) };
     });
   };
@@ -186,7 +195,14 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
   const revealAll = () => {
     setRevealState((prev) => {
       if (!prev) return prev;
-      sound.playPackReveal(prev.cards.some((c) => c.template.baseOvr >= 83));
+      const highestRarity = prev.cards.reduce(
+        (best, c) => {
+          const r = getRarityFromOvr(c.template.baseOvr);
+          return RARITY_ORDER.indexOf(r) > RARITY_ORDER.indexOf(best) ? r : best;
+        },
+        getRarityFromOvr(prev.cards[0]?.template.baseOvr ?? 75)
+      );
+      audio.playCardReveal(highestRarity);
       return { ...prev, cards: prev.cards.map((c) => ({ ...c, revealed: true })) };
     });
   };
@@ -200,15 +216,34 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
           <h1 className="font-heading text-lg font-bold t-text leading-tight">Obchod a balíčky</h1>
           <p className="text-[11px] t-text-muted">Otevírej série karet a rozšiřuj kádr</p>
         </div>
-        <button
-          onClick={() => {
-            sound.playWinChime();
-            onAddCoins(500);
-          }}
-          className="rounded-lg t-badge-warn px-2.5 py-1 text-[10.5px] font-semibold font-mono-num"
-        >
-          +500 (Dev)
-        </button>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => audio.toggleCategory('packsAndCards')}
+            className={`w-8 h-8 rounded-lg flex items-center justify-center transition ${
+              packAudioOn ? 't-btn-ghost t-accent-text' : 't-btn-ghost t-text-muted opacity-65'
+            }`}
+            title={
+              !prefs.masterEnabled
+                ? 'Hlavní zvuk je vypnutý'
+                : packAudioOn
+                ? 'Vypnout zvuky balíčků a karet'
+                : 'Zapnout zvuky balíčků a karet'
+            }
+            aria-label="Přepnout zvuky balíčků a karet"
+          >
+            {packAudioOn ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
+          </button>
+          <button
+            onClick={() => {
+              audio.playCoinReward();
+              onAddCoins(500);
+            }}
+            className="rounded-lg t-badge-warn px-2.5 py-1 text-[10.5px] font-semibold font-mono-num"
+          >
+            +500 (Dev)
+          </button>
+        </div>
       </div>
 
       <div className="space-y-3">
@@ -321,7 +356,6 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
               ) : (
                 <button
                   onClick={() => {
-                    sound.playClick();
                     setRevealState(null);
                   }}
                   className="w-full t-btn-primary py-2.5 text-sm"

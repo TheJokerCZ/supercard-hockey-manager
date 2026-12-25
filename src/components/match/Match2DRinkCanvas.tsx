@@ -5,7 +5,7 @@ import {
   KEY_MOMENT_SCENARIOS,
   MomentRoleContext,
 } from '../../engine/matchMoments';
-import { sound } from '../../utils/sound';
+import { audio } from '../../audio/audioEngine';
 
 export interface Match2DRinkCanvasProps {
   mode: 'PREVIEW' | 'PLAYBACK';
@@ -912,7 +912,7 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
             const bt = Math.min(1, (t - 0.54) / 0.3);
             if (!hitPlayed && mode === 'PLAYBACK') {
               hitPlayed = true;
-              sound.playBoardHit();
+              audio.playBoardHit(false);
             }
             if (bt < 0.55) drawImpactRing(defPos[0].x, defPos[0].y, '#38bdf8', 8 + bt * 22);
             pX = lerp(defPos[0].x, defPos[3].x - 8, bt);
@@ -961,7 +961,7 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
           if (userWonDuel) {
             if (!hitPlayed && mode === 'PLAYBACK') {
               hitPlayed = true;
-              sound.playBoardHit();
+              audio.playBoardHit(true);
               wrapRef.current?.animate(
                 [
                   { transform: 'translate(0,0)' },
@@ -1092,32 +1092,38 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
       // Trigger stick slap sound once at moment of shot in PLAYBACK
       if (mode === 'PLAYBACK' && t > 0.46 && !slapPlayed) {
         slapPlayed = true;
-        sound.playStickSlap();
+        audio.playStickSlap(
+          playKind === 'ONE_TIMER' || playKind === 'POINT_DEFLECTION' ? 'slap' : 'wrist'
+        );
       }
 
       // Trigger Goal Horn / Save Whistle & Banner at climax of PLAYBACK
       if (mode === 'PLAYBACK' && t > 0.75 && !outcomeTriggered) {
         outcomeTriggered = true;
         if (goalScoredBy === 'HOME') {
-          sound.playGoalHorn(userTeam.shortCode, userGoalHornId);
+          audio.playGoalHorn(userGoalHornId, { withCrowd: true });
           setResultOverlay({
             text: `GÓÓÓL! #${activeUserSlot.template.number} ${activeUserSlot.template.lastName}!`,
             tone: 'GOAL_USER',
           });
         } else if (goalScoredBy === 'AWAY') {
-          sound.playWhistle();
+          audio.playGoalHorn(aiTeam.clubId ?? aiTeam.shortCode, { withCrowd: true, isAway: true });
           setResultOverlay({
             text: `GÓL SOUPEŘE (${aiTeam.shortCode})!`,
             tone: 'GOAL_AI',
           });
         } else if (hitPost && context === 'USER_ATTACK') {
-          sound.playPostPing();
+          audio.playPostPing();
           setResultOverlay({
             text: `TYČKA! Zazvonila branková konstrukce!`,
             tone: 'SAVE',
           });
         } else if (context !== 'USER_ATTACK' && userWonDuel) {
-          sound.playWinChime();
+          if (playKind === 'GOALIE_PK_STAND' || playKind === 'COMBO_PK_CREASE_CRISIS') {
+            audio.playGoalieSave();
+          } else {
+            audio.playConfirm();
+          }
           setResultOverlay({
             text:
               playKind === 'SHOT_BLOCK'
@@ -1130,7 +1136,7 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
             tone: 'DEF_WIN',
           });
         } else {
-          sound.playWhistle();
+          audio.playGoalieSave();
           setResultOverlay({
             text: `ZÁKROK BRANKÁŘE (${topNetGoalie.template.lastName})!`,
             tone: 'SAVE',

@@ -335,7 +335,12 @@ export function getBaseSkaterSubAttributes(template: PlayerTemplate): SkaterSubA
   let hit = base.phy + jitter(id, 'hit', 3);
   let sil = base.phy + jitter(id, 'sil', 2);
   let odv = Math.round(base.phy * 0.55 + base.def * 0.45) + jitter(id, 'odv', 2);
-  let vyd = Math.round(base.spd * 0.45 + base.phy * 0.35 + template.baseOvr * 0.2) + ageStamina + jitter(id, 'vyd', 2);
+  const ironLungBonus = hashPlayerSeed(`${id}:iron`) % 100 < 14 ? 4 : 0;
+  let vyd =
+    Math.round(base.spd * 0.45 + base.phy * 0.35 + template.baseOvr * 0.2) +
+    ageStamina +
+    jitter(id, 'vyd-trait', 6) +
+    ironLungBonus;
 
   let vyb = Math.round(base.sho * 0.45 + base.pas * 0.35 + base.dek * 0.2) + jitter(id, 'vyb', 2);
   let dis = Math.round(template.baseOvr * 0.6 + base.def * 0.4) + ageMental + jitter(id, 'dis', 4);
@@ -355,6 +360,7 @@ export function getBaseSkaterSubAttributes(template: PlayerTemplate): SkaterSubA
       poz -= 3;
       blk -= 5;
       roz -= 2;
+      vyd -= 2;
       break;
     case 'PLAYMAKER':
       pas += 5;
@@ -382,6 +388,7 @@ export function getBaseSkaterSubAttributes(template: PlayerTemplate): SkaterSubA
       agi -= 3;
       kli -= 2;
       dis -= 3;
+      vyd += 1;
       break;
     case 'TWO_WAY':
       poz += 4;
@@ -393,6 +400,7 @@ export function getBaseSkaterSubAttributes(template: PlayerTemplate): SkaterSubA
       odv += 2;
       dis += 3;
       kon += 3;
+      vyd += 5;
       break;
     case 'OFFENSIVE_D':
       roz += 6; // Elitní první pas z pásma
@@ -407,6 +415,7 @@ export function getBaseSkaterSubAttributes(template: PlayerTemplate): SkaterSubA
       blk -= 3;
       sil -= 3;
       hit -= 3;
+      vyd += 3;
       break;
     case 'SHUTDOWN_D':
       poz += 5; // Čtení přihrávek
@@ -423,11 +432,13 @@ export function getBaseSkaterSubAttributes(template: PlayerTemplate): SkaterSubA
       vyb -= 6;
       tec = 53 + Math.max(0, jitter(id, 'dtec', 4));
       fore -= 8;
+      vyd += 4;
       break;
     case 'ENFORCER_D':
       hit += 7; // Drtivé srážky
       sil += 7; // Vymetení clony a dorážejících útočníků z brankoviště!
       blk += 4;
+      vyd -= 4;
       rov += 4;
       odv += 3;
       nap += 2; // Tvrdý golfák
@@ -686,11 +697,75 @@ export interface MatchStatModifiers {
   includeAbility?: boolean;
 }
 
+export type FatigueCategory = 'EXPLOSIVE' | 'TECHNICAL' | 'MENTAL';
+
 export function getFatigueMultiplier(energy = 100): number {
-  if (energy >= 70) return 1.0;
-  const clamped = Math.max(0, energy);
-  return 0.82 + 0.18 * (clamped / 70);
+  const clamped = Math.max(0, Math.min(100, energy));
+  if (clamped >= 86) return 1.0;
+  if (clamped >= 55) return 0.9 + 0.1 * ((clamped - 55) / 31);
+  if (clamped >= 25) return 0.78 + 0.12 * ((clamped - 25) / 30);
+  return 0.68 + 0.1 * (clamped / 25);
 }
+
+export function getCategoryFatigueMultiplier(
+  energy = 100,
+  category: FatigueCategory
+): number {
+  const baseMult = getFatigueMultiplier(energy);
+  const drop = 1 - baseMult;
+  if (drop <= 0) return 1.0;
+  if (category === 'EXPLOSIVE') return Math.max(0.64, 1 - drop * 1.18);
+  if (category === 'MENTAL') return Math.max(0.84, 1 - drop * 0.45);
+  return baseMult;
+}
+
+const SKATER_FATIGUE_CATEGORY: Record<SkaterSubStatKey, FatigueCategory | 'CAPACITY'> = {
+  ryc: 'EXPLOSIVE',
+  zry: 'EXPLOSIVE',
+  agi: 'EXPLOSIVE',
+  rov: 'EXPLOSIVE',
+  zap: 'TECHNICAL',
+  nap: 'TECHNICAL',
+  tec: 'TECHNICAL',
+  unik: 'EXPLOSIVE',
+  pas: 'TECHNICAL',
+  roz: 'TECHNICAL',
+  kli: 'TECHNICAL',
+  vha: 'TECHNICAL',
+  poz: 'TECHNICAL',
+  vyp: 'TECHNICAL',
+  blk: 'TECHNICAL',
+  for: 'EXPLOSIVE',
+  hit: 'EXPLOSIVE',
+  sil: 'EXPLOSIVE',
+  odv: 'EXPLOSIVE',
+  vyd: 'CAPACITY',
+  vyb: 'MENTAL',
+  dis: 'TECHNICAL',
+  clu: 'MENTAL',
+  kon: 'MENTAL',
+};
+
+const GOALIE_FATIGUE_CATEGORY: Record<GoalieSubStatKey, FatigueCategory | 'CAPACITY'> = {
+  lap: 'TECHNICAL',
+  vyr: 'TECHNICAL',
+  bet: 'TECHNICAL',
+  uhl: 'TECHNICAL',
+  pres: 'EXPLOSIVE',
+  hlo: 'TECHNICAL',
+  tlu: 'TECHNICAL',
+  sme: 'TECHNICAL',
+  dru: 'EXPLOSIVE',
+  clo: 'MENTAL',
+  rte: 'TECHNICAL',
+  tlk: 'TECHNICAL',
+  uni: 'TECHNICAL',
+  hpk: 'TECHNICAL',
+  zak: 'EXPLOSIVE',
+  hul: 'TECHNICAL',
+  gclu: 'MENTAL',
+  odl: 'CAPACITY',
+};
 
 export function getClutchMultiplier(cluStat: number, isClutchMoment = false): number {
   if (!isClutchMoment) return 1.0;
@@ -718,13 +793,17 @@ export function getEffectiveSkaterSubAttributes(
   const abBoost = template.ability?.boost ?? 0;
 
   const rawClu = Math.min(99, base.clu + levelBonus + proBonus);
-  const mFatigue = getFatigueMultiplier(mods?.energy ?? 100);
   const mClutch = getClutchMultiplier(rawClu, mods?.isClutchMoment);
-  const mult = mFatigue * mClutch;
+  const applyEnergy = mods?.energy !== undefined;
 
   const calc = (key: SkaterSubStatKey): number => {
     const ab = boostedKeys?.has(key) ? abBoost : 0;
-    const val = (base[key] + flatBonus + ab) * mult;
+    const cat = SKATER_FATIGUE_CATEGORY[key];
+    const mFatigue =
+      applyEnergy && cat !== 'CAPACITY'
+        ? getCategoryFatigueMultiplier(mods!.energy, cat)
+        : 1.0;
+    const val = (base[key] + flatBonus + ab) * mFatigue * mClutch;
     return mods ? clampMatch(val) : clampBase(val);
   };
 
@@ -776,13 +855,17 @@ export function getEffectiveGoalieSubAttributes(
   const abBoost = template.ability?.boost ?? 0;
 
   const rawClu = Math.min(99, base.gclu + levelBonus + proBonus);
-  const mFatigue = getFatigueMultiplier(mods?.energy ?? 100);
   const mClutch = getClutchMultiplier(rawClu, mods?.isClutchMoment);
-  const mult = mFatigue * mClutch;
+  const applyEnergy = mods?.energy !== undefined;
 
   const calc = (key: GoalieSubStatKey): number => {
     const ab = boostedKeys?.has(key) ? abBoost : 0;
-    const val = (base[key] + flatBonus + ab) * mult;
+    const cat = GOALIE_FATIGUE_CATEGORY[key];
+    const mFatigue =
+      applyEnergy && cat !== 'CAPACITY'
+        ? getCategoryFatigueMultiplier(mods!.energy, cat)
+        : 1.0;
+    const val = (base[key] + flatBonus + ab) * mFatigue * mClutch;
     return mods ? clampMatch(val) : clampBase(val);
   };
 
@@ -806,4 +889,14 @@ export function getEffectiveGoalieSubAttributes(
     gclu: calc('gclu'),
     odl: calc('odl'),
   };
+}
+
+export function getPlayerStaminaRating(
+  template: PlayerTemplate,
+  instance?: Pick<OwnedCardInstance, 'level' | 'isPro'>
+): number {
+  if (template.position === 'G') {
+    return getEffectiveGoalieSubAttributes(template, instance).odl;
+  }
+  return getEffectiveSkaterSubAttributes(template, instance).vyd;
 }

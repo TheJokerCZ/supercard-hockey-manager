@@ -9,8 +9,6 @@ import {
 } from 'lucide-react';
 import {
   Division,
-  OwnedCardInstance,
-  PlayerTemplate,
   UserClubProfile,
   createEmptyCareerStats,
 } from '../../types/game';
@@ -20,7 +18,7 @@ import { CARD_SERIES_LIST } from '../../data/cardSeries';
 import { useDesignTheme } from '../../themes/ThemeContext';
 import { ALL_CREST_OPTIONS, ClubCrest } from '../club/ClubCrest';
 import { JERSEY_DESIGN_LIST, PlayerKitGraphic } from '../card/PlayerKitGraphic';
-import { CardDetailModal } from '../card/CardDetailModal';
+import { CardDetailModal, InspectableCardItem } from '../card/CardDetailModal';
 import { CLUB_PALETTES } from './OnboardingScreen';
 import { GoalHornPicker } from '../audio/GoalHornPicker';
 import { AudioSettingsPanel } from '../audio/AudioSettingsPanel';
@@ -50,10 +48,7 @@ export const ClubScreen: React.FC<ClubScreenProps> = ({
   const [leaderCat, setLeaderCat] = useState<LeaderCategory>('POINTS');
   const [activeDivision, setActiveDivision] = useState<Division>('Atlantic');
   const { activeHornId } = useAudioPreferences();
-  const [inspectCard, setInspectCard] = useState<{
-    template: PlayerTemplate;
-    instance: OwnedCardInstance;
-  } | null>(null);
+  const [inspectIndex, setInspectIndex] = useState<number | null>(null);
 
   const divisionClubs = useMemo(() => {
     return CLUBS.filter((c) => c.division === activeDivision)
@@ -132,6 +127,21 @@ export const ClubScreen: React.FC<ClubScreenProps> = ({
     () => rosterWithStats.reduce((sum, x) => sum + x.c.goals, 0),
     [rosterWithStats]
   );
+
+  const leaderInspectItems = useMemo<InspectableCardItem[]>(
+    () =>
+      leaderboardRows.map((row, idx) => ({
+        key: row.inst.instanceId,
+        template: row.tpl,
+        instance: row.inst,
+        contextLabel: `#${idx + 1} v tabulce klubu`,
+      })),
+    [leaderboardRows]
+  );
+  const inspectedLeader =
+    inspectIndex !== null && leaderInspectItems[inspectIndex]
+      ? leaderInspectItems[inspectIndex]
+      : null;
 
   return (
     <div className="px-4 py-3.5 space-y-3.5 pb-6">
@@ -272,7 +282,7 @@ export const ClubScreen: React.FC<ClubScreenProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/5">
-                  {leaderboardRows.map(({ inst, tpl, c }) => {
+                  {leaderboardRows.map(({ inst, tpl, c }, idx) => {
                     const pts = c.goals + c.assists;
                     const sPct = c.shots > 0 ? `${((c.goals / c.shots) * 100).toFixed(0)}%` : '—';
                     const foPct =
@@ -294,7 +304,7 @@ export const ClubScreen: React.FC<ClubScreenProps> = ({
                       <tr
                         key={inst.instanceId}
                         onClick={() => {
-                          setInspectCard({ template: tpl, instance: inst });
+                          setInspectIndex(idx);
                         }}
                         className="hover:bg-white/5 cursor-pointer transition"
                       >
@@ -736,11 +746,14 @@ export const ClubScreen: React.FC<ClubScreenProps> = ({
         </>
       )}
 
-      {inspectCard && (
+      {inspectedLeader && inspectIndex !== null && (
         <CardDetailModal
-          template={inspectCard.template}
-          instance={inspectCard.instance}
-          onClose={() => setInspectCard(null)}
+          template={inspectedLeader.template}
+          instance={inspectedLeader.instance}
+          items={leaderInspectItems}
+          currentIndex={inspectIndex}
+          onSelectIndex={setInspectIndex}
+          onClose={() => setInspectIndex(null)}
         />
       )}
     </div>

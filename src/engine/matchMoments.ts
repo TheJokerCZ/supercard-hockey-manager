@@ -422,6 +422,9 @@ export interface CardOptionEvaluation {
   spotlightCardBonus: number;
   tacticalBonus: number;
   finalUserScore: number;
+  playerStamina: number;
+  oppStamina: number;
+  fatigueDelta: number;
   opponentSlot: MatchRosterSlot;
   oppStat1Code: string;
   oppStat1Val: number;
@@ -737,12 +740,17 @@ export function evaluateKeyMomentCardOption(
   synergyBonus = 0,
   momentum = 0,
   lengthMode: MatchLengthMode = 'STANDARD',
-  tactics: MatchTacticsState = DEFAULT_MATCH_TACTICS
+  tactics: MatchTacticsState = DEFAULT_MATCH_TACTICS,
+  homeStaminaMap?: Record<string, number>,
+  awayStaminaMap?: Record<string, number>
 ): CardOptionEvaluation {
   const meta = KEY_MOMENT_SCENARIOS[moment.kind];
   const uLine = userTeam.lines[moment.userLineNumber - 1] ?? userTeam.lines[0];
   const aLine = aiTeam.lines[moment.aiLineNumber - 1] ?? aiTeam.lines[0];
   const oppSlot = pickOpponentActorForLeg(aiTeam, aLine, moment, leg);
+
+  const userEnergy = homeStaminaMap?.[`HOME:${userSlot.template.id}`] ?? uLine.energy;
+  const oppEnergy = awayStaminaMap?.[`AWAY:${oppSlot.template.id}`] ?? aLine.energy;
 
   const statCodes = leg === 2 && meta.slot2StatCodes ? meta.slot2StatCodes : meta.userStatCodes;
   const oppCodes = leg === 2 && meta.opp2StatCodes ? meta.opp2StatCodes : meta.oppStatCodes;
@@ -751,15 +759,25 @@ export function evaluateKeyMomentCardOption(
 
   let s1Val = userSlot.ovr;
   let s2Val = userSlot.ovr;
+  let freshS1Val = userSlot.ovr;
+  let freshS2Val = userSlot.ovr;
   let userSkEff: SkaterSubAttributes | null = null;
+  let userSkFresh: SkaterSubAttributes | null = null;
   if (userSlot.template.position === 'G') {
     const gEff: GoalieSubAttributes = getEffectiveGoalieSubAttributes(
       userSlot.template,
       userSlot.instance,
-      { assignedSlot: 'G', isClutchMoment: moment.isClutch }
+      { assignedSlot: 'G', energy: userEnergy, isClutchMoment: moment.isClutch }
+    );
+    const gFresh: GoalieSubAttributes = getEffectiveGoalieSubAttributes(
+      userSlot.template,
+      userSlot.instance,
+      { assignedSlot: 'G', energy: 100, isClutchMoment: moment.isClutch }
     );
     s1Val = Math.round(gEff[(uKeys[0] as GoalieSubStatKey) ?? 'pres'] ?? userSlot.ovr);
     s2Val = Math.round(gEff[(uKeys[1] as GoalieSubStatKey) ?? 'zak'] ?? userSlot.ovr);
+    freshS1Val = Math.round(gFresh[(uKeys[0] as GoalieSubStatKey) ?? 'pres'] ?? userSlot.ovr);
+    freshS2Val = Math.round(gFresh[(uKeys[1] as GoalieSubStatKey) ?? 'zak'] ?? userSlot.ovr);
   } else {
     const skEff: SkaterSubAttributes = getEffectiveSkaterSubAttributes(
       userSlot.template,
@@ -767,13 +785,26 @@ export function evaluateKeyMomentCardOption(
       {
         assignedSlot: userSlot.assignedSlot,
         chemistryBonus: userSlot.chemistryBonus,
-        energy: uLine.energy,
+        energy: userEnergy,
+        isClutchMoment: moment.isClutch,
+      }
+    );
+    const skFresh: SkaterSubAttributes = getEffectiveSkaterSubAttributes(
+      userSlot.template,
+      userSlot.instance,
+      {
+        assignedSlot: userSlot.assignedSlot,
+        chemistryBonus: userSlot.chemistryBonus,
+        energy: 100,
         isClutchMoment: moment.isClutch,
       }
     );
     userSkEff = skEff;
+    userSkFresh = skFresh;
     s1Val = Math.round(skEff[(uKeys[0] as SkaterSubStatKey) ?? 'zap'] ?? userSlot.ovr);
     s2Val = Math.round(skEff[(uKeys[1] as SkaterSubStatKey) ?? 'kli'] ?? userSlot.ovr);
+    freshS1Val = Math.round(skFresh[(uKeys[0] as SkaterSubStatKey) ?? 'zap'] ?? userSlot.ovr);
+    freshS2Val = Math.round(skFresh[(uKeys[1] as SkaterSubStatKey) ?? 'kli'] ?? userSlot.ovr);
   }
 
   let o1Val = oppSlot.ovr;
@@ -782,6 +813,7 @@ export function evaluateKeyMomentCardOption(
   if (oppSlot.template.position === 'G') {
     const gEff = getEffectiveGoalieSubAttributes(oppSlot.template, oppSlot.instance, {
       assignedSlot: 'G',
+      energy: oppEnergy,
       isClutchMoment: moment.isClutch,
     });
     oppGoalieEff = gEff;
@@ -791,7 +823,7 @@ export function evaluateKeyMomentCardOption(
     const skEff = getEffectiveSkaterSubAttributes(oppSlot.template, oppSlot.instance, {
       assignedSlot: oppSlot.assignedSlot,
       chemistryBonus: oppSlot.chemistryBonus,
-      energy: aLine.energy,
+      energy: oppEnergy,
       isClutchMoment: moment.isClutch,
     });
     o1Val = Math.round(skEff[(oKeys[0] as SkaterSubStatKey) ?? 'nap'] ?? oppSlot.ovr);
@@ -799,12 +831,14 @@ export function evaluateKeyMomentCardOption(
   }
 
   let baseScore = Math.round(s1Val * 0.58 + s2Val * 0.42);
+  let freshBaseScore = Math.round(freshS1Val * 0.58 + freshS2Val * 0.42);
   let opponentScore = Math.round(o1Val * 0.58 + o2Val * 0.42);
 
   if (
     leg === 1 &&
     (moment.kind === 'BREAKAWAY' || moment.kind === 'PENALTY_SHOT_LIVE') &&
     userSkEff &&
+    userSkFresh &&
     oppGoalieEff
   ) {
     const oneOnZero = computeOneOnZeroScores(
@@ -812,9 +846,17 @@ export function evaluateKeyMomentCardOption(
       oppGoalieEff,
       moment.kind === 'BREAKAWAY'
     );
+    const oneOnZeroFresh = computeOneOnZeroScores(
+      userSkFresh,
+      oppGoalieEff,
+      moment.kind === 'BREAKAWAY'
+    );
     baseScore = oneOnZero.sVal;
+    freshBaseScore = oneOnZeroFresh.sVal;
     opponentScore = oneOnZero.gVal;
   }
+
+  const fatigueDelta = baseScore - freshBaseScore;
 
   let abilityBoost = 0;
   let abilityName: string | undefined;
@@ -859,6 +901,9 @@ export function evaluateKeyMomentCardOption(
     spotlightCardBonus,
     tacticalBonus,
     finalUserScore,
+    playerStamina: Math.round(userEnergy),
+    oppStamina: Math.round(oppEnergy),
+    fatigueDelta,
     opponentSlot: oppSlot,
     oppStat1Code: oppCodes[0],
     oppStat1Val: o1Val,
@@ -878,7 +923,9 @@ export function evaluateDualCardMoment(
   useBoost: boolean,
   momentum = 0,
   lengthMode: MatchLengthMode = 'STANDARD',
-  tactics: MatchTacticsState = DEFAULT_MATCH_TACTICS
+  tactics: MatchTacticsState = DEFAULT_MATCH_TACTICS,
+  homeStaminaMap?: Record<string, number>,
+  awayStaminaMap?: Record<string, number>
 ): DualCardOptionEvaluation {
   const syn = computePairComboSynergy(slot1, slot2);
   const halfSyn = Math.ceil(syn.bonus / 2);
@@ -892,7 +939,9 @@ export function evaluateDualCardMoment(
     halfSyn,
     momentum,
     lengthMode,
-    tactics
+    tactics,
+    homeStaminaMap,
+    awayStaminaMap
   );
   const leg2 = evaluateKeyMomentCardOption(
     slot2,
@@ -904,7 +953,9 @@ export function evaluateDualCardMoment(
     syn.bonus - halfSyn,
     momentum,
     lengthMode,
-    tactics
+    tactics,
+    homeStaminaMap,
+    awayStaminaMap
   );
   const p1 = leg1.winProbabilityPct / 100;
   const p2 = leg2.winProbabilityPct / 100;
@@ -924,7 +975,9 @@ export function pickDefaultAiControlledUserSlot(
   aiTeam: MatchTeamSetup,
   moment: ScheduledKeyMoment,
   leg: 1 | 2 = 1,
-  excludeId?: string
+  excludeId?: string,
+  homeStaminaMap?: Record<string, number>,
+  awayStaminaMap?: Record<string, number>
 ): MatchRosterSlot {
   const candidates = getEligibleUserSlotsForMoment(userTeam, moment, leg).filter(
     (s) => s.template.id !== excludeId
@@ -936,7 +989,20 @@ export function pickDefaultAiControlledUserSlot(
   let best = pool[0];
   let bestVal = -999;
   for (const c of pool) {
-    const ev = evaluateKeyMomentCardOption(c, userTeam, aiTeam, moment, false, leg);
+    const ev = evaluateKeyMomentCardOption(
+      c,
+      userTeam,
+      aiTeam,
+      moment,
+      false,
+      leg,
+      0,
+      0,
+      'STANDARD',
+      DEFAULT_MATCH_TACTICS,
+      homeStaminaMap,
+      awayStaminaMap
+    );
     const slotPref = rec.includes(c.assignedSlot) ? 3 : 0;
     if (ev.finalUserScore + slotPref > bestVal) {
       bestVal = ev.finalUserScore + slotPref;
@@ -963,6 +1029,10 @@ export class LiveMatchController {
   public homeTimeoutLeft = true;
   public awayTimeoutLeft = true;
   public refereeStrictness: number;
+  public playerStamina: Record<string, number> = {};
+  private consecutiveIceSec: Record<string, number> = {};
+  private homeUnitTickIndex = 0;
+  private awayUnitTickIndex = 0;
   private commercialBreaksUsed = [0, 0, 0];
   private eventCounter = 1;
   private penCounter = 1;
@@ -977,6 +1047,7 @@ export class LiveMatchController {
     lengthMode: MatchLengthMode = 'STANDARD'
   ) {
     this.lengthMode = lengthMode;
+    this.tactics = { ...DEFAULT_MATCH_TACTICS, ...(homeSetup.defaultTactics ?? {}) };
     this.homeTeam = {
       ...homeSetup,
       isGoaliePulled: false,
@@ -1000,13 +1071,21 @@ export class LiveMatchController {
     ] as const) {
       this.ensureStatLine(team.starterGoalie, side);
       this.ensureStatLine(team.backupGoalie, side);
+      this.initStamina(side, team.starterGoalie);
+      this.initStamina(side, team.backupGoalie);
       for (const l of team.lines) {
         this.ensureStatLine(l.lw, side);
         this.ensureStatLine(l.c, side);
         this.ensureStatLine(l.rw, side);
         this.ensureStatLine(l.ld, side);
         this.ensureStatLine(l.rd, side);
+        this.initStamina(side, l.lw);
+        this.initStamina(side, l.c);
+        this.initStamina(side, l.rw);
+        this.initStamina(side, l.ld);
+        this.initStamina(side, l.rd);
       }
+      this.syncLineEnergies(side);
     }
 
     const env = rollMatchEnvironment();
@@ -1037,9 +1116,50 @@ export class LiveMatchController {
     this.tactics = { ...this.tactics, ...patch };
   }
 
+  private initStamina(side: 'HOME' | 'AWAY', slot: MatchRosterSlot) {
+    const key = `${side}:${slot.template.id}`;
+    if (this.playerStamina[key] === undefined) {
+      const start = slot.isShaken ? 88 : 100;
+      this.playerStamina[key] = start;
+      this.consecutiveIceSec[key] = 0;
+      const st = this.playerStats[key];
+      if (st) {
+        st.stamina = start;
+        st.minStamina = start;
+      }
+    }
+  }
+
+  public getPlayerStamina(side: 'HOME' | 'AWAY', slot: MatchRosterSlot): number {
+    return Math.round(this.playerStamina[`${side}:${slot.template.id}`] ?? 100);
+  }
+
+  private adjustPlayerStamina(side: 'HOME' | 'AWAY', slot: MatchRosterSlot, delta: number) {
+    const key = `${side}:${slot.template.id}`;
+    const curr = this.playerStamina[key] ?? 100;
+    const next = Math.max(12, Math.min(100, curr + delta));
+    this.playerStamina[key] = next;
+    const st = this.ensureStatLine(slot, side);
+    st.stamina = Math.round(next);
+    st.minStamina = Math.min(st.minStamina, Math.round(next));
+  }
+
+  private syncLineEnergies(side: 'HOME' | 'AWAY') {
+    const team = side === 'HOME' ? this.homeTeam : this.awayTeam;
+    for (const l of team.lines) {
+      const skaters = [l.lw, l.c, l.rw, ...(l.lineNumber <= 3 ? [l.ld, l.rd] : [])];
+      const sum = skaters.reduce(
+        (acc, sk) => acc + (this.playerStamina[`${side}:${sk.template.id}`] ?? 100),
+        0
+      );
+      l.energy = Math.round(sum / Math.max(1, skaters.length));
+    }
+  }
+
   public ensureStatLine(slot: MatchRosterSlot, side: 'HOME' | 'AWAY'): PlayerMatchStatLine {
     const key = `${side}:${slot.template.id}`;
     if (!this.playerStats[key]) {
+      const startSta = slot.isShaken ? 88 : 100;
       this.playerStats[key] = {
         playerId: slot.template.id,
         instanceId: slot.instanceId,
@@ -1062,6 +1182,10 @@ export class LiveMatchController {
         faceoffsWon: 0,
         faceoffsTaken: 0,
         toiSec: 0,
+        ppToiSec: 0,
+        pkToiSec: 0,
+        stamina: startSta,
+        minStamina: startSta,
         shifts: 0,
         duelsWon: 0,
         duelsPlayed: 0,
@@ -1142,9 +1266,17 @@ export class LiveMatchController {
     else this.awayTimeoutLeft = false;
 
     const team = side === 'HOME' ? this.homeTeam : this.awayTeam;
+    const seen = new Set<string>();
     for (const l of team.lines) {
-      l.energy = Math.min(100, l.energy + 30);
+      for (const sk of [l.lw, l.c, l.rw, l.ld, l.rd]) {
+        if (seen.has(sk.template.id)) continue;
+        seen.add(sk.template.id);
+        this.adjustPlayerStamina(side, sk, 28);
+        this.consecutiveIceSec[`${side}:${sk.template.id}`] = 0;
+      }
     }
+    this.adjustPlayerStamina(side, team.goalie, 18);
+    this.syncLineEnergies(side);
     this.icingLock[side] = false;
     this.shiftMomentum(side === 'HOME' ? 22 : -22);
 
@@ -1249,15 +1381,38 @@ export class LiveMatchController {
     const counts = this.getSkaterCounts(isOT);
     const isClutch = isOT || (period === 3 && clockSec >= 980);
 
-    // Line selection weighted by tactics & ice time realism
+    // Line selection weighted by tactics.rotation & ice time realism
     const lineRoll = Math.random();
+    const rot = this.tactics.rotation;
     const userLineNumber: 1 | 2 | 3 | 4 =
       isClutch || counts.homeHasPP
-        ? lineRoll < 0.56
+        ? rot === 'FOUR_LINES_FRESH'
+          ? lineRoll < 0.44
+            ? 1
+            : lineRoll < 0.78
+            ? 2
+            : 3
+          : lineRoll < 0.56
           ? 1
           : lineRoll < 0.9
           ? 2
           : 3
+        : rot === 'STARS_HEAVY'
+        ? lineRoll < 0.46
+          ? 1
+          : lineRoll < 0.8
+          ? 2
+          : lineRoll < 0.93
+          ? 3
+          : 4
+        : rot === 'FOUR_LINES_FRESH'
+        ? lineRoll < 0.28
+          ? 1
+          : lineRoll < 0.54
+          ? 2
+          : lineRoll < 0.78
+          ? 3
+          : 4
         : lineRoll < 0.36
         ? 1
         : lineRoll < 0.67
@@ -1380,43 +1535,170 @@ export class LiveMatchController {
       });
     }
 
-    // Pick lines (respect icingLock!)
-    const hLineIdx = this.icingLock.HOME ? 0 : (Math.floor(clockSec / 90) + period - 1) % 4;
-    const aLineIdx = this.icingLock.AWAY ? 0 : (Math.floor(clockSec / 95) + period) % 4;
-    const hLine = this.homeTeam.lines[hLineIdx] ?? this.homeTeam.lines[0];
-    const aLine = this.awayTeam.lines[aLineIdx] ?? this.awayTeam.lines[0];
+    const counts = this.getSkaterCounts(isOT);
 
-    // 2. Track TOI, Shifts, Goalie Sec & Energy drain/recovery
-    const drainMult =
-      (this.tactics.risk === 'HIGH_PRESSURE' ? 1.18 : this.tactics.risk === 'CAUTIOUS' ? 0.88 : 1) *
-      (this.tactics.physical === 'HEAVY_HITS' ? 1.1 : 1);
-
-    const updateTeamEnergyAndToi = (team: MatchTeamSetup, lineNum: number, side: 'HOME' | 'AWAY') => {
-      for (const l of team.lines) {
-        const skaters = [l.lw, l.c, l.rw, ...(l.lineNumber <= 3 ? [l.ld, l.rd] : [])];
-        if (l.lineNumber === lineNum) {
-          const avgVyd =
-            (getEffectiveSkaterSubAttributes(l.lw.template, l.lw.instance).vyd +
-              getEffectiveSkaterSubAttributes(l.c.template, l.c.instance).vyd +
-              getEffectiveSkaterSubAttributes(l.rw.template, l.rw.instance).vyd) /
-            3;
-          const drain = elapsedDeltaSec * 0.14 * (1.28 - 0.45 * ((avgVyd - 50) / 49)) * (side === 'HOME' ? drainMult : 1);
-          l.energy = Math.max(26, l.energy - drain);
-          for (const sk of skaters) {
-            const st = this.ensureStatLine(sk, side);
-            st.toiSec += elapsedDeltaSec;
-            st.shifts += Math.random() < 0.55 ? 1 : 0;
-          }
-        } else {
-          l.energy = Math.min(100, l.energy + elapsedDeltaSec * 0.085);
+    // Choose active line/unit respecting icingLock, PP/PK special teams & rotation tactics!
+    const pickEvenStrengthLine = (team: MatchTeamSetup, side: 'HOME' | 'AWAY'): MatchLineUnit => {
+      if (this.icingLock[side]) return team.lines[0];
+      const tickIdx = side === 'HOME' ? this.homeUnitTickIndex++ : this.awayUnitTickIndex++;
+      if (side === 'HOME') {
+        if (this.tactics.rotation === 'STARS_HEAVY') {
+          const seq = [0, 1, 0, 1, 2, 0, 1, 3];
+          return team.lines[seq[tickIdx % seq.length]];
+        }
+        if (this.tactics.rotation === 'FOUR_LINES_FRESH') {
+          return team.lines[tickIdx % 4];
         }
       }
-      if (!team.isGoaliePulled) {
-        this.ensureStatLine(team.goalie, side).goalieSec += elapsedDeltaSec;
-      }
+      const seq = [0, 1, 2, 0, 1, 3, 2, 0, 1];
+      return team.lines[seq[tickIdx % seq.length]];
     };
-    updateTeamEnergyAndToi(this.homeTeam, hLine.lineNumber, 'HOME');
-    updateTeamEnergyAndToi(this.awayTeam, aLine.lineNumber, 'AWAY');
+
+    const hLine = pickEvenStrengthLine(this.homeTeam, 'HOME');
+    const aLine = pickEvenStrengthLine(this.awayTeam, 'AWAY');
+
+    // Resolve actual skaters on ice (PP/PK/OT/5v5) so PK defenders drain WAY more than PP attackers!
+    const collectRosterSkaters = (team: MatchTeamSetup): MatchRosterSlot[] => {
+      const map = new Map<string, MatchRosterSlot>();
+      for (const l of team.lines) {
+        for (const sk of [l.lw, l.c, l.rw, l.ld, l.rd]) {
+          if (!map.has(sk.template.id)) map.set(sk.template.id, sk);
+        }
+      }
+      for (const unit of [...team.ppUnits, ...team.pkUnits, ...team.otUnits]) {
+        for (const sk of unit) {
+          if (!map.has(sk.template.id)) map.set(sk.template.id, sk);
+        }
+      }
+      return [...map.values()];
+    };
+
+    const pickSpecialTeamUnit = (
+      units: MatchRosterSlot[][],
+      side: 'HOME' | 'AWAY',
+      maxCount: number
+    ): MatchRosterSlot[] => {
+      const u0 = units[0] ?? [];
+      const u1 = units[1] ?? u0;
+      const avgSta = (u: MatchRosterSlot[]) =>
+        u.length === 0
+          ? 100
+          : u.reduce((s, sk) => s + (this.playerStamina[`${side}:${sk.template.id}`] ?? 100), 0) /
+            u.length;
+      // Keep tired PK1 on ice when iced; otherwise swap to fresher unit when avg stamina < 56%
+      const useSecond =
+        !this.icingLock[side] && u1.length > 0 && avgSta(u0) < 56 && avgSta(u1) > avgSta(u0) + 6;
+      const chosen = useSecond ? u1 : u0;
+      return chosen.slice(0, maxCount);
+    };
+
+    const getSituationForSide = (side: 'HOME' | 'AWAY') => {
+      const mySk = side === 'HOME' ? counts.homeSkaters : counts.awaySkaters;
+      const oppSk = side === 'HOME' ? counts.awaySkaters : counts.homeSkaters;
+      const myPulled = side === 'HOME' ? this.homeTeam.isGoaliePulled : this.awayTeam.isGoaliePulled;
+      const oppPulled = side === 'HOME' ? this.awayTeam.isGoaliePulled : this.homeTeam.isGoaliePulled;
+      const isPP = mySk > oppSk && !myPulled;
+      const isPK = mySk < oppSk && !oppPulled;
+      const is3v5 = isPK && mySk <= 3 && !isOT;
+      const isDefending6v5 = oppPulled && !isPK;
+      const isAttacking6v5 = myPulled;
+      return { mySk, oppSk, isPP, isPK, is3v5, isDefending6v5, isAttacking6v5 };
+    };
+
+    // 2. Track Individual Player Stamina, Consecutive Shift Time, TOI, PP/PK TOI & Goalie Stamina
+    const homeTacticsDrainMult =
+      (this.tactics.risk === 'HIGH_PRESSURE' ? 1.18 : this.tactics.risk === 'CAUTIOUS' ? 0.88 : 1.0) *
+      (this.tactics.physical === 'HEAVY_HITS' ? 1.12 : this.tactics.physical === 'DISCIPLINED' ? 0.94 : 1.0);
+
+    const updateTeamStaminaAndToi = (
+      team: MatchTeamSetup,
+      evenLine: MatchLineUnit,
+      side: 'HOME' | 'AWAY'
+    ): { onIce: MatchRosterSlot[]; avgSta: number; isPK: boolean } => {
+      const sit = getSituationForSide(side);
+      const onIce = sit.isPP
+        ? pickSpecialTeamUnit(team.ppUnits, side, Math.min(5, sit.mySk))
+        : sit.isPK
+        ? pickSpecialTeamUnit(team.pkUnits, side, sit.is3v5 ? 3 : 4)
+        : isOT
+        ? pickSpecialTeamUnit(team.otUnits, side, 3)
+        : [evenLine.lw, evenLine.c, evenLine.rw, evenLine.ld, evenLine.rd];
+
+      const onIceIds = new Set(onIce.map((sk) => sk.template.id));
+      const situationMult = sit.is3v5
+        ? 2.15
+        : sit.isPK
+        ? 1.78
+        : sit.isDefending6v5
+        ? 1.6
+        : isOT
+        ? 1.35
+        : sit.isAttacking6v5
+        ? 1.22
+        : sit.isPP
+        ? 0.76
+        : 1.06;
+
+      const tacMult = side === 'HOME' ? homeTacticsDrainMult : 1.0;
+
+      for (const sk of collectRosterSkaters(team)) {
+        const key = `${side}:${sk.template.id}`;
+        const st = this.ensureStatLine(sk, side);
+        const vyd = getEffectiveSkaterSubAttributes(sk.template, sk.instance).vyd;
+        const vydNorm = Math.max(0, Math.min(1, (vyd - 50) / 49));
+        const curr = this.playerStamina[key] ?? 100;
+
+        if (onIceIds.has(sk.template.id)) {
+          const prevConsec = this.consecutiveIceSec[key] ?? 0;
+          const nextConsec = prevConsec + elapsedDeltaSec;
+          this.consecutiveIceSec[key] = nextConsec;
+          const shiftDurationMult =
+            nextConsec > 80 ? 1.68 : nextConsec > 42 ? 1.34 : 1.0;
+          const vydFactor = 1.48 - 0.84 * vydNorm;
+          const drain =
+            elapsedDeltaSec * 0.165 * vydFactor * situationMult * shiftDurationMult * tacMult;
+          const nextSta = Math.max(12, Math.min(100, curr - drain));
+          this.playerStamina[key] = nextSta;
+          st.stamina = Math.round(nextSta);
+          st.minStamina = Math.min(st.minStamina, Math.round(nextSta));
+          st.toiSec += elapsedDeltaSec;
+          if (sit.isPP) st.ppToiSec += elapsedDeltaSec;
+          if (sit.isPK) st.pkToiSec += elapsedDeltaSec;
+          st.shifts += prevConsec === 0 ? 1 : 0;
+        } else {
+          this.consecutiveIceSec[key] = 0;
+          const wearCap = Math.max(75, 100 - (st.toiSec / 60) * (1.05 - 0.45 * vydNorm));
+          const recover = elapsedDeltaSec * 0.135 * (0.8 + 0.42 * vydNorm);
+          const nextSta = curr < wearCap ? Math.min(wearCap, curr + recover) : curr;
+          this.playerStamina[key] = nextSta;
+          st.stamina = Math.round(nextSta);
+        }
+      }
+
+      if (!team.isGoaliePulled) {
+        const gKey = `${side}:${team.goalie.template.id}`;
+        const gSt = this.ensureStatLine(team.goalie, side);
+        gSt.goalieSec += elapsedDeltaSec;
+        const gOdl = getEffectiveGoalieSubAttributes(team.goalie.template, team.goalie.instance).odl;
+        const gOdlFactor = 1.3 - 0.55 * Math.max(0, Math.min(1, (gOdl - 50) / 49));
+        const gDrain = elapsedDeltaSec * (sit.isPK ? 0.045 : 0.015) * gOdlFactor;
+        const gNext = Math.max(35, (this.playerStamina[gKey] ?? 100) - gDrain);
+        this.playerStamina[gKey] = gNext;
+        gSt.stamina = Math.round(gNext);
+        gSt.minStamina = Math.min(gSt.minStamina, Math.round(gNext));
+      }
+
+      this.syncLineEnergies(side);
+      const avgSta =
+        onIce.length === 0
+          ? 100
+          : onIce.reduce((s, sk) => s + (this.playerStamina[`${side}:${sk.template.id}`] ?? 100), 0) /
+            onIce.length;
+      return { onIce, avgSta, isPK: sit.isPK };
+    };
+
+    const hIceState = updateTeamStaminaAndToi(this.homeTeam, hLine, 'HOME');
+    const aIceState = updateTeamStaminaAndToi(this.awayTeam, aLine, 'AWAY');
 
     // Clear icingLock after this shift
     this.icingLock.HOME = false;
@@ -1432,8 +1714,15 @@ export class LiveMatchController {
       Math.random() < 0.35
     ) {
       this.commercialBreaksUsed[pIdx] += 1;
-      for (const l of [...this.homeTeam.lines, ...this.awayTeam.lines]) {
-        l.energy = Math.min(100, l.energy + 10);
+      for (const [side, team] of [
+        ['HOME', this.homeTeam],
+        ['AWAY', this.awayTeam],
+      ] as const) {
+        for (const sk of collectRosterSkaters(team)) {
+          this.adjustPlayerStamina(side, sk, 9);
+          this.consecutiveIceSec[`${side}:${sk.template.id}`] = 0;
+        }
+        this.syncLineEnergies(side);
       }
       const txt = formatStoppageText('COMMERCIAL', this.homeTeam.name);
       this.pushEvent({
@@ -1448,17 +1737,17 @@ export class LiveMatchController {
       });
       return {
         zone: 'NEU',
-        tickerText: 'Komerční přestávka — týmy doplňují energii před vhazováním.',
+        tickerText: 'Komerční přestávka — týmy doplňují Staminu před vhazováním.',
         activeLineNum: hLine.lineNumber,
       };
     }
 
-    // 4. Faceoff (real VHA + SÍL + L/R hand!)
+    // 4. Faceoff (real VHA + SÍL + individual Stamina!)
     const hC = getEffectiveSkaterSubAttributes(hLine.c.template, hLine.c.instance, {
-      energy: hLine.energy,
+      energy: this.getPlayerStamina('HOME', hLine.c),
     });
     const aC = getEffectiveSkaterSubAttributes(aLine.c.template, aLine.c.instance, {
-      energy: aLine.energy,
+      energy: this.getPlayerStamina('AWAY', aLine.c),
     });
     const fo = resolveLogisticDuel(
       0.85 * hC.vha + 0.15 * hC.sil + 1.5,
@@ -1483,32 +1772,49 @@ export class LiveMatchController {
       this.shiftMomentum(-2);
     }
 
-    const counts = this.getSkaterCounts(isOT);
     const roll = Math.random();
 
-    // 5. Real Penalties (minor, double-minor, fight, bench minor, coincidental 4v4, rare 5m+DKU)
+    // 5. Real Penalties (tired defenders commit noticeably more tripping/hooking fouls!)
     const homeFoulsMult =
       this.refereeStrictness *
       (this.tactics.physical === 'HEAVY_HITS'
         ? 1.48
         : this.tactics.physical === 'DISCIPLINED'
         ? 0.58
-        : 1.0);
-    if (!isOT && this.activePenalties.length < 3 && roll < 0.085 * this.refereeStrictness) {
+        : 1.0) *
+      (hIceState.avgSta < 52 ? 1.18 : 1.0);
+    const awayFoulsMult = aIceState.avgSta < 52 ? 1.18 : 1.0;
+    const fatiguePenaltyBoost =
+      hIceState.avgSta < 52 || aIceState.avgSta < 52 ? 1.18 : 1.0;
+    if (
+      !isOT &&
+      this.activePenalties.length < 3 &&
+      roll < 0.085 * this.refereeStrictness * fatiguePenaltyBoost
+    ) {
       const offendingSide: 'HOME' | 'AWAY' =
-        Math.random() < homeFoulsMult / (homeFoulsMult + 1.0) ? 'HOME' : 'AWAY';
+        Math.random() < homeFoulsMult / (homeFoulsMult + awayFoulsMult) ? 'HOME' : 'AWAY';
       const offTeam = offendingSide === 'HOME' ? this.homeTeam : this.awayTeam;
       const oppTeam = offendingSide === 'HOME' ? this.awayTeam : this.homeTeam;
       const offLine = offendingSide === 'HOME' ? hLine : aLine;
       const oppLine = offendingSide === 'HOME' ? aLine : hLine;
+      const offIce = offendingSide === 'HOME' ? hIceState.onIce : aIceState.onIce;
       const offStats = offendingSide === 'HOME' ? this.homeStats : this.awayStats;
       const oppStats = offendingSide === 'HOME' ? this.awayStats : this.homeStats;
 
-      const candidates = [offLine.lw, offLine.c, offLine.rw, offLine.ld, offLine.rd];
-      // Lower DIS players take more penalties!
+      const candidates =
+        offIce.length > 0 ? offIce : [offLine.lw, offLine.c, offLine.rw, offLine.ld, offLine.rd];
+      // Lower DIS + higher fatigue (lower Stamina) increases foul chance!
       const offender = candidates.reduce((worst, cur) => {
-        const wD = getEffectiveSkaterSubAttributes(worst.template, worst.instance).dis - Math.random() * 14;
-        const cD = getEffectiveSkaterSubAttributes(cur.template, cur.instance).dis - Math.random() * 14;
+        const wSta = this.getPlayerStamina(offendingSide, worst);
+        const cSta = this.getPlayerStamina(offendingSide, cur);
+        const wD =
+          getEffectiveSkaterSubAttributes(worst.template, worst.instance).dis -
+          (100 - wSta) * 0.28 -
+          Math.random() * 14;
+        const cD =
+          getEffectiveSkaterSubAttributes(cur.template, cur.instance).dis -
+          (100 - cSta) * 0.28 -
+          Math.random() * 14;
         return cD < wD ? cur : worst;
       }, candidates[0]);
 
@@ -1796,10 +2102,10 @@ export class LiveMatchController {
     if (roll < 0.56 + shotBoost) {
       // Shot attempt -> Block / Wide / Rare Post / Saved SOG (NEVER a goal!)
       const shSub = getEffectiveSkaterSubAttributes(shooter.template, shooter.instance, {
-        energy: attLine.energy,
+        energy: this.getPlayerStamina(attSide, shooter),
       });
       const defSub = getEffectiveSkaterSubAttributes(defender.template, defender.instance, {
-        energy: defLine.energy,
+        energy: this.getPlayerStamina(defSide, defender),
       });
       const outcomeRoll = Math.random();
 
@@ -1807,6 +2113,8 @@ export class LiveMatchController {
         defStats.blockedShots += 1;
         defStats.periodBlocks[pIdx] += 1;
         this.ensureStatLine(defender, defSide).blocks += 1;
+        this.adjustPlayerStamina(defSide, defender, -3.2);
+        this.syncLineEnergies(defSide);
         if (Math.random() < 0.25) {
           this.pushEvent({
             period,
@@ -1874,6 +2182,7 @@ export class LiveMatchController {
       const gSt = this.ensureStatLine(defTeam.goalie, defSide);
       gSt.shotsAgainst += 1;
       gSt.saves += 1;
+      this.adjustPlayerStamina(defSide, defTeam.goalie, -0.7);
       const txt = formatShotSaveText(
         shooter.template.lastName,
         defTeam.goalie.template.lastName,
@@ -1910,12 +2219,20 @@ export class LiveMatchController {
       defStats.hits += 1;
       defStats.periodHits[pIdx] += 1;
       this.ensureStatLine(defender, defSide).hits += 1;
-      // Heavy hits wear down opponent line energy!
-      attLine.energy = Math.max(24, attLine.energy - (this.tactics.physical === 'HEAVY_HITS' && defSide === 'HOME' ? 4.2 : 2.2));
+      // Heavy hits wear down victim's individual Stamina!
+      const hitDrain =
+        this.tactics.physical === 'HEAVY_HITS' && defSide === 'HOME' ? -6.2 : -3.8;
+      this.adjustPlayerStamina(attSide, shooter, hitDrain);
+      this.adjustPlayerStamina(defSide, defender, -1.5);
+      this.syncLineEnergies(attSide);
+      this.syncLineEnergies(defSide);
       this.shiftMomentum(defSide === 'HOME' ? 3 : -3);
 
-      // Rare injury knock from heavy physicality!
-      const injProb = this.tactics.physical === 'HEAVY_HITS' ? 0.012 : 0.005;
+      // Rare injury knock from heavy physicality (much higher when fatigued < 45%!)
+      const victimSta = this.getPlayerStamina(attSide, shooter);
+      const injProb =
+        (this.tactics.physical === 'HEAVY_HITS' ? 0.012 : 0.005) *
+        (victimSta < 45 ? 1.65 : 1.0);
       if (Math.random() < injProb) {
         const victim = shooter;
         const vSt = this.ensureStatLine(victim, attSide);
@@ -2042,7 +2359,9 @@ export class LiveMatchController {
         usePrimaryBoost || useSecondaryBoost,
         this.momentum,
         this.lengthMode,
-        this.tactics
+        this.tactics,
+        this.playerStamina,
+        this.playerStamina
       );
       evalResult = dual.leg1;
       secondaryEvalResult = dual.leg2;
@@ -2083,7 +2402,9 @@ export class LiveMatchController {
         0,
         this.momentum,
         this.lengthMode,
-        this.tactics
+        this.tactics,
+        this.playerStamina,
+        this.playerStamina
       );
       userWonDuel = Math.random() * 100 < evalResult.winProbabilityPct;
       if (!userWonDuel && meta.context === 'USER_ATTACK') {
@@ -2361,6 +2682,23 @@ export class LiveMatchController {
       }
     }
 
+    // Effort burst Stamina drain for participating key-moment actors
+    const actorBurstDrain = moment.isShortHanded
+      ? -5.5
+      : moment.isPowerPlay
+      ? -2.5
+      : meta.context === 'USER_DEFENSE' || moment.kind === 'BREAKAWAY'
+      ? -5.0
+      : -3.5;
+    this.adjustPlayerStamina('HOME', primarySlot, actorBurstDrain);
+    if (secondarySlot) this.adjustPlayerStamina('HOME', secondarySlot, actorBurstDrain);
+    this.adjustPlayerStamina('AWAY', evalResult.opponentSlot, -3.5);
+    if (secondaryEvalResult) {
+      this.adjustPlayerStamina('AWAY', secondaryEvalResult.opponentSlot, -3.5);
+    }
+    this.syncLineEnergies('HOME');
+    this.syncLineEnergies('AWAY');
+
     return {
       moment,
       usedCardToken: usePrimaryBoost,
@@ -2383,8 +2721,29 @@ export class LiveMatchController {
   }
 
   public recordPeriodEnd(period: 1 | 2 | 3) {
-    for (const l of this.homeTeam.lines) l.energy = Math.min(100, l.energy + 22);
-    for (const l of this.awayTeam.lines) l.energy = Math.min(100, l.energy + 22);
+    for (const [side, team] of [
+      ['HOME', this.homeTeam],
+      ['AWAY', this.awayTeam],
+    ] as const) {
+      const seen = new Set<string>();
+      for (const l of team.lines) {
+        for (const sk of [l.lw, l.c, l.rw, l.ld, l.rd]) {
+          if (seen.has(sk.template.id)) continue;
+          seen.add(sk.template.id);
+          const key = `${side}:${sk.template.id}`;
+          const st = this.ensureStatLine(sk, side);
+          const vyd = getEffectiveSkaterSubAttributes(sk.template, sk.instance).vyd;
+          const vydNorm = Math.max(0, Math.min(1, (vyd - 50) / 49));
+          const wearCap = Math.min(100, Math.max(75, 100 - (st.toiSec / 60) * (1.05 - 0.45 * vydNorm)) + 8);
+          const next = Math.min(wearCap, (this.playerStamina[key] ?? 100) + 24);
+          this.playerStamina[key] = next;
+          st.stamina = Math.round(next);
+          this.consecutiveIceSec[key] = 0;
+        }
+      }
+      this.adjustPlayerStamina(side, team.goalie, 18);
+      this.syncLineEnergies(side);
+    }
     this.icingLock.HOME = false;
     this.icingLock.AWAY = false;
 
@@ -2596,7 +2955,15 @@ export function runUnifiedAutoSimulation(
       ctrl.simulateBackgroundTick(period, sec, 36);
       while (mIdx < momentTimes.length && momentTimes[mIdx] <= sec) {
         const m = ctrl.createDynamicMomentAt(period, momentTimes[mIdx]);
-        const s1 = pickDefaultAiControlledUserSlot(ctrl.homeTeam, ctrl.awayTeam, m, 1);
+        const s1 = pickDefaultAiControlledUserSlot(
+          ctrl.homeTeam,
+          ctrl.awayTeam,
+          m,
+          1,
+          undefined,
+          ctrl.playerStamina,
+          ctrl.playerStamina
+        );
         const s2 =
           KEY_MOMENT_SCENARIOS[m.kind].cardCount === 2
             ? pickDefaultAiControlledUserSlot(
@@ -2604,7 +2971,9 @@ export function runUnifiedAutoSimulation(
                 ctrl.awayTeam,
                 m,
                 2,
-                s1.template.id
+                s1.template.id,
+                ctrl.playerStamina,
+                ctrl.playerStamina
               )
             : undefined;
         const useBoost = boostLeft > 0;
@@ -2636,10 +3005,26 @@ export function runUnifiedAutoSimulation(
     for (const otSec of otTimes) {
       ctrl.simulateBackgroundTick(4, otSec, 30);
       const m = ctrl.createDynamicMomentAt(4, otSec);
-      const s1 = pickDefaultAiControlledUserSlot(ctrl.homeTeam, ctrl.awayTeam, m, 1);
+      const s1 = pickDefaultAiControlledUserSlot(
+        ctrl.homeTeam,
+        ctrl.awayTeam,
+        m,
+        1,
+        undefined,
+        ctrl.playerStamina,
+        ctrl.playerStamina
+      );
       const s2 =
         KEY_MOMENT_SCENARIOS[m.kind].cardCount === 2
-          ? pickDefaultAiControlledUserSlot(ctrl.homeTeam, ctrl.awayTeam, m, 2, s1.template.id)
+          ? pickDefaultAiControlledUserSlot(
+              ctrl.homeTeam,
+              ctrl.awayTeam,
+              m,
+              2,
+              s1.template.id,
+              ctrl.playerStamina,
+              ctrl.playerStamina
+            )
           : undefined;
       const useBoost = boostLeft > 0;
       if (useBoost) boostLeft -= 1;

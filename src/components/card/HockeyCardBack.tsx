@@ -9,7 +9,16 @@ export interface CardBackPillarBlock {
   code: string;
   label: string;
   pillarVal: number;
-  subs: Array<{ key: string; code: string; val: number; boosted: boolean }>;
+  isStandout: boolean;
+  peerDelta: number;
+  subs: Array<{
+    key: string;
+    code: string;
+    val: number;
+    boosted: boolean;
+    standoutTier?: 'SIGNATURE' | 'STRONG';
+    peerDelta: number;
+  }>;
 }
 
 interface HockeyCardBackProps {
@@ -42,11 +51,6 @@ export const HockeyCardBack: React.FC<HockeyCardBackProps> = ({
 }) => {
   const primaryColor = club?.primaryColor ?? '#1D4ED8';
   const secondaryColor = club?.secondaryColor ?? '#E2E8F0';
-  const bestPillarVal = backPillarBlocks.reduce(
-    (max, b) => (b.pillarVal > max ? b.pillarVal : max),
-    0
-  );
-  const isElite = (val: number) => val >= 90 || (val === bestPillarVal && val >= 86);
   const handLabel = template.hand === 'R' ? 'P' : 'L';
   const roleSubtitle = `${template.slot} · ${ROLE_LABEL_CS[template.role]} · #${template.number} (${handLabel})`;
 
@@ -107,25 +111,28 @@ export const HockeyCardBack: React.FC<HockeyCardBackProps> = ({
           {/* 2x3 Bold Pillar Grid */}
           <div className="flex-1 min-h-0 grid grid-cols-2 grid-rows-3 gap-2">
             {backPillarBlocks.map((block) => {
-              const elite = isElite(block.pillarVal);
+              const elite = block.isStandout;
               return (
                 <div
                   key={block.code}
                   className="rounded-[9px] px-2.5 py-1.5 flex flex-col justify-center gap-1.5 min-h-0 border"
                   style={{
-                    backgroundColor: elite ? 'rgba(28, 50, 76, 0.9)' : 'rgba(13, 25, 40, 0.86)',
-                    borderColor: elite ? 'rgba(235, 174, 120, 0.82)' : 'rgba(204, 140, 88, 0.5)',
-                    boxShadow: elite ? 'inset 0 0 14px rgba(226, 163, 108, 0.18)' : 'none',
+                    backgroundColor: elite ? 'rgba(34, 58, 86, 0.94)' : 'rgba(13, 25, 40, 0.86)',
+                    borderColor: elite ? 'rgba(251, 191, 36, 0.88)' : 'rgba(204, 140, 88, 0.5)',
+                    boxShadow: elite ? 'inset 0 0 14px rgba(251, 191, 36, 0.22)' : 'none',
                   }}
                 >
                   <div>
                     <div className="flex items-baseline justify-between leading-none">
-                      <span className="font-heading text-[12.5px] font-extrabold tracking-[0.05em] text-white">
+                      <span className="font-heading text-[12.5px] font-extrabold tracking-[0.05em] text-white inline-flex items-center gap-1">
                         {block.code}
+                        {elite && (
+                          <Star className="w-2.5 h-2.5 fill-[#FCD34D] text-[#FCD34D] shrink-0" />
+                        )}
                       </span>
                       <span
                         className="font-mono-num text-[15px] font-extrabold leading-none"
-                        style={{ color: elite ? '#F8C996' : '#E3A16B' }}
+                        style={{ color: elite ? '#FDE68A' : '#E3A16B' }}
                       >
                         {block.pillarVal}
                       </span>
@@ -135,33 +142,50 @@ export const HockeyCardBack: React.FC<HockeyCardBackProps> = ({
                         className="h-full rounded-full"
                         style={{
                           width: `${clampPct(block.pillarVal)}%`,
-                          background: 'linear-gradient(90deg, #9A5B2A 0%, #ECAE77 100%)',
+                          background: elite
+                            ? 'linear-gradient(90deg, #D97706 0%, #FDE68A 100%)'
+                            : 'linear-gradient(90deg, #9A5B2A 0%, #ECAE77 100%)',
                         }}
                       />
                     </div>
                   </div>
-                  <div className="grid grid-cols-2 gap-x-3 gap-y-1">
-                    {block.subs.map((sub) => (
-                      <div
-                        key={sub.key}
-                        className="flex items-center justify-between leading-none"
-                      >
-                        <span className="text-[10px] text-slate-300/80 font-medium">
-                          {sub.code}
-                        </span>
-                        <span
-                          className={`font-mono-num text-[11px] font-extrabold ${
-                            sub.boosted
-                              ? 'text-[#F8CC99]'
-                              : sub.val >= 85
-                              ? 'text-[#F3B982]'
-                              : 'text-white'
+                  <div className="grid grid-cols-2 gap-x-2 gap-y-1">
+                    {block.subs.map((sub) => {
+                      const isSig = sub.standoutTier === 'SIGNATURE';
+                      const isStrong = sub.standoutTier === 'STRONG';
+                      const isHl = isSig || isStrong;
+                      return (
+                        <div
+                          key={sub.key}
+                          className={`flex items-center justify-between leading-none ${
+                            isHl
+                              ? isSig
+                                ? 'rounded px-1 py-[1.5px] bg-amber-400/22 ring-1 ring-amber-300/60'
+                                : 'rounded px-1 py-[1.5px] bg-amber-400/12 ring-1 ring-amber-300/35'
+                              : 'px-0.5 py-[1.5px]'
                           }`}
                         >
-                          {sub.val}
-                        </span>
-                      </div>
-                    ))}
+                          <span
+                            className={`text-[9.5px] font-semibold ${
+                              isHl ? 'text-[#FDE68A]' : 'text-slate-300/80'
+                            }`}
+                          >
+                            {sub.code}
+                          </span>
+                          <span
+                            className={`font-mono-num text-[10.5px] font-extrabold ${
+                              isHl
+                                ? 'text-[#FEF08A]'
+                                : sub.boosted
+                                ? 'text-[#F8CC99]'
+                                : 'text-white'
+                            }`}
+                          >
+                            {sub.val}
+                          </span>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
               );
@@ -292,7 +316,7 @@ export const HockeyCardBack: React.FC<HockeyCardBackProps> = ({
         {/* 2x3 Softly Tinted Translucent Pillar Grid */}
         <div className="relative z-10 flex-1 min-h-0 grid grid-cols-2 grid-rows-3 gap-2">
           {backPillarBlocks.map((block) => {
-            const elite = isElite(block.pillarVal);
+            const elite = block.isStandout;
             const barColor = elite ? '#0D9488' : primaryColor;
             return (
               <div
@@ -300,15 +324,18 @@ export const HockeyCardBack: React.FC<HockeyCardBackProps> = ({
                 className="rounded-[9px] px-2.5 py-1.5 flex flex-col justify-center gap-1.5 min-h-0 border backdrop-blur-[1px]"
                 style={{
                   background: elite
-                    ? 'linear-gradient(180deg, rgba(13, 148, 136, 0.12) 0%, rgba(13, 148, 136, 0.06) 100%)'
+                    ? 'linear-gradient(180deg, rgba(13, 148, 136, 0.16) 0%, rgba(13, 148, 136, 0.08) 100%)'
                     : `linear-gradient(180deg, ${primaryColor}14 0%, ${primaryColor}09 100%)`,
-                  borderColor: elite ? 'rgba(13, 148, 136, 0.45)' : `${primaryColor}38`,
+                  borderColor: elite ? 'rgba(13, 148, 136, 0.6)' : `${primaryColor}38`,
                 }}
               >
                 <div>
                   <div className="flex items-baseline justify-between leading-none">
-                    <span className="font-heading text-[12.5px] font-extrabold tracking-[0.04em] text-[#0F172A]">
+                    <span className="font-heading text-[12.5px] font-extrabold tracking-[0.04em] text-[#0F172A] inline-flex items-center gap-1">
                       {block.code}
+                      {elite && (
+                        <Star className="w-2.5 h-2.5 fill-[#0D9488] text-[#0D9488] shrink-0" />
+                      )}
                     </span>
                     <span
                       className="font-mono-num text-[15px] font-extrabold leading-none"
@@ -323,31 +350,48 @@ export const HockeyCardBack: React.FC<HockeyCardBackProps> = ({
                       style={{
                         width: `${clampPct(block.pillarVal)}%`,
                         backgroundColor: barColor,
-                        opacity: 0.9,
+                        opacity: 0.92,
                       }}
                     />
                   </div>
                 </div>
-                <div className="grid grid-cols-2 gap-x-3 gap-y-1">
-                  {block.subs.map((sub) => (
-                    <div
-                      key={sub.key}
-                      className="flex items-center justify-between leading-none"
-                    >
-                      <span className="text-[10px] text-slate-600 font-medium">{sub.code}</span>
-                      <span
-                        className={`font-mono-num text-[11px] font-extrabold ${
-                          sub.boosted
-                            ? 'text-amber-700'
-                            : sub.val >= 85
-                            ? 'text-teal-700'
-                            : 'text-[#0F172A]'
+                <div className="grid grid-cols-2 gap-x-2 gap-y-1">
+                  {block.subs.map((sub) => {
+                    const isSig = sub.standoutTier === 'SIGNATURE';
+                    const isStrong = sub.standoutTier === 'STRONG';
+                    const isHl = isSig || isStrong;
+                    return (
+                      <div
+                        key={sub.key}
+                        className={`flex items-center justify-between leading-none ${
+                          isHl
+                            ? isSig
+                              ? 'rounded px-1 py-[1.5px] bg-teal-600/18 ring-1 ring-teal-600/45'
+                              : 'rounded px-1 py-[1.5px] bg-teal-600/10 ring-1 ring-teal-600/25'
+                            : 'px-0.5 py-[1.5px]'
                         }`}
                       >
-                        {sub.val}
-                      </span>
-                    </div>
-                  ))}
+                        <span
+                          className={`text-[9.5px] font-semibold ${
+                            isHl ? 'text-[#0F766E]' : 'text-slate-600'
+                          }`}
+                        >
+                          {sub.code}
+                        </span>
+                        <span
+                          className={`font-mono-num text-[10.5px] font-extrabold ${
+                            isHl
+                              ? 'text-[#0F766E]'
+                              : sub.boosted
+                              ? 'text-amber-700'
+                              : 'text-[#0F172A]'
+                          }`}
+                        >
+                          {sub.val}
+                        </span>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             );
@@ -513,19 +557,22 @@ export const HockeyCardBack: React.FC<HockeyCardBackProps> = ({
         {/* 2x3 Ivory Pillar Cards with Capsule Mini Bars & Filled Rating Badges */}
         <div className="relative z-10 flex-1 min-h-0 grid grid-cols-2 grid-rows-3 gap-2">
           {backPillarBlocks.map((block) => {
-            const elite = isElite(block.pillarVal);
+            const elite = block.isStandout;
             return (
               <div
                 key={block.code}
                 className="rounded-[9px] bg-white/94 px-2 py-1.5 flex flex-col justify-center gap-1.5 min-h-0 shadow-[0_1px_5px_rgba(120,95,30,0.1)] border"
                 style={{
-                  borderColor: elite ? 'rgba(18, 184, 166, 0.58)' : 'rgba(212, 175, 55, 0.48)',
+                  borderColor: elite ? 'rgba(18, 184, 166, 0.72)' : 'rgba(212, 175, 55, 0.48)',
                 }}
               >
                 <div className="flex items-start justify-between gap-1">
                   <div className="min-w-0">
-                    <span className="block font-heading text-[12px] font-extrabold tracking-[0.04em] text-[#14120B] leading-none">
+                    <span className="font-heading text-[12px] font-extrabold tracking-[0.04em] text-[#14120B] leading-none inline-flex items-center gap-0.5">
                       {block.code}
+                      {elite && (
+                        <Star className="w-2.5 h-2.5 fill-[#12B8A6] text-[#12B8A6] shrink-0" />
+                      )}
                     </span>
                     <span className="block text-[7.5px] text-[#7A6B49] leading-tight truncate mt-0.5">
                       {block.label}
@@ -540,24 +587,38 @@ export const HockeyCardBack: React.FC<HockeyCardBackProps> = ({
                   </span>
                 </div>
 
-                <div className="grid grid-cols-2 gap-x-1.5 gap-y-1">
+                <div className="grid grid-cols-2 gap-x-1 gap-y-1">
                   {block.subs.map((sub) => {
-                    const hi = sub.val >= 90 || sub.boosted;
+                    const isHl = Boolean(sub.standoutTier);
+                    const hi = isHl || sub.boosted;
                     return (
-                      <div key={sub.key} className="flex items-center gap-1 leading-none min-w-0">
-                        <span className="text-[8px] font-semibold text-[#6B5B35] w-[19px] shrink-0">
+                      <div
+                        key={sub.key}
+                        className={`flex items-center gap-1 leading-none min-w-0 ${
+                          isHl ? 'bg-teal-500/14 rounded px-0.5 py-[1px]' : ''
+                        }`}
+                      >
+                        <span
+                          className={`text-[8px] font-bold w-[19px] shrink-0 ${
+                            isHl ? 'text-[#0F766E]' : 'text-[#6B5B35]'
+                          }`}
+                        >
                           {sub.code}
                         </span>
-                        <div className="flex-1 h-[4.5px] rounded-full bg-[#EFE9DA] overflow-hidden min-w-[14px]">
+                        <div className="flex-1 h-[4.5px] rounded-full bg-[#EFE9DA] overflow-hidden min-w-[12px]">
                           <div
                             className="h-full rounded-full"
                             style={{
                               width: `${clampPct(sub.val)}%`,
-                              backgroundColor: hi ? '#12B8A6' : '#D4A843',
+                              backgroundColor: hi ? '#0D9488' : '#D4A843',
                             }}
                           />
                         </div>
-                        <span className="font-mono-num text-[9.5px] font-extrabold text-[#14120B] w-[14px] text-right shrink-0">
+                        <span
+                          className={`font-mono-num text-[9.5px] font-extrabold w-[14px] text-right shrink-0 ${
+                            isHl ? 'text-[#0F766E]' : 'text-[#14120B]'
+                          }`}
+                        >
                           {sub.val}
                         </span>
                       </div>
@@ -747,28 +808,31 @@ export const HockeyCardBack: React.FC<HockeyCardBackProps> = ({
           </span>
         </div>
 
-        {/* 2x3 Bold Pillar Grid with Cyan-Ice Highlight on Best/90+ Pillar */}
+        {/* 2x3 Bold Pillar Grid with Cyan-Ice Highlight on Standout Pillar */}
         <div className="flex-1 min-h-0 grid grid-cols-2 grid-rows-3 gap-2">
           {backPillarBlocks.map((block) => {
-            const elite = isElite(block.pillarVal);
+            const elite = block.isStandout;
             return (
               <div
                 key={block.code}
                 className="rounded-[9px] px-2.5 py-1.5 flex flex-col justify-center gap-1.5 min-h-0 border"
                 style={{
                   background: elite
-                    ? 'linear-gradient(180deg, rgba(14, 165, 233, 0.22) 0%, rgba(12, 24, 38, 0.94) 100%)'
+                    ? 'linear-gradient(180deg, rgba(14, 165, 233, 0.24) 0%, rgba(12, 24, 38, 0.95) 100%)'
                     : isImmortal
                     ? 'rgba(16, 13, 9, 0.92)'
                     : 'rgba(14, 20, 30, 0.92)',
-                  borderColor: elite ? 'rgba(56, 189, 248, 0.82)' : cardBorderHex,
-                  boxShadow: elite ? 'inset 0 0 14px rgba(56, 189, 248, 0.18)' : 'none',
+                  borderColor: elite ? 'rgba(56, 189, 248, 0.88)' : cardBorderHex,
+                  boxShadow: elite ? 'inset 0 0 14px rgba(56, 189, 248, 0.2)' : 'none',
                 }}
               >
                 <div>
                   <div className="flex items-baseline justify-between leading-none">
-                    <span className="font-heading text-[12.5px] font-extrabold tracking-[0.05em] text-white">
+                    <span className="font-heading text-[12.5px] font-extrabold tracking-[0.05em] text-white inline-flex items-center gap-1">
                       {block.code}
+                      {elite && (
+                        <Star className="w-2.5 h-2.5 fill-[#7DD3FC] text-[#7DD3FC] shrink-0" />
+                      )}
                     </span>
                     <span
                       className="font-mono-num text-[15px] font-extrabold leading-none"
@@ -791,30 +855,55 @@ export const HockeyCardBack: React.FC<HockeyCardBackProps> = ({
                     />
                   </div>
                 </div>
-                <div className="grid grid-cols-2 gap-x-3 gap-y-1">
-                  {block.subs.map((sub) => (
-                    <div
-                      key={sub.key}
-                      className="flex items-center justify-between leading-none"
-                    >
-                      <span className="text-[10px] text-slate-300/80 font-medium">{sub.code}</span>
-                      <span
-                        className={`font-mono-num text-[11px] font-extrabold ${
-                          elite
-                            ? 'text-sky-100'
-                            : sub.boosted
+                <div className="grid grid-cols-2 gap-x-2 gap-y-1">
+                  {block.subs.map((sub) => {
+                    const isSig = sub.standoutTier === 'SIGNATURE';
+                    const isStrong = sub.standoutTier === 'STRONG';
+                    const isHl = isSig || isStrong;
+                    return (
+                      <div
+                        key={sub.key}
+                        className={`flex items-center justify-between leading-none ${
+                          isHl
                             ? isImmortal
-                              ? 'text-[#F8E092]'
-                              : 'text-sky-300'
-                            : sub.val >= 90
-                            ? 'text-sky-300'
-                            : 'text-white'
+                              ? isSig
+                                ? 'rounded px-1 py-[1.5px] bg-amber-400/22 ring-1 ring-amber-300/60'
+                                : 'rounded px-1 py-[1.5px] bg-amber-400/14 ring-1 ring-amber-300/35'
+                              : isSig
+                              ? 'rounded px-1 py-[1.5px] bg-sky-400/24 ring-1 ring-sky-300/60'
+                              : 'rounded px-1 py-[1.5px] bg-sky-400/14 ring-1 ring-sky-300/35'
+                            : 'px-0.5 py-[1.5px]'
                         }`}
                       >
-                        {sub.val}
-                      </span>
-                    </div>
-                  ))}
+                        <span
+                          className={`text-[9.5px] font-semibold ${
+                            isHl
+                              ? isImmortal
+                                ? 'text-[#FDE68A]'
+                                : 'text-sky-200'
+                              : 'text-slate-300/80'
+                          }`}
+                        >
+                          {sub.code}
+                        </span>
+                        <span
+                          className={`font-mono-num text-[10.5px] font-extrabold ${
+                            isHl
+                              ? isImmortal
+                                ? 'text-[#FEF08A]'
+                                : 'text-sky-100'
+                              : sub.boosted
+                              ? isImmortal
+                                ? 'text-[#F8E092]'
+                                : 'text-sky-300'
+                              : 'text-white'
+                          }`}
+                        >
+                          {sub.val}
+                        </span>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             );

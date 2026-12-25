@@ -1,5 +1,17 @@
-import React, { useMemo, useState } from 'react';
-import { Activity, Check, Layers, RotateCw, Star, Trophy, X, Zap } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Activity,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Layers,
+  RotateCw,
+  Star,
+  Trophy,
+  User,
+  X,
+  Zap,
+} from 'lucide-react';
 import {
   OwnedCardInstance,
   PlayerTemplate,
@@ -19,9 +31,24 @@ import {
   SKATER_PILLAR_DEFINITIONS,
   getAbilityTargetSubStats,
 } from '../../engine/attributeEngine';
-import { getCardCollectorMeta, getEffectiveCardStats } from '../../engine/cardMath';
+import {
+  computePlayerStandoutAttributes,
+  getCardCollectorMeta,
+  getEffectiveCardStats,
+} from '../../engine/cardMath';
 import { HockeyCard } from './HockeyCard';
+import { PlayerCutoutAvatar } from '../player/PlayerCutoutAvatar';
+import { PlayerProfileModal } from '../player/PlayerProfileModal';
 import { audio } from '../../audio/audioEngine';
+
+export interface InspectableCardItem {
+  key: string;
+  template: PlayerTemplate;
+  instance?: OwnedCardInstance;
+  contextLabel?: string;
+  actionLabel?: string;
+  onAction?: () => void;
+}
 
 interface CardDetailModalProps {
   template: PlayerTemplate;
@@ -29,6 +56,10 @@ interface CardDetailModalProps {
   allowProPreview?: boolean;
   actionLabel?: string;
   onAction?: () => void;
+  items?: InspectableCardItem[];
+  currentIndex?: number;
+  onSelectIndex?: (nextIdx: number) => void;
+  contextLabel?: string;
   onClose: () => void;
 }
 
@@ -48,12 +79,80 @@ export const CardDetailModal: React.FC<CardDetailModalProps> = ({
   allowProPreview = true,
   actionLabel,
   onAction,
+  items,
+  currentIndex,
+  onSelectIndex,
+  contextLabel,
   onClose,
 }) => {
   const [previewPro, setPreviewPro] = useState(false);
   const [flipped, setFlipped] = useState(false);
   const [selectedPillarCode, setSelectedPillarCode] = useState<string | 'ALL'>('ALL');
   const [detailTab, setDetailTab] = useState<DetailTab>('ATTRS');
+  const [profileOpen, setProfileOpen] = useState(false);
+
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const didSwipeRef = useRef(false);
+
+  const canBrowse = Boolean(items && items.length > 1 && currentIndex !== undefined && onSelectIndex);
+  const activeItem = canBrowse && items && currentIndex !== undefined ? items[currentIndex] : undefined;
+  const activeContextLabel = activeItem?.contextLabel ?? contextLabel;
+  const resolvedActionLabel = activeItem?.actionLabel ?? actionLabel;
+  const resolvedOnAction = activeItem?.onAction ?? onAction;
+
+  const goPrev = () => {
+    if (!canBrowse || !items || currentIndex === undefined || !onSelectIndex) return;
+    audio.playCardFlip();
+    onSelectIndex((currentIndex - 1 + items.length) % items.length);
+  };
+
+  const goNext = () => {
+    if (!canBrowse || !items || currentIndex === undefined || !onSelectIndex) return;
+    audio.playCardFlip();
+    onSelectIndex((currentIndex + 1) % items.length);
+  };
+
+  useEffect(() => {
+    setPreviewPro(false);
+  }, [template.id, currentIndex]);
+
+  useEffect(() => {
+    const handleKey = (e: KeyboardEvent) => {
+      if (profileOpen) return;
+      if (e.key === 'ArrowLeft' && canBrowse) {
+        e.preventDefault();
+        goPrev();
+      } else if (e.key === 'ArrowRight' && canBrowse) {
+        e.preventDefault();
+        goNext();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  });
+
+  const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (!canBrowse) return;
+    const t = e.touches[0];
+    touchStartRef.current = { x: t.clientX, y: t.clientY };
+    didSwipeRef.current = false;
+  };
+
+  const handleTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (!canBrowse || !touchStartRef.current) return;
+    const t = e.changedTouches[0];
+    const dx = t.clientX - touchStartRef.current.x;
+    const dy = t.clientY - touchStartRef.current.y;
+    touchStartRef.current = null;
+    if (Math.abs(dx) >= 44 && Math.abs(dx) > Math.abs(dy) * 1.3) {
+      didSwipeRef.current = true;
+      if (dx < 0) goNext();
+      else goPrev();
+    }
+  };
 
   const club = getClubById(template.clubId);
   const activeInstance: Pick<OwnedCardInstance, 'level' | 'isPro'> = previewPro
@@ -64,6 +163,10 @@ export const CardDetailModal: React.FC<CardDetailModalProps> = ({
   const seriesMeta = getCardSeriesMeta(seriesId);
   const serial = formatSeriesSerial(template.id, seriesId);
   const collectorMeta = getCardCollectorMeta(template, eff, activeInstance.isPro);
+  const standouts = useMemo(
+    () => computePlayerStandoutAttributes(template, eff, eff.ovr),
+    [template, eff]
+  );
 
   const boostedSubSet = useMemo(() => new Set(getAbilityTargetSubStats(template)), [template]);
 
@@ -74,6 +177,7 @@ export const CardDetailModal: React.FC<CardDetailModalProps> = ({
         label: def.label,
         description: def.description,
         value: eff.goaliePillars![def.key],
+        isStandout: standouts.standoutPillarCodes.has(def.code),
         subs: def.subStats.map((s) => ({
           key: s.key,
           code: s.code,
@@ -81,6 +185,7 @@ export const CardDetailModal: React.FC<CardDetailModalProps> = ({
           hint: s.hint,
           value: eff.goalieSubStats![s.key],
           boosted: boostedSubSet.has(s.key),
+          standout: standouts.standoutSubMap.get(s.key),
         })),
       }));
     }
@@ -90,6 +195,7 @@ export const CardDetailModal: React.FC<CardDetailModalProps> = ({
         label: def.label,
         description: def.description,
         value: eff.skaterPillars![def.key],
+        isStandout: standouts.standoutPillarCodes.has(def.code),
         subs: def.subStats.map((s) => ({
           key: s.key,
           code: s.code,
@@ -97,11 +203,12 @@ export const CardDetailModal: React.FC<CardDetailModalProps> = ({
           hint: s.hint,
           value: eff.skaterSubStats![s.key],
           boosted: boostedSubSet.has(s.key),
+          standout: standouts.standoutSubMap.get(s.key),
         })),
       }));
     }
     return [];
-  }, [template, eff, boostedSubSet]);
+  }, [template, eff, boostedSubSet, standouts]);
 
   const visibleSections =
     selectedPillarCode === 'ALL'
@@ -158,34 +265,106 @@ export const CardDetailModal: React.FC<CardDetailModalProps> = ({
           <X className="w-4 h-4" />
         </button>
 
-        <div className="pr-10 mb-3">
-          <div className="flex items-center gap-2">
-            <span
-              className="rounded-full px-2.5 py-0.5 text-[10.5px] font-bold text-slate-950"
-              style={{ backgroundColor: seriesMeta.accentHex }}
+        {canBrowse && items && currentIndex !== undefined && (
+          <div className="mb-2.5 flex items-center justify-between gap-2 rounded-xl t-panel-inset px-2 py-1.5 mr-9">
+            <button
+              type="button"
+              onClick={goPrev}
+              className="w-7 h-7 rounded-lg t-btn-ghost flex items-center justify-center shrink-0"
+              aria-label="Předchozí karta"
             >
-              {seriesMeta.name}
-            </span>
-            <span className="font-mono-num text-[11px] t-text-muted">{serial}</span>
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+            <div className="min-w-0 text-center">
+              <span className="font-mono-num text-[11px] font-extrabold t-text">
+                {currentIndex + 1} / {items.length}
+              </span>
+              {activeContextLabel && (
+                <span className="block text-[9.5px] t-accent-text font-semibold truncate">
+                  {activeContextLabel}
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={goNext}
+              className="w-7 h-7 rounded-lg t-btn-ghost flex items-center justify-center shrink-0"
+              aria-label="Další karta"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
           </div>
-          <p className="text-[11px] t-text-muted mt-1">
-            {POSITION_LABEL_CS[template.position]} ({template.slot}) · {ROLE_LABEL_CS[template.role]} ·{' '}
-            {club?.fullName}
-          </p>
+        )}
+
+        <div className="pr-10 mb-3 flex items-center gap-2.5">
+          <PlayerCutoutAvatar template={template} size="sm" />
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <span
+                className="rounded-full px-2.5 py-0.5 text-[10.5px] font-bold text-slate-950"
+                style={{ backgroundColor: seriesMeta.accentHex }}
+              >
+                {seriesMeta.name}
+              </span>
+              <span className="font-mono-num text-[11px] t-text-muted">{serial}</span>
+            </div>
+            <p className="text-[11px] t-text-muted mt-1 truncate">
+              {POSITION_LABEL_CS[template.position]} ({template.slot}) · {ROLE_LABEL_CS[template.role]} ·{' '}
+              {club?.fullName}
+            </p>
+          </div>
         </div>
 
         <div className="flex flex-col items-center">
-          <HockeyCard
-            template={template}
-            instance={activeInstance}
-            size="hero"
-            interactiveTilt
-            isFlipped={flipped}
-            onClick={() => {
-              audio.playCardFlip();
-              setFlipped((v) => !v);
-            }}
-          />
+          <div
+            className="relative w-full flex items-center justify-center"
+            onTouchStart={handleTouchStart}
+            onTouchEnd={handleTouchEnd}
+          >
+            {canBrowse && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  goPrev();
+                }}
+                aria-label="Předchozí karta"
+                className="absolute left-0 z-30 w-8 h-12 rounded-xl bg-slate-950/65 hover:bg-slate-900/90 border border-white/15 text-white flex items-center justify-center shadow-lg transition backdrop-blur-sm"
+              >
+                <ChevronLeft className="w-5 h-5" />
+              </button>
+            )}
+
+            <HockeyCard
+              template={template}
+              instance={activeInstance}
+              size="hero"
+              interactiveTilt
+              isFlipped={flipped}
+              onClick={() => {
+                if (didSwipeRef.current) {
+                  didSwipeRef.current = false;
+                  return;
+                }
+                audio.playCardFlip();
+                setFlipped((v) => !v);
+              }}
+            />
+
+            {canBrowse && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  goNext();
+                }}
+                aria-label="Další karta"
+                className="absolute right-0 z-30 w-8 h-12 rounded-xl bg-slate-950/65 hover:bg-slate-900/90 border border-white/15 text-white flex items-center justify-center shadow-lg transition backdrop-blur-sm"
+              >
+                <ChevronRight className="w-5 h-5" />
+              </button>
+            )}
+          </div>
 
           <div className="mt-3 flex items-center gap-2 w-full">
             <button
@@ -213,6 +392,15 @@ export const CardDetailModal: React.FC<CardDetailModalProps> = ({
               </button>
             )}
           </div>
+
+          <button
+            type="button"
+            onClick={() => setProfileOpen(true)}
+            className="mt-2 w-full t-btn-ghost flex items-center justify-center gap-1.5 py-2 px-3 text-xs font-bold"
+          >
+            <User className="w-3.5 h-3.5 t-accent-text" />
+            Profil hráče · Kariéra &amp; úspěchy
+          </button>
         </div>
 
         <div className="mt-3 t-panel-inset overflow-hidden">
@@ -364,26 +552,32 @@ export const CardDetailModal: React.FC<CardDetailModalProps> = ({
           </div>
         ) : (
           <>
-            <div className="mt-2.5 grid grid-cols-4 gap-1.5 text-center">
-              <div className="t-panel-inset py-1.5 px-1">
-                <p className="text-[9px] t-text-muted">Post & Hůl</p>
-                <p className="font-mono-num text-xs font-bold t-text">
-                  {template.slot} · {template.hand === 'R' ? 'Pravá' : 'Levá'}
+            <div className="mt-2.5 grid grid-cols-5 gap-1 text-center">
+              <div className="t-panel-inset py-1.5 px-0.5">
+                <p className="text-[8.5px] t-text-muted">Post</p>
+                <p className="font-mono-num text-[11px] font-bold t-text">
+                  {template.slot}·{template.hand}
                 </p>
               </div>
-              <div className="t-panel-inset py-1.5 px-1">
-                <p className="text-[9px] t-text-muted">Věk</p>
-                <p className="font-mono-num text-xs font-bold t-text">{collectorMeta.age} let</p>
+              <div className="t-panel-inset py-1.5 px-0.5">
+                <p className="text-[8.5px] t-text-muted">Věk</p>
+                <p className="font-mono-num text-[11px] font-bold t-text">{collectorMeta.age}</p>
               </div>
-              <div className="t-panel-inset py-1.5 px-1">
-                <p className="text-[9px] t-text-muted">Level</p>
-                <p className="font-mono-num text-xs font-bold t-accent-text">
+              <div className="t-panel-inset py-1.5 px-0.5">
+                <p className="text-[8.5px] t-text-muted">Level</p>
+                <p className="font-mono-num text-[11px] font-bold t-accent-text">
                   {activeInstance.level}/{eff.maxLevel}
                 </p>
               </div>
-              <div className="t-panel-inset py-1.5 px-1">
-                <p className="text-[9px] t-text-muted">Plat</p>
-                <p className="font-mono-num text-xs font-bold t-text">
+              <div className="t-panel-inset py-1.5 px-0.5">
+                <p className="text-[8.5px] t-text-muted">Výdrž</p>
+                <p className="font-mono-num text-[11px] font-bold text-emerald-400">
+                  {eff.skaterSubStats?.vyd ?? eff.goalieSubStats?.odl ?? 75}
+                </p>
+              </div>
+              <div className="t-panel-inset py-1.5 px-0.5">
+                <p className="text-[8.5px] t-text-muted">Plat</p>
+                <p className="font-mono-num text-[11px] font-bold t-text">
                   ${template.salaryCapHit.toFixed(1)}M
                 </p>
               </div>
@@ -426,12 +620,18 @@ export const CardDetailModal: React.FC<CardDetailModalProps> = ({
                 <div key={sec.code} className="t-panel-inset p-2.5 space-y-2">
                   <div className="flex items-center justify-between border-b border-[var(--border-color)] pb-1.5">
                     <div>
-                      <div className="flex items-center gap-1.5">
-                        <span className="font-mono-num text-[10.5px] font-extrabold t-accent-text">
-                          {sec.code}
-                        </span>
-                        <span className="font-heading text-xs font-bold t-text">{sec.label}</span>
-                      </div>
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-mono-num text-[10.5px] font-extrabold t-accent-text">
+                            {sec.code}
+                          </span>
+                          <span className="font-heading text-xs font-bold t-text">{sec.label}</span>
+                          {sec.isStandout && (
+                            <span className="inline-flex items-center gap-0.5 rounded bg-amber-400/20 border border-amber-400/45 px-1 py-[1px] text-[8.5px] font-bold text-amber-300">
+                              <Star className="w-2.5 h-2.5 fill-amber-300" />
+                              Silný
+                            </span>
+                          )}
+                        </div>
                       <p className="text-[9.5px] t-text-muted leading-snug mt-0.5">
                         {sec.description}
                       </p>
@@ -452,6 +652,17 @@ export const CardDetailModal: React.FC<CardDetailModalProps> = ({
                                 {sub.code}
                               </span>
                               <span className="font-medium t-text truncate">{sub.label}</span>
+                              {sub.standout && (
+                                <span
+                                  className={`inline-flex items-center gap-0.5 rounded px-1 py-[1px] font-mono-num text-[8px] font-bold shrink-0 ${
+                                    sub.standout.tier === 'SIGNATURE'
+                                      ? 'bg-sky-500/20 text-sky-300 border border-sky-400/45'
+                                      : 'bg-teal-500/18 text-teal-300 border border-teal-400/35'
+                                  }`}
+                                >
+                                  ★ +{sub.standout.delta.toFixed(0)} nad úrovní
+                                </span>
+                              )}
                               {sub.boosted && template.ability && (
                                 <span className="inline-flex items-center gap-0.5 rounded bg-amber-400/20 px-1 py-[1px] font-mono-num text-[8.5px] font-bold text-amber-400">
                                   <Zap className="w-2.5 h-2.5" />+{template.ability.boost}
@@ -490,17 +701,32 @@ export const CardDetailModal: React.FC<CardDetailModalProps> = ({
           </>
         )}
 
-        {actionLabel && onAction && (
+        {resolvedActionLabel && resolvedOnAction && (
           <button
             onClick={() => {
-              onAction();
+              resolvedOnAction();
             }}
             className="mt-3 w-full t-btn-primary py-2.5 text-sm"
           >
-            {actionLabel}
+            {resolvedActionLabel}
           </button>
         )}
       </div>
+
+      {profileOpen && (
+        <PlayerProfileModal
+          template={template}
+          instance={instance}
+          onPrev={canBrowse ? goPrev : undefined}
+          onNext={canBrowse ? goNext : undefined}
+          positionLabel={
+            canBrowse && items && currentIndex !== undefined
+              ? `${currentIndex + 1} / ${items.length}`
+              : undefined
+          }
+          onClose={() => setProfileOpen(false)}
+        />
+      )}
     </div>
   );
 };

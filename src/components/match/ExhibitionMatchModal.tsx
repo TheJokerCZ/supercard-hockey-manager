@@ -31,6 +31,7 @@ import {
   MatchLengthMode,
   TacticalPhysicalMode,
   TacticalRiskMode,
+  TacticalRotationMode,
   TacticalShootingMode,
   UserClubProfile,
 } from '../../types/game';
@@ -179,6 +180,11 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
   const [previewSlot2Id, setPreviewSlot2Id] = useState<string | null>(null);
   const [editingLeg, setEditingLeg] = useState<1 | 2>(1);
   const [activeResolution, setActiveResolution] = useState<KeyMomentResolution | null>(null);
+  const [momentOutcomeRevealed, setMomentOutcomeRevealed] = useState<boolean>(false);
+  const [preMomentSnapshot, setPreMomentSnapshot] = useState<{
+    counts: ReturnType<LiveMatchController['getSkaterCounts']>;
+    momentum: number;
+  } | null>(null);
 
   // Shootout State
   const [shootout, setShootout] = useState<ShootoutState | null>(null);
@@ -261,6 +267,8 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
     setBoostTokensLeft(preset.boostTokensPerMatch);
     setActiveMoment(null);
     setActiveResolution(null);
+    setMomentOutcomeRevealed(false);
+    setPreMomentSnapshot(null);
     setShootout(null);
     setFinalResult(null);
     setRewardClaimed(false);
@@ -276,7 +284,15 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
     if (!ctrl) return;
 
     const meta = KEY_MOMENT_SCENARIOS[moment.kind];
-    const auto1 = pickDefaultAiControlledUserSlot(ctrl.homeTeam, ctrl.awayTeam, moment, 1);
+    const auto1 = pickDefaultAiControlledUserSlot(
+      ctrl.homeTeam,
+      ctrl.awayTeam,
+      moment,
+      1,
+      undefined,
+      ctrl.playerStamina,
+      ctrl.playerStamina
+    );
     setActiveMoment(moment);
     setActiveLineNum(moment.userLineNumber);
     setPreviewSlot1Id(auto1.template.id);
@@ -286,7 +302,9 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
         ctrl.awayTeam,
         moment,
         2,
-        auto1.template.id
+        auto1.template.id,
+        ctrl.playerStamina,
+        ctrl.playerStamina
       );
       setPreviewSlot2Id(auto2.template.id);
     } else {
@@ -294,6 +312,8 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
     }
     setEditingLeg(1);
     setActiveResolution(null);
+    setMomentOutcomeRevealed(false);
+    setPreMomentSnapshot(null);
     setStage('MOMENT_SELECT');
   }, []);
 
@@ -302,10 +322,26 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
       const ctrl = controllerRef.current;
       if (!ctrl) return;
       const meta = KEY_MOMENT_SCENARIOS[moment.kind];
-      const s1 = pickDefaultAiControlledUserSlot(ctrl.homeTeam, ctrl.awayTeam, moment, 1);
+      const s1 = pickDefaultAiControlledUserSlot(
+        ctrl.homeTeam,
+        ctrl.awayTeam,
+        moment,
+        1,
+        undefined,
+        ctrl.playerStamina,
+        ctrl.playerStamina
+      );
       const s2 =
         meta.cardCount === 2
-          ? pickDefaultAiControlledUserSlot(ctrl.homeTeam, ctrl.awayTeam, moment, 2, s1.template.id)
+          ? pickDefaultAiControlledUserSlot(
+              ctrl.homeTeam,
+              ctrl.awayTeam,
+              moment,
+              2,
+              s1.template.id,
+              ctrl.playerStamina,
+              ctrl.playerStamina
+            )
           : undefined;
       const shouldBoost =
         boostTokensLeft > 0 &&
@@ -314,6 +350,11 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
       if (shouldBoost) {
         setBoostTokensLeft((prev) => Math.max(0, prev - 1));
       }
+      setPreMomentSnapshot({
+        counts: ctrl.getSkaterCounts(moment.period === 4),
+        momentum: ctrl.momentum,
+      });
+      setMomentOutcomeRevealed(false);
       const res = ctrl.resolveKeyMoment(moment, s1, shouldBoost, s2, shouldBoost);
       setActiveMoment(moment);
       setActiveLineNum(moment.userLineNumber);
@@ -438,7 +479,15 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
     const cands2 = getEligibleUserSlotsForMoment(ctrl.homeTeam, activeMoment, 2);
 
     const s1 = useAiAuto
-      ? pickDefaultAiControlledUserSlot(ctrl.homeTeam, ctrl.awayTeam, activeMoment, 1)
+      ? pickDefaultAiControlledUserSlot(
+          ctrl.homeTeam,
+          ctrl.awayTeam,
+          activeMoment,
+          1,
+          undefined,
+          ctrl.playerStamina,
+          ctrl.playerStamina
+        )
       : cands1.find((s) => s.template.id === previewSlot1Id) ?? cands1[0];
 
     let s2: MatchRosterSlot | undefined;
@@ -449,7 +498,9 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
             ctrl.awayTeam,
             activeMoment,
             2,
-            s1.template.id
+            s1.template.id,
+            ctrl.playerStamina,
+            ctrl.playerStamina
           )
         : cands2.find((s) => s.template.id === previewSlot2Id && s.template.id !== s1.template.id) ??
           cands2.find((s) => s.template.id !== s1.template.id) ??
@@ -461,6 +512,11 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
       setBoostTokensLeft((prev) => Math.max(0, prev - 1));
     }
 
+    setPreMomentSnapshot({
+      counts: ctrl.getSkaterCounts(activeMoment.period === 4),
+      momentum: ctrl.momentum,
+    });
+    setMomentOutcomeRevealed(false);
     const res = ctrl.resolveKeyMoment(activeMoment, s1, actuallyBoosted, s2, actuallyBoosted);
     setActiveResolution(res);
     setTickVersion((v) => v + 1);
@@ -470,6 +526,8 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
   const handleFinish2DPlayback = useCallback(() => {
     const ctrl = controllerRef.current;
     if (!ctrl) return;
+    setMomentOutcomeRevealed(false);
+    setPreMomentSnapshot(null);
     if (period === 4 && ctrl.homeStats.goals !== ctrl.awayStats.goals) {
       finalizeMatch(ctrl.buildFinalResult());
       return;
@@ -662,6 +720,7 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
       | { risk: TacticalRiskMode }
       | { shooting: TacticalShootingMode }
       | { physical: TacticalPhysicalMode }
+      | { rotation: TacticalRotationMode }
   ) => {
     const ctrl = controllerRef.current;
     if (!ctrl) return;
@@ -703,13 +762,30 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
     }
   };
 
-  // Derived UI Data
+  // Derived UI Data — hold goal score, strength & momentum until puck actually hits net in 2D playback!
   const liveCtrl = controllerRef.current;
   const displayResult = finalResult ?? (liveCtrl ? liveCtrl.buildFinalResult() : null);
   const liveCounts = liveCtrl ? liveCtrl.getSkaterCounts(period === 4) : null;
-  const liveHomeScore = finalResult ? finalResult.homeStats.goals : liveCtrl?.homeStats.goals ?? 0;
-  const liveAwayScore = finalResult ? finalResult.awayStats.goals : liveCtrl?.awayStats.goals ?? 0;
-  const momentumVal = liveCtrl?.momentum ?? 0;
+  const isPendingReveal =
+    (stage === 'MOMENT_CLASH' || stage === 'MOMENT_PLAYBACK') &&
+    !momentOutcomeRevealed &&
+    activeResolution !== null;
+  const pendingHomeGoal =
+    isPendingReveal && activeResolution?.goalScoredBy === 'HOME' ? 1 : 0;
+  const pendingAwayGoal =
+    isPendingReveal && activeResolution?.goalScoredBy === 'AWAY' ? 1 : 0;
+  const liveHomeScore = finalResult
+    ? finalResult.homeStats.goals
+    : Math.max(0, (liveCtrl?.homeStats.goals ?? 0) - pendingHomeGoal);
+  const liveAwayScore = finalResult
+    ? finalResult.awayStats.goals
+    : Math.max(0, (liveCtrl?.awayStats.goals ?? 0) - pendingAwayGoal);
+  const displayedCounts =
+    isPendingReveal && preMomentSnapshot ? preMomentSnapshot.counts : liveCounts;
+  const momentumVal =
+    isPendingReveal && preMomentSnapshot
+      ? preMomentSnapshot.momentum
+      : liveCtrl?.momentum ?? 0;
   const momentumHomePct = Math.round(((momentumVal + 100) / 200) * 100);
 
   const periodHeadline = useMemo(() => {
@@ -756,6 +832,7 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
   const tacticsRisk = liveCtrl?.tactics.risk ?? 'BALANCED';
   const tacticsShooting = liveCtrl?.tactics.shooting ?? 'MIXED';
   const tacticsPhysical = liveCtrl?.tactics.physical ?? 'NORMAL';
+  const tacticsRotation = liveCtrl?.tactics.rotation ?? 'BALANCED_LINES';
 
   const dualPreview = useMemo(() => {
     if (!activeMoment || !liveCtrl || !selectedSlot1 || !selectedSlot2) return null;
@@ -768,7 +845,9 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
       boostTokensLeft > 0,
       liveCtrl.momentum,
       liveCtrl.lengthMode,
-      liveCtrl.tactics
+      liveCtrl.tactics,
+      liveCtrl.playerStamina,
+      liveCtrl.playerStamina
     );
   }, [
     activeMoment,
@@ -778,6 +857,7 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
     selectedSlot2,
     tacticsPhysical,
     tacticsRisk,
+    tacticsRotation,
     tacticsShooting,
   ]);
 
@@ -793,7 +873,9 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
       0,
       liveCtrl.momentum,
       liveCtrl.lengthMode,
-      liveCtrl.tactics
+      liveCtrl.tactics,
+      liveCtrl.playerStamina,
+      liveCtrl.playerStamina
     );
   }, [
     activeMoment,
@@ -803,6 +885,7 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
     selectedSlot1,
     tacticsPhysical,
     tacticsRisk,
+    tacticsRotation,
     tacticsShooting,
   ]);
 
@@ -1160,19 +1243,19 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
                     <span className="font-mono-num text-[9.5px] t-accent-text font-bold">
                       {periodHeadline}
                     </span>
-                    {stage !== 'FINISHED' && liveCounts && (
+                    {stage !== 'FINISHED' && displayedCounts && (
                       <span
                         className={`rounded px-1 py-[1px] font-mono-num text-[8.5px] font-extrabold ${
-                          liveCounts.homeHasPP
+                          displayedCounts.homeHasPP
                             ? 'bg-emerald-500/25 text-emerald-300'
-                            : liveCounts.awayHasPP
+                            : displayedCounts.awayHasPP
                             ? 'bg-rose-500/25 text-rose-300'
                             : 'bg-slate-800 text-slate-300'
                         }`}
                       >
-                        {liveCounts.strengthForHome}
-                        {liveCounts.shortestPenaltySec > 0
-                          ? ` ${formatClock(liveCounts.shortestPenaltySec).slice(1)}`
+                        {displayedCounts.strengthForHome}
+                        {displayedCounts.shortestPenaltySec > 0
+                          ? ` ${formatClock(displayedCounts.shortestPenaltySec).slice(1)}`
                           : ''}
                       </span>
                     )}
@@ -1438,6 +1521,32 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
                         ))}
                       </div>
                     </div>
+
+                    <div className="grid grid-cols-[62px_1fr] items-center gap-1.5">
+                      <span className="t-text-muted font-semibold">Rotace</span>
+                      <div className="grid grid-cols-3 gap-1">
+                        {(
+                          [
+                            ['STARS_HEAVY', '1.–2.L'],
+                            ['BALANCED_LINES', 'Střed'],
+                            ['FOUR_LINES_FRESH', '4 lajny'],
+                          ] as Array<[TacticalRotationMode, string]>
+                        ).map(([val, lbl]) => (
+                          <button
+                            key={val}
+                            type="button"
+                            onClick={() => handleSetTactic({ rotation: val })}
+                            className={`py-1 rounded-md font-bold border transition ${
+                              liveCtrl.tactics.rotation === val
+                                ? 'border-[var(--accent)] bg-[var(--accent)]/20 t-text'
+                                : 'border-[var(--border-color)] t-text-muted'
+                            }`}
+                          >
+                            {lbl}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                   </div>
 
                   {/* Coach Actions: Timeout / Pull Goalie / Swap Goalie */}
@@ -1623,6 +1732,9 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
                       const isPicked1 = cand.template.id === selectedSlot1.template.id;
                       const isPicked2 = isDualMoment && cand.template.id === selectedSlot2?.template.id;
                       const activePick = editingLeg === 2 && isDualMoment ? isPicked2 : isPicked1;
+                      const candSta = liveCtrl.getPlayerStamina('HOME', cand);
+                      const staColor =
+                        candSta > 65 ? '#10B981' : candSta > 42 ? '#F59E0B' : '#EF4444';
 
                       return (
                         <button
@@ -1661,10 +1773,21 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
                               size="slot"
                             />
                           </div>
-                          <span className="font-mono-num text-[8.5px] font-bold t-text-sec">
-                            {isPicked1 && isDualMoment ? '1. ' : isPicked2 ? '2. ' : ''}
-                            {cand.assignedSlot}
-                          </span>
+                          <div className="w-full px-0.5 space-y-0.5">
+                            <div className="flex items-center justify-between font-mono-num text-[8px] font-bold">
+                              <span className="t-text-sec">
+                                {isPicked1 && isDualMoment ? '1.' : isPicked2 ? '2.' : ''}
+                                {cand.assignedSlot}
+                              </span>
+                              <span style={{ color: staColor }}>{candSta}%</span>
+                            </div>
+                            <div className="h-[3px] w-full rounded-full bg-black/40 overflow-hidden">
+                              <div
+                                className="h-full rounded-full transition-all"
+                                style={{ width: `${candSta}%`, backgroundColor: staColor }}
+                              />
+                            </div>
+                          </div>
                         </button>
                       );
                     })}
@@ -1679,7 +1802,21 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
                         </p>
                         <p className="font-mono-num text-[9.5px] t-text-muted">
                           {singlePreview.stat1Code} {singlePreview.stat1Val} · {singlePreview.stat2Code}{' '}
-                          {singlePreview.stat2Val}
+                          {singlePreview.stat2Val} ·{' '}
+                          <span
+                            className={
+                              singlePreview.playerStamina > 65
+                                ? 'text-emerald-400 font-bold'
+                                : singlePreview.playerStamina > 42
+                                ? 'text-amber-400 font-bold'
+                                : 'text-rose-400 font-bold'
+                            }
+                          >
+                            STA {singlePreview.playerStamina}%
+                            {singlePreview.fatigueDelta < 0
+                              ? ` (${singlePreview.fatigueDelta})`
+                              : ''}
+                          </span>
                           {singlePreview.tacticalBonus !== 0
                             ? ` · Takt. ${singlePreview.tacticalBonus > 0 ? `+${singlePreview.tacticalBonus}` : singlePreview.tacticalBonus}`
                             : ''}
@@ -1803,14 +1940,29 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
                     userWonDuel={activeResolution.userWonDuel}
                     goalScoredBy={activeResolution.goalScoredBy}
                     userGoalHornId={profile.goalHornId}
+                    onOutcomeTriggered={() => setMomentOutcomeRevealed(true)}
                     onPlaybackComplete={handleFinish2DPlayback}
                   />
 
                   <div className="t-panel-inset p-2.5 space-y-0.5">
-                    <p className="font-heading font-bold t-text text-xs">
-                      {activeResolution.headline}
-                    </p>
-                    <p className="t-text-muted text-[10.5px]">{activeResolution.detail}</p>
+                    {momentOutcomeRevealed ? (
+                      <>
+                        <p className="font-heading font-bold t-text text-xs">
+                          {activeResolution.headline}
+                        </p>
+                        <p className="t-text-muted text-[10.5px]">{activeResolution.detail}</p>
+                      </>
+                    ) : (
+                      <>
+                        <p className="font-heading font-bold t-text text-xs">
+                          Probíhá akce na ledě: {KEY_MOMENT_SCENARIOS[activeMoment.kind].title}...
+                        </p>
+                        <p className="t-text-muted text-[10.5px]">
+                          #{activeResolution.evalResult.slot.template.number}{' '}
+                          {activeResolution.evalResult.slot.template.fullName} v klíčovém souboji!
+                        </p>
+                      </>
+                    )}
                   </div>
                 </div>
 
@@ -2360,6 +2512,7 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
                                 <th className="text-center px-1">H</th>
                                 <th className="text-center px-1">B</th>
                                 <th className="text-center px-1">TM</th>
+                                <th className="text-center px-1">STA</th>
                                 <th className="text-right pr-2 pl-1">TOI</th>
                               </tr>
                             </thead>
@@ -2367,7 +2520,9 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
                               {Object.values(displayResult.playerStats)
                                 .filter((p) => p.teamSide === 'HOME' && p.position !== 'G' && (p.toiSec > 0 || p.shots > 0))
                                 .sort((a, b) => b.goals + b.assists - (a.goals + a.assists) || b.shots - a.shots)
-                                .map((p) => (
+                                .map((p) => {
+                                  const staPct = Math.round(p.stamina ?? 100);
+                                  return (
                                   <tr key={p.playerId}>
                                     <td className="py-1 pl-2 pr-1 font-sans font-semibold t-text truncate max-w-[100px]">
                                       {p.fullName.split(' ').slice(-1)[0]}
@@ -2381,9 +2536,21 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
                                     <td className="text-center px-1 t-text-sec">{p.hits}</td>
                                     <td className="text-center px-1 t-text-sec">{p.blocks}</td>
                                     <td className="text-center px-1 t-text-sec">{p.pim}</td>
+                                    <td
+                                      className={`text-center px-1 font-bold ${
+                                        staPct > 65
+                                          ? 'text-emerald-400'
+                                          : staPct > 42
+                                          ? 'text-amber-400'
+                                          : 'text-rose-400'
+                                      }`}
+                                    >
+                                      {staPct}%
+                                    </td>
                                     <td className="text-right pr-2 pl-1 t-text-muted">{formatToi(p.toiSec)}</td>
                                   </tr>
-                                ))}
+                                  );
+                                })}
                             </tbody>
                           </table>
                         </div>

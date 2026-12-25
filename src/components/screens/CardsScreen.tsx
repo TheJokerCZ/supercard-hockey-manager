@@ -16,7 +16,7 @@ import {
 } from '../../data/cardSeries';
 import { getActiveInstanceIds, getEffectiveCardStats } from '../../engine/cardMath';
 import { HockeyCard } from '../card/HockeyCard';
-import { CardDetailModal } from '../card/CardDetailModal';
+import { CardDetailModal, InspectableCardItem } from '../card/CardDetailModal';
 
 interface CardsScreenProps {
   profile: UserClubProfile;
@@ -35,10 +35,7 @@ export const CardsScreen: React.FC<CardsScreenProps> = ({ profile }) => {
   const [seriesFilter, setSeriesFilter] = useState<SeriesFilter>('ALL');
   const [clubFilter, setClubFilter] = useState<string>('ALL');
   const [sortBy, setSortBy] = useState<SortKey>('OVR');
-  const [selected, setSelected] = useState<{
-    template: PlayerTemplate;
-    instance?: OwnedCardInstance;
-  } | null>(null);
+  const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
 
   const activeIds = useMemo(() => getActiveInstanceIds(profile), [profile]);
 
@@ -158,6 +155,21 @@ export const CardsScreen: React.FC<CardsScreenProps> = ({ profile }) => {
   }, [mode, profile.collection, search, posFilter, seriesFilter, clubFilter, sortBy]);
 
   const uniqueOwnedCount = Object.keys(duplicateCounts).length;
+  const displayedItems = useMemo(() => visibleItems.slice(0, 100), [visibleItems]);
+  const inspectItems = useMemo<InspectableCardItem[]>(
+    () =>
+      displayedItems.map((item) => ({
+        key: item.instance?.instanceId ?? item.template.id,
+        template: item.template,
+        instance: item.instance,
+        contextLabel: mode === 'OWNED' ? 'Moje sbírka' : 'Katalog ligy',
+      })),
+    [displayedItems, mode]
+  );
+  const selectedItem =
+    selectedIndex !== null && inspectItems[selectedIndex]
+      ? inspectItems[selectedIndex]
+      : null;
 
   return (
     <div className="px-4 py-3.5 space-y-3 pb-6">
@@ -330,7 +342,7 @@ export const CardsScreen: React.FC<CardsScreenProps> = ({ profile }) => {
         </div>
       ) : (
         <div className={`grid gap-2.5 pt-1 ${columns === 2 ? 'grid-cols-2' : 'grid-cols-3'}`}>
-          {visibleItems.slice(0, 100).map((item) => {
+          {displayedItems.map((item, idx) => {
             const key = item.instance?.instanceId ?? item.template.id;
             const dup = duplicateCounts[item.template.id] ?? 0;
             const inLineup = item.instance ? activeIds.has(item.instance.instanceId) : false;
@@ -346,7 +358,7 @@ export const CardsScreen: React.FC<CardsScreenProps> = ({ profile }) => {
                   size={columns === 2 ? 'grid' : 'slot'}
                   duplicateCount={mode === 'OWNED' ? dup : 0}
                   isInLineup={inLineup}
-                  onClick={() => setSelected({ template: item.template, instance: item.instance })}
+                  onClick={() => setSelectedIndex(idx)}
                 />
                 {(metricText || isOut) && (
                   <div className="flex items-center justify-between px-1 text-[9.5px] font-mono-num">
@@ -374,11 +386,14 @@ export const CardsScreen: React.FC<CardsScreenProps> = ({ profile }) => {
         </p>
       )}
 
-      {selected && (
+      {selectedItem && selectedIndex !== null && (
         <CardDetailModal
-          template={selected.template}
-          instance={selected.instance}
-          onClose={() => setSelected(null)}
+          template={selectedItem.template}
+          instance={selectedItem.instance}
+          items={inspectItems}
+          currentIndex={selectedIndex}
+          onSelectIndex={setSelectedIndex}
+          onClose={() => setSelectedIndex(null)}
         />
       )}
     </div>

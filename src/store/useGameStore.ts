@@ -2,9 +2,11 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   CaptaincySetup,
   CrestArchetype,
+  DEFAULT_MATCH_TACTICS,
   LineFormation,
   MatchHistoryEntry,
   MatchLengthMode,
+  MatchTacticsState,
   OwnedCardInstance,
   PlayerCareerStats,
   PlayerTemplate,
@@ -345,6 +347,7 @@ function createStarterProfile(input: NewClubInput): UserClubProfile {
     backupGoalieId: gInsts[1]?.instanceId ?? null,
     specialTeams,
     captaincy,
+    tactics: { ...DEFAULT_MATCH_TACTICS },
     matchHistory: [],
   };
 }
@@ -371,6 +374,7 @@ function loadProfile(): UserClubProfile | null {
       lines,
       specialTeams: parsed.specialTeams ?? auto.specialTeams,
       captaincy: parsed.captaincy ?? auto.captaincy,
+      tactics: { ...DEFAULT_MATCH_TACTICS, ...(parsed.tactics ?? {}) },
       matchHistory: Array.isArray(parsed.matchHistory) ? parsed.matchHistory.slice(0, 10) : [],
     };
   } catch {
@@ -470,6 +474,20 @@ export function useGameStore() {
     setProfile((prev) => {
       if (!prev) return prev;
       return { ...prev, captaincy };
+    });
+  }, []);
+
+  const updateTactics = useCallback((patch: Partial<MatchTacticsState>) => {
+    setProfile((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        tactics: {
+          ...DEFAULT_MATCH_TACTICS,
+          ...(prev.tactics ?? {}),
+          ...patch,
+        },
+      };
     });
   }, []);
 
@@ -805,6 +823,7 @@ export function useGameStore() {
     clearLineup,
     updateSpecialTeams,
     updateCaptaincy,
+    updateTactics,
     autoOptimizeLineup,
     openPack,
     addCoins,

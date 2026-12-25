@@ -16,10 +16,14 @@ import {
   getRarityFromOvr,
 } from '../types/game';
 import { getClubById } from '../data/clubs';
-import { getPlayerById } from '../data/players';
+import { PLAYERS, getPlayerById } from '../data/players';
+import { getCardSeriesFromOvr } from '../data/cardSeries';
 import {
+  GOALIE_PILLAR_DEFINITIONS,
+  SKATER_PILLAR_DEFINITIONS,
   computeGoaliePillars,
   computeSkaterPillars,
+  getAbilityTargetSubStats,
   getEffectiveGoalieSubAttributes,
   getEffectiveSkaterSubAttributes,
 } from './attributeEngine';
@@ -520,5 +524,217 @@ export function getCardCollectorMeta(
     age,
     sixStats,
   };
+}
+
+/* =========================================================================
+   PEER-CATEGORY STANDOUT ATTRIBUTE BENCHMARKS (across all 738 PIL players)
+   ========================================================================= */
+
+export type StandoutTier = 'SIGNATURE' | 'STRONG';
+
+export interface StandoutSubHighlight {
+  key: string;
+  delta: number;
+  tier: StandoutTier;
+}
+
+export interface PlayerStandoutHighlights {
+  standoutPillarCodes: Set<string>;
+  pillarDeltas: Record<string, number>;
+  standoutSubMap: Map<string, StandoutSubHighlight>;
+  subDeltas: Record<string, number>;
+}
+
+interface PeerBucketStats {
+  count: number;
+  ovrSum: number;
+  pillarSums: Record<string, number>;
+  subSums: Record<string, number>;
+}
+
+interface PeerBenchmarkEntry {
+  count: number;
+  meanOvr: number;
+  pillarMeans: Record<string, number>;
+  subMeans: Record<string, number>;
+}
+
+let PEER_BENCHMARKS_CACHE: Map<string, PeerBenchmarkEntry> | null = null;
+
+function ensurePeerBenchmarks(): Map<string, PeerBenchmarkEntry> {
+  if (PEER_BENCHMARKS_CACHE) return PEER_BENCHMARKS_CACHE;
+
+  const accum = new Map<string, PeerBucketStats>();
+  const addToBucket = (
+    bucketKey: string,
+    ovr: number,
+    pillars: Array<[string, number]>,
+    subs: Array<[string, number]>
+  ) => {
+    let entry = accum.get(bucketKey);
+    if (!entry) {
+      entry = { count: 0, ovrSum: 0, pillarSums: {}, subSums: {} };
+      accum.set(bucketKey, entry);
+    }
+    entry.count += 1;
+    entry.ovrSum += ovr;
+    for (const [code, val] of pillars) {
+      entry.pillarSums[code] = (entry.pillarSums[code] ?? 0) + val;
+    }
+    for (const [key, val] of subs) {
+      entry.subSums[key] = (entry.subSums[key] ?? 0) + val;
+    }
+  };
+
+  for (const tpl of PLAYERS) {
+    const eff = getEffectiveCardStats(tpl);
+    const seriesId = getCardSeriesFromOvr(tpl.baseOvr, false);
+    const pillars: Array<[string, number]> = [];
+    const subs: Array<[string, number]> = [];
+
+    if (tpl.position === 'G' && eff.goaliePillars && eff.goalieSubStats) {
+      for (const def of GOALIE_PILLAR_DEFINITIONS) {
+        pillars.push([def.code, eff.goaliePillars[def.key]]);
+        for (const s of def.subStats) {
+          subs.push([s.key, eff.goalieSubStats[s.key]]);
+        }
+      }
+    } else if (eff.skaterPillars && eff.skaterSubStats) {
+      for (const def of SKATER_PILLAR_DEFINITIONS) {
+        pillars.push([def.code, eff.skaterPillars[def.key]]);
+        for (const s of def.subStats) {
+          subs.push([s.key, eff.skaterSubStats[s.key]]);
+        }
+      }
+    }
+
+    addToBucket(`${tpl.position}:${seriesId}`, eff.ovr, pillars, subs);
+    addToBucket(`${tpl.position}:ALL`, eff.ovr, pillars, subs);
+  }
+
+  const out = new Map<string, PeerBenchmarkEntry>();
+  for (const [bucketKey, st] of accum.entries()) {
+    const pillarMeans: Record<string, number> = {};
+    for (const [code, sum] of Object.entries(st.pillarSums)) {
+      pillarMeans[code] = sum / st.count;
+    }
+    const subMeans: Record<string, number> = {};
+    for (const [key, sum] of Object.entries(st.subSums)) {
+      subMeans[key] = sum / st.count;
+    }
+    out.set(bucketKey, {
+      count: st.count,
+      meanOvr: st.ovrSum / st.count,
+      pillarMeans,
+      subMeans,
+    });
+  }
+
+  PEER_BENCHMARKS_CACHE = out;
+  return out;
+}
+
+/**
+ * Zjistí pilíře a sub-atributy, ve kterých hráč vyčnívá nad průměrem své
+ * poziční a kvalitativní kategorie (série karet) přepočítané na jeho aktuální OVR.
+ */
+export function computePlayerStandoutAttributes(
+  template: PlayerTemplate,
+  eff: EffectiveCardStats,
+  displayOvr = eff.ovr
+): PlayerStandoutHighlights {
+  const benchmarks = ensurePeerBenchmarks();
+  const seriesId = getCardSeriesFromOvr(displayOvr, false);
+  const rawBucket = benchmarks.get(`${template.position}:${seriesId}`);
+  const bucket =
+    rawBucket && rawBucket.count >= 5
+      ? rawBucket
+      : benchmarks.get(`${template.position}:ALL`);
+
+  const standoutPillarCodes = new Set<string>();
+  const pillarDeltas: Record<string, number> = {};
+  const standoutSubMap = new Map<string, StandoutSubHighlight>();
+  const subDeltas: Record<string, number> = {};
+
+  if (!bucket) {
+    return { standoutPillarCodes, pillarDeltas, standoutSubMap, subDeltas };
+  }
+
+  const ovrShift = displayOvr - bucket.meanOvr;
+  const boostedSet = new Set(getAbilityTargetSubStats(template));
+
+  const pillarList: Array<{ code: string; value: number; delta: number }> = [];
+  const subList: Array<{ key: string; value: number; delta: number; boosted: boolean }> = [];
+
+  if (template.position === 'G' && eff.goaliePillars && eff.goalieSubStats) {
+    for (const def of GOALIE_PILLAR_DEFINITIONS) {
+      const value = eff.goaliePillars[def.key];
+      const delta = Math.round((value - ((bucket.pillarMeans[def.code] ?? value) + ovrShift)) * 10) / 10;
+      pillarDeltas[def.code] = delta;
+      pillarList.push({ code: def.code, value, delta });
+      for (const s of def.subStats) {
+        const sv = eff.goalieSubStats[s.key];
+        const sd = Math.round((sv - ((bucket.subMeans[s.key] ?? sv) + ovrShift)) * 10) / 10;
+        subDeltas[s.key] = sd;
+        subList.push({ key: s.key, value: sv, delta: sd, boosted: boostedSet.has(s.key) });
+      }
+    }
+  } else if (eff.skaterPillars && eff.skaterSubStats) {
+    for (const def of SKATER_PILLAR_DEFINITIONS) {
+      const value = eff.skaterPillars[def.key];
+      const delta = Math.round((value - ((bucket.pillarMeans[def.code] ?? value) + ovrShift)) * 10) / 10;
+      pillarDeltas[def.code] = delta;
+      pillarList.push({ code: def.code, value, delta });
+      for (const s of def.subStats) {
+        const sv = eff.skaterSubStats[s.key];
+        const sd = Math.round((sv - ((bucket.subMeans[s.key] ?? sv) + ovrShift)) * 10) / 10;
+        subDeltas[s.key] = sd;
+        subList.push({ key: s.key, value: sv, delta: sd, boosted: boostedSet.has(s.key) });
+      }
+    }
+  }
+
+  // Standout pillars: top 2 with delta >= 2.0; fallback to #1 pillar if delta >= 0.8
+  const sortedPillars = [...pillarList].sort((a, b) => b.delta - a.delta || b.value - a.value);
+  for (const p of sortedPillars) {
+    if (standoutPillarCodes.size >= 2) break;
+    if (p.delta >= 2.0) standoutPillarCodes.add(p.code);
+  }
+  if (standoutPillarCodes.size === 0 && sortedPillars[0] && sortedPillars[0].delta >= 0.8) {
+    standoutPillarCodes.add(sortedPillars[0].code);
+  }
+
+  // Standout sub-attributes: up to 5 with delta >= 3.0 (or >= 2.2 if ability-boosted);
+  // if fewer than 2 qualify, include top 2 with delta >= 1.5
+  const sortedSubs = [...subList].sort(
+    (a, b) =>
+      b.delta - a.delta ||
+      (b.boosted ? 1 : 0) - (a.boosted ? 1 : 0) ||
+      b.value - a.value
+  );
+
+  const picked: typeof sortedSubs = [];
+  for (const s of sortedSubs) {
+    if (picked.length >= 5) break;
+    if (s.delta >= 3.0 || (s.boosted && s.delta >= 2.2)) {
+      picked.push(s);
+    }
+  }
+  if (picked.length < 2) {
+    for (const s of sortedSubs) {
+      if (picked.length >= 2) break;
+      if (s.delta >= 1.5 && !picked.some((p) => p.key === s.key)) {
+        picked.push(s);
+      }
+    }
+  }
+
+  picked.forEach((s, idx) => {
+    const tier: StandoutTier =
+      s.delta >= 4.5 || (idx === 0 && s.delta >= 2.5) ? 'SIGNATURE' : 'STRONG';
+    standoutSubMap.set(s.key, { key: s.key, delta: s.delta, tier });
+  });
+
+  return { standoutPillarCodes, pillarDeltas, standoutSubMap, subDeltas };
 }
 

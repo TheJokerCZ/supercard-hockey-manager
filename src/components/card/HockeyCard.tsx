@@ -16,10 +16,14 @@ import {
   SKATER_PILLAR_DEFINITIONS,
   getAbilityTargetSubStats,
 } from '../../engine/attributeEngine';
-import { getCardCollectorMeta, getEffectiveCardStats } from '../../engine/cardMath';
+import {
+  computePlayerStandoutAttributes,
+  getCardCollectorMeta,
+  getEffectiveCardStats,
+} from '../../engine/cardMath';
 import { ClubCrest } from '../club/ClubCrest';
 import { AthletePortrait } from './AthletePortrait';
-import { HockeyCardBack } from './HockeyCardBack';
+import { CardBackPillarBlock, HockeyCardBack } from './HockeyCardBack';
 import { audio } from '../../audio/audioEngine';
 
 export type HockeyCardSize = 'slot' | 'grid' | 'hero';
@@ -175,36 +179,46 @@ export const HockeyCard: React.FC<HockeyCardProps> = ({
     : 'rotateY(0deg)';
 
   const boostedSubSet = new Set(getAbilityTargetSubStats(template));
+  const standouts = computePlayerStandoutAttributes(template, eff, eff.ovr);
 
-  const backPillarBlocks: Array<{
-    code: string;
-    label: string;
-    pillarVal: number;
-    subs: Array<{ key: string; code: string; val: number; boosted: boolean }>;
-  }> =
+  const backPillarBlocks: CardBackPillarBlock[] =
     template.position === 'G' && eff.goaliePillars && eff.goalieSubStats
       ? GOALIE_PILLAR_DEFINITIONS.map((p) => ({
           code: p.code,
           label: p.label,
           pillarVal: eff.goaliePillars![p.key],
-          subs: p.subStats.map((s) => ({
-            key: s.key,
-            code: s.code,
-            val: eff.goalieSubStats![s.key],
-            boosted: boostedSubSet.has(s.key),
-          })),
+          isStandout: standouts.standoutPillarCodes.has(p.code),
+          peerDelta: standouts.pillarDeltas[p.code] ?? 0,
+          subs: p.subStats.map((s) => {
+            const hl = standouts.standoutSubMap.get(s.key);
+            return {
+              key: s.key,
+              code: s.code,
+              val: eff.goalieSubStats![s.key],
+              boosted: boostedSubSet.has(s.key),
+              standoutTier: hl?.tier,
+              peerDelta: standouts.subDeltas[s.key] ?? 0,
+            };
+          }),
         }))
       : eff.skaterPillars && eff.skaterSubStats
       ? SKATER_PILLAR_DEFINITIONS.map((p) => ({
           code: p.code,
           label: p.label,
           pillarVal: eff.skaterPillars![p.key],
-          subs: p.subStats.map((s) => ({
-            key: s.key,
-            code: s.code,
-            val: eff.skaterSubStats![s.key],
-            boosted: boostedSubSet.has(s.key),
-          })),
+          isStandout: standouts.standoutPillarCodes.has(p.code),
+          peerDelta: standouts.pillarDeltas[p.code] ?? 0,
+          subs: p.subStats.map((s) => {
+            const hl = standouts.standoutSubMap.get(s.key);
+            return {
+              key: s.key,
+              code: s.code,
+              val: eff.skaterSubStats![s.key],
+              boosted: boostedSubSet.has(s.key),
+              standoutTier: hl?.tier,
+              peerDelta: standouts.subDeltas[s.key] ?? 0,
+            };
+          }),
         }))
       : [];
 

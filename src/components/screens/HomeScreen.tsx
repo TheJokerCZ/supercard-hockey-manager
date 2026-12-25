@@ -22,7 +22,7 @@ import { PLAYERS, getPlayerById } from '../../data/players';
 import { useDesignTheme } from '../../themes/ThemeContext';
 import { ClubCrest } from '../club/ClubCrest';
 import { HockeyCard } from '../card/HockeyCard';
-import { CardDetailModal } from '../card/CardDetailModal';
+import { CardDetailModal, InspectableCardItem } from '../card/CardDetailModal';
 import { ExhibitionMatchModal } from '../match/ExhibitionMatchModal';
 import type { MatchCompletionPayload } from '../../store/useGameStore';
 
@@ -100,10 +100,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   onRecordMatchResult,
 }) => {
   const { openStudio } = useDesignTheme();
-  const [inspectCard, setInspectCard] = useState<{
-    template: PlayerTemplate;
-    instance?: OwnedCardInstance;
-  } | null>(null);
+  const [inspectIndex, setInspectIndex] = useState<number | null>(null);
   const [showExhibition, setShowExhibition] = useState(false);
   const [phaseNotice, setPhaseNotice] = useState<'SEASON' | null>(null);
   const [showcaseTab, setShowcaseTab] = useState<HomeShowcaseTab>('CARDS');
@@ -123,6 +120,21 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       .sort((a, b) => b.ovr - a.ovr)
       .slice(0, 4);
   }, [profile.collection]);
+
+  const topInspectItems = useMemo<InspectableCardItem[]>(
+    () =>
+      topCards.map((item, idx) => ({
+        key: item.instance.instanceId,
+        template: item.template,
+        instance: item.instance,
+        contextLabel: `Top ${idx + 1} · Nejlepší karty`,
+      })),
+    [topCards]
+  );
+  const inspectedTop =
+    inspectIndex !== null && topInspectItems[inspectIndex]
+      ? topInspectItems[inspectIndex]
+      : null;
 
   const rivalClubs = useMemo(() => {
     const mapped = FEATURED_RIVAL_IDS.map((id) => CLUBS.find((c) => c.id === id)).filter(
@@ -283,7 +295,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             <p className="text-[11.5px] font-bold t-text mb-1.5">Klíčová karta kádru</p>
             <button
               onClick={() => {
-                setInspectCard({ template: starCard.template, instance: starCard.instance });
+                setInspectIndex(0);
               }}
               className="w-full t-panel-inset px-3 py-2.5 flex items-center justify-between gap-2.5 text-left hover:border-[#343942] transition"
             >
@@ -446,13 +458,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           {showcaseTab === 'CARDS' && (
             <div className="space-y-3">
               <div className="grid grid-cols-2 gap-2.5">
-                {topCards.slice(0, 4).map((item) => (
+                {topCards.slice(0, 4).map((item, idx) => (
                   <HockeyCard
                     key={item.instance.instanceId}
                     template={item.template}
                     instance={item.instance}
                     size="grid"
-                    onClick={() => setInspectCard(item)}
+                    onClick={() => setInspectIndex(idx)}
                   />
                 ))}
               </div>
@@ -555,11 +567,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         </div>
       </div>
 
-      {inspectCard && (
+      {inspectedTop && inspectIndex !== null && (
         <CardDetailModal
-          template={inspectCard.template}
-          instance={inspectCard.instance}
-          onClose={() => setInspectCard(null)}
+          template={inspectedTop.template}
+          instance={inspectedTop.instance}
+          items={topInspectItems}
+          currentIndex={inspectIndex}
+          onSelectIndex={setInspectIndex}
+          onClose={() => setInspectIndex(null)}
         />
       )}
 

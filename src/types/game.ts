@@ -342,17 +342,20 @@ export type MatchLengthMode = 'QUICK' | 'STANDARD' | 'FULL';
 export type TacticalRiskMode = 'CAUTIOUS' | 'BALANCED' | 'HIGH_PRESSURE';
 export type TacticalShootingMode = 'SHOOT_OFTEN' | 'MIXED' | 'PATIENT_COMBO';
 export type TacticalPhysicalMode = 'DISCIPLINED' | 'NORMAL' | 'HEAVY_HITS';
+export type TacticalRotationMode = 'STARS_HEAVY' | 'BALANCED_LINES' | 'FOUR_LINES_FRESH';
 
 export interface MatchTacticsState {
   risk: TacticalRiskMode;
   shooting: TacticalShootingMode;
   physical: TacticalPhysicalMode;
+  rotation: TacticalRotationMode;
 }
 
 export const DEFAULT_MATCH_TACTICS: MatchTacticsState = {
   risk: 'BALANCED',
   shooting: 'MIXED',
   physical: 'NORMAL',
+  rotation: 'BALANCED_LINES',
 };
 
 export interface MatchHistoryEntry {
@@ -402,6 +405,7 @@ export interface UserClubProfile {
   backupGoalieId: string | null;
   specialTeams?: SpecialTeamsSetup;
   captaincy?: CaptaincySetup;
+  tactics?: MatchTacticsState;
   matchHistory?: MatchHistoryEntry[];
 }
 

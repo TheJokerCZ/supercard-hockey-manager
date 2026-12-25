@@ -1,7 +1,9 @@
 import {
   ClubTeam,
   CrestArchetype,
+  DEFAULT_MATCH_TACTICS,
   MatchLengthMode,
+  MatchTacticsState,
   OwnedCardInstance,
   PlayerTemplate,
   SlotCode,
@@ -120,6 +122,10 @@ export interface PlayerMatchStatLine {
   faceoffsWon: number;
   faceoffsTaken: number;
   toiSec: number;
+  ppToiSec: number;
+  pkToiSec: number;
+  stamina: number;
+  minStamina: number;
   shifts: number;
   duelsWon: number;
   duelsPlayed: number;
@@ -181,6 +187,7 @@ export interface MatchTeamSetup {
   shootoutPickOrder: MatchRosterSlot[];
   captainId: string | null;
   alternateIds: string[];
+  defaultTactics?: MatchTacticsState;
 }
 
 export interface MatchSimulationResult {
@@ -543,6 +550,7 @@ export function buildMatchTeamFromUserProfile(profile: UserClubProfile): MatchTe
     shootoutPickOrder,
     captainId,
     alternateIds,
+    defaultTactics: { ...DEFAULT_MATCH_TACTICS, ...(profile.tactics ?? {}) },
   };
 }
 

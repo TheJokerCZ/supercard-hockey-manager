@@ -1,10 +1,28 @@
-import React, { useMemo, useState } from 'react';
-import { Shield, Sparkles, Trash2, Wand2, X } from 'lucide-react';
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  ArrowLeftRight,
+  ChevronLeft,
+  ChevronRight,
+  Eye,
+  Flame,
+  Shield,
+  SlidersHorizontal,
+  Sparkles,
+  Trash2,
+  Wand2,
+  X,
+} from 'lucide-react';
 import {
   CaptaincySetup,
+  DEFAULT_MATCH_TACTICS,
+  MatchTacticsState,
   OwnedCardInstance,
   PlayerTemplate,
   SpecialTeamsSetup,
+  TacticalPhysicalMode,
+  TacticalRiskMode,
+  TacticalRotationMode,
+  TacticalShootingMode,
   UserClubProfile,
 } from '../../types/game';
 import { getPlayerById } from '../../data/players';
@@ -17,6 +35,7 @@ import {
 import { SlotTarget, buildAutoSpecialTeamsAndCaptaincy } from '../../store/useGameStore';
 import { useDesignTheme } from '../../themes/ThemeContext';
 import { HockeyCard } from '../card/HockeyCard';
+import { CardDetailModal, InspectableCardItem } from '../card/CardDetailModal';
 import { audio } from '../../audio/audioEngine';
 
 interface LineupScreenProps {
@@ -26,10 +45,12 @@ interface LineupScreenProps {
   onClearLineup: () => void;
   onUpdateSpecialTeams: (next: SpecialTeamsSetup) => void;
   onUpdateCaptaincy: (next: CaptaincySetup) => void;
+  onUpdateTactics: (patch: Partial<MatchTacticsState>) => void;
   onAutoOptimize: () => void;
 }
 
-type LineTab = 1 | 2 | 3 | 4 | 'G' | 'SPECIAL';
+type LineTab = 1 | 2 | 3 | 4 | 'G' | 'SPECIAL' | 'TACTICS';
+const LINE_TAB_ORDER: LineTab[] = [1, 2, 3, 4, 'G', 'SPECIAL', 'TACTICS'];
 type SpecialSubTab = 'PP' | 'PK' | 'OT_SO' | 'CAP';
 
 type SpecialPickerTarget =
@@ -56,6 +77,7 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
   onClearLineup,
   onUpdateSpecialTeams,
   onUpdateCaptaincy,
+  onUpdateTactics,
   onAutoOptimize,
 }) => {
   const { themeId } = useDesignTheme();
@@ -64,6 +86,11 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
   const [pickerTarget, setPickerTarget] = useState<SlotTarget | null>(null);
   const [specialPicker, setSpecialPicker] = useState<SpecialPickerTarget | null>(null);
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
+  const [inspectState, setInspectState] = useState<{
+    source: 'LINEUP' | 'PICKER';
+    index: number;
+  } | null>(null);
+  const tabTouchRef = useRef<{ x: number; y: number } | null>(null);
 
   const byId = useMemo(
     () => new Map(profile.collection.map((i) => [i.instanceId, i])),
@@ -77,6 +104,79 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
   );
   const specialTeams = profile.specialTeams ?? fallbackSpecial.specialTeams;
   const captaincy = profile.captaincy ?? fallbackSpecial.captaincy;
+  const tactics: MatchTacticsState = useMemo(
+    () => ({ ...DEFAULT_MATCH_TACTICS, ...(profile.tactics ?? {}) }),
+    [profile.tactics]
+  );
+
+  const currentTabIdx = LINE_TAB_ORDER.indexOf(activeTab);
+  const stepTab = (dir: -1 | 1) => {
+    const nextIdx = (currentTabIdx + dir + LINE_TAB_ORDER.length) % LINE_TAB_ORDER.length;
+    setActiveTab(LINE_TAB_ORDER[nextIdx]);
+  };
+
+  const handleRinkTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    const t = e.touches[0];
+    tabTouchRef.current = { x: t.clientX, y: t.clientY };
+  };
+  const handleRinkTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (!tabTouchRef.current) return;
+    const t = e.changedTouches[0];
+    const dx = t.clientX - tabTouchRef.current.x;
+    const dy = t.clientY - tabTouchRef.current.y;
+    tabTouchRef.current = null;
+    if (Math.abs(dx) >= 56 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+      stepTab(dx < 0 ? 1 : -1);
+    }
+  };
+
+  const lineupInspectItems = useMemo<InspectableCardItem[]>(() => {
+    const list: InspectableCardItem[] = [];
+    const pushIfPresent = (
+      instanceId: string | null | undefined,
+      target: SlotTarget,
+      ctx: string
+    ) => {
+      if (!instanceId) return;
+      const inst = byId.get(instanceId);
+      if (!inst) return;
+      const tpl = getPlayerById(inst.templateId);
+      if (!tpl) return;
+      list.push({
+        key: `lineup-${ctx}-${inst.instanceId}`,
+        template: tpl,
+        instance: inst,
+        contextLabel: ctx,
+        actionLabel: 'Vyměnit hráče na tomto postu',
+        onAction: () => {
+          setInspectState(null);
+          setPickerTarget(target);
+        },
+      });
+    };
+
+    for (const line of profile.lines) {
+      const ln = line.lineNumber;
+      pushIfPresent(line.lw, { kind: 'LINE', lineNumber: ln, slot: 'lw' }, `${ln}. lajna · LW`);
+      pushIfPresent(line.c, { kind: 'LINE', lineNumber: ln, slot: 'c' }, `${ln}. lajna · C`);
+      pushIfPresent(line.rw, { kind: 'LINE', lineNumber: ln, slot: 'rw' }, `${ln}. lajna · RW`);
+      if (ln <= 3) {
+        pushIfPresent(line.ld, { kind: 'LINE', lineNumber: ln, slot: 'ld' }, `${ln}. lajna · LD`);
+        pushIfPresent(line.rd, { kind: 'LINE', lineNumber: ln, slot: 'rd' }, `${ln}. lajna · RD`);
+      }
+    }
+    pushIfPresent(profile.starterGoalieId, { kind: 'GOALIE', role: 'starter' }, '1. brankář');
+    pushIfPresent(profile.backupGoalieId, { kind: 'GOALIE', role: 'backup' }, '2. brankář');
+    return list;
+  }, [profile.lines, profile.starterGoalieId, profile.backupGoalieId, byId]);
+
+  const openLineupInspect = (ctx: string, instanceId: string) => {
+    const key = `lineup-${ctx}-${instanceId}`;
+    const idx = lineupInspectItems.findIndex((i) => i.key === key);
+    if (idx >= 0) {
+      setInspectState({ source: 'LINEUP', index: idx });
+    }
+  };
 
   const currentLine = typeof activeTab === 'number' ? profile.lines[activeTab - 1] : null;
   const lineCards = useMemo(
@@ -130,6 +230,10 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
     const isCenterSlot = target.kind === 'LINE' && target.slot === 'c';
     const centerVha = isCenterSlot && eff?.skaterSubStats ? eff.skaterSubStats.vha : null;
     const cap = getCapBadge(instanceId);
+    const ctxLabel =
+      target.kind === 'GOALIE'
+        ? SLOT_LABEL[target.role]
+        : `${target.lineNumber}. lajna · ${SLOT_LABEL[target.slot]}`;
 
     return (
       <div className="flex flex-col items-center gap-1 min-w-0">
@@ -158,6 +262,20 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
             </span>
           )}
           {renderConditionPill(inst)}
+          {tpl && inst && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setPickerTarget(target);
+              }}
+              className="rounded bg-white/10 hover:bg-white/20 px-1 py-[1px] text-[8px] font-bold t-text inline-flex items-center gap-0.5 transition"
+              title="Vyměnit hráče"
+              aria-label={`Vyměnit hráče na pozici ${label}`}
+            >
+              <ArrowLeftRight className="w-2.5 h-2.5" />
+            </button>
+          )}
         </div>
         {tpl && inst ? (
           <HockeyCard
@@ -165,7 +283,7 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
             instance={inst}
             size="slot"
             chemistryBonus={bonus}
-            onClick={() => setPickerTarget(target)}
+            onClick={() => openLineupInspect(ctxLabel, inst.instanceId)}
           />
         ) : (
           <button
@@ -241,6 +359,7 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
       tec: number;
       unik: number;
       blk: number;
+      vyd: number;
       inUse: boolean;
       naturalMatch: boolean;
     }> = [];
@@ -261,6 +380,7 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
         tec: eff.skaterSubStats?.tec ?? 0,
         unik: eff.skaterSubStats?.unik ?? 0,
         blk: eff.skaterSubStats?.blk ?? 0,
+        vyd: eff.skaterSubStats?.vyd ?? eff.goalieSubStats?.odl ?? 0,
         inUse: activeIds.has(inst.instanceId),
         naturalMatch: tpl.slot === wantSlotUpper,
       });
@@ -273,6 +393,37 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
     });
     return list;
   }, [pickerTarget, specialPicker, profile.collection, activeIds]);
+
+  const pickerInspectItems = useMemo<InspectableCardItem[]>(() => {
+    return pickerCandidates.map((cand) => ({
+      key: `picker-${cand.instance.instanceId}`,
+      template: cand.template,
+      instance: cand.instance,
+      contextLabel: pickerTarget
+        ? pickerTarget.kind === 'GOALIE'
+          ? `Výběr · ${SLOT_LABEL[pickerTarget.role]}`
+          : `${pickerTarget.lineNumber}. lajna · ${SLOT_LABEL[pickerTarget.slot]}`
+        : 'Speciální role',
+      actionLabel: 'Nasadit na tento post',
+      onAction: () => {
+        audio.playCardFlip();
+        if (pickerTarget) {
+          onAssignSlot(pickerTarget, cand.instance.instanceId);
+          setPickerTarget(null);
+        } else {
+          handleAssignSpecial(cand.instance.instanceId);
+        }
+        setInspectState(null);
+      },
+    }));
+  }, [pickerCandidates, pickerTarget, onAssignSlot]);
+
+  const activeInspectItems =
+    inspectState?.source === 'PICKER' ? pickerInspectItems : lineupInspectItems;
+  const activeInspectItem =
+    inspectState && activeInspectItems[inspectState.index]
+      ? activeInspectItems[inspectState.index]
+      : null;
 
   const handleAssignSpecial = (instanceId: string | null) => {
     if (!specialPicker) return;
@@ -328,15 +479,59 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
       : captaincy[specialPicker.role]
     : null;
 
+  // Projected tactical impact bars (0..100) for the Taktika tab
+  const tacticalMeters = useMemo(() => {
+    const offense = Math.min(
+      100,
+      Math.max(
+        18,
+        50 +
+          (tactics.risk === 'HIGH_PRESSURE' ? 26 : tactics.risk === 'CAUTIOUS' ? -18 : 0) +
+          (tactics.shooting === 'PATIENT_COMBO' ? 10 : tactics.shooting === 'SHOOT_OFTEN' ? 6 : 0) +
+          (tactics.rotation === 'STARS_HEAVY' ? 10 : tactics.rotation === 'FOUR_LINES_FRESH' ? -4 : 0)
+      )
+    );
+    const defense = Math.min(
+      100,
+      Math.max(
+        18,
+        52 +
+          (tactics.risk === 'CAUTIOUS' ? 26 : tactics.risk === 'HIGH_PRESSURE' ? -18 : 0) +
+          (tactics.physical === 'DISCIPLINED' ? 10 : tactics.physical === 'HEAVY_HITS' ? 4 : 0) +
+          (tactics.rotation === 'FOUR_LINES_FRESH' ? 6 : 0)
+      )
+    );
+    const staminaDrain = Math.min(
+      100,
+      Math.max(
+        18,
+        48 +
+          (tactics.risk === 'HIGH_PRESSURE' ? 22 : tactics.risk === 'CAUTIOUS' ? -14 : 0) +
+          (tactics.physical === 'HEAVY_HITS' ? 14 : tactics.physical === 'DISCIPLINED' ? -6 : 0) +
+          (tactics.rotation === 'STARS_HEAVY' ? 16 : tactics.rotation === 'FOUR_LINES_FRESH' ? -16 : 0)
+      )
+    );
+    const penaltyRisk = Math.min(
+      100,
+      Math.max(
+        12,
+        42 +
+          (tactics.physical === 'HEAVY_HITS' ? 38 : tactics.physical === 'DISCIPLINED' ? -26 : 0) +
+          (tactics.risk === 'HIGH_PRESSURE' ? 8 : 0)
+      )
+    );
+    return { offense, defense, staminaDrain, penaltyRisk };
+  }, [tactics]);
+
   return (
     <div className="px-4 py-3.5 space-y-3 pb-6">
       <div className="flex items-center justify-between gap-2">
         <div className="min-w-0">
           <h1 className="font-heading text-lg font-bold t-text leading-tight">
-            Sestava & formace
+            Sestava a Taktika
           </h1>
           <p className="text-[11px] t-text-muted truncate">
-            <span className="font-mono-num">{activeIds.size}/20</span> hráčů · Auto vyplní i PP/PK/C/A
+            <span className="font-mono-num">{activeIds.size}/20</span> hráčů · Ťukni na kartu pro detail a listování ← →
           </p>
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
@@ -360,10 +555,10 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
         </div>
       </div>
 
-      {/* 6 Formation Tabs */}
+      {/* 7 Formation & Tactics Tabs */}
       <div className="t-panel overflow-hidden">
-        <div className="grid grid-cols-6 text-[10px]">
-          {([1, 2, 3, 4, 'G', 'SPECIAL'] as LineTab[]).map((tab) => {
+        <div className="grid grid-cols-[1fr_1fr_1fr_1fr_1.1fr_1.15fr_1.45fr] text-[10px]">
+          {LINE_TAB_ORDER.map((tab) => {
             const active = activeTab === tab;
             return (
               <button
@@ -377,11 +572,40 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
                     : 't-text-muted font-medium hover:t-text-sec'
                 }`}
               >
-                {tab === 'G' ? 'Gól.' : tab === 'SPECIAL' ? 'Spec.' : `${tab}.L`}
+                {tab === 'G'
+                  ? 'Gól.'
+                  : tab === 'SPECIAL'
+                  ? 'Spec.'
+                  : tab === 'TACTICS'
+                  ? 'Taktika'
+                  : `${tab}.L`}
               </button>
             );
           })}
         </div>
+      </div>
+
+      {/* Quick Left / Right tab step bar */}
+      <div className="flex items-center justify-between gap-2 px-0.5 text-[10px] t-text-muted">
+        <button
+          type="button"
+          onClick={() => stepTab(-1)}
+          className="inline-flex items-center gap-0.5 rounded-lg t-btn-ghost px-2 py-1 text-[10px] font-semibold"
+          aria-label="Předchozí sekce"
+        >
+          <ChevronLeft className="w-3 h-3" /> Předchozí
+        </button>
+        <span className="font-mono-num text-[9.5px]">
+          {currentTabIdx + 1}/{LINE_TAB_ORDER.length} · přejeď ← →
+        </span>
+        <button
+          type="button"
+          onClick={() => stepTab(1)}
+          className="inline-flex items-center gap-0.5 rounded-lg t-btn-ghost px-2 py-1 text-[10px] font-semibold"
+          aria-label="Další sekce"
+        >
+          Další <ChevronRight className="w-3 h-3" />
+        </button>
       </div>
 
       {typeof activeTab === 'number' && (
@@ -415,7 +639,11 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
       )}
 
       {typeof activeTab === 'number' && currentLine ? (
-        <div className="relative t-rink p-3.5 overflow-hidden">
+        <div
+          onTouchStart={handleRinkTouchStart}
+          onTouchEnd={handleRinkTouchEnd}
+          className="relative t-rink p-3.5 overflow-hidden"
+        >
           <div className="absolute inset-x-0 top-[46%] h-[1.5px] pointer-events-none" style={{ backgroundColor: 'var(--rink-line)' }} />
           <div className="absolute left-1/2 top-[46%] -translate-x-1/2 -translate-y-1/2 w-24 h-24 rounded-full border pointer-events-none" style={{ borderColor: 'var(--rink-line)' }} />
           <div className="absolute inset-x-10 bottom-2 h-10 rounded-t-full border-t border-x pointer-events-none" style={{ borderColor: 'var(--rink-crease)' }} />
@@ -450,7 +678,11 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
           )}
         </div>
       ) : activeTab === 'G' ? (
-        <div className="relative t-rink p-5 overflow-hidden">
+        <div
+          onTouchStart={handleRinkTouchStart}
+          onTouchEnd={handleRinkTouchEnd}
+          className="relative t-rink p-5 overflow-hidden"
+        >
           <div className="absolute left-1/2 bottom-0 -translate-x-1/2 w-52 h-24 rounded-t-full border-t-2 border-x-2 pointer-events-none" style={{ borderColor: 'var(--rink-crease)' }} />
           <p className={`relative z-10 text-center text-[11px] font-semibold mb-4 ${darkRink ? 'text-slate-300' : 'text-slate-700'}`}>
             Brankářská dvojice
@@ -462,6 +694,247 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
           <p className={`relative z-10 mt-5 text-center text-[11px] ${darkRink ? 'text-slate-300' : 'text-slate-600'}`}>
             V živém zápase lze kdykoli přepnout z jedničky na náhradníka přes Střídačku!
           </p>
+        </div>
+      ) : activeTab === 'TACTICS' ? (
+        /* TACTICS TAB — Saved club tactics applied to every match */
+        <div
+          onTouchStart={handleRinkTouchStart}
+          onTouchEnd={handleRinkTouchEnd}
+          className="space-y-3"
+        >
+          {/* Quick Presets */}
+          <div className="t-panel p-3 space-y-2">
+            <div className="flex items-center gap-1.5 text-xs font-bold t-text">
+              <SlidersHorizontal className="w-3.5 h-3.5 t-accent-text" />
+              <span>Rychlé taktické předvolby</span>
+            </div>
+            <div className="grid grid-cols-3 gap-1.5">
+              {(
+                [
+                  {
+                    label: 'Vyvážený',
+                    sub: 'Univerzál',
+                    preset: {
+                      risk: 'BALANCED',
+                      shooting: 'MIXED',
+                      physical: 'NORMAL',
+                      rotation: 'BALANCED_LINES',
+                    } as MatchTacticsState,
+                  },
+                  {
+                    label: 'Tlak & kombo',
+                    sub: 'Ofenziva',
+                    preset: {
+                      risk: 'HIGH_PRESSURE',
+                      shooting: 'PATIENT_COMBO',
+                      physical: 'NORMAL',
+                      rotation: 'STARS_HEAVY',
+                    } as MatchTacticsState,
+                  },
+                  {
+                    label: 'Beton & hity',
+                    sub: 'Defenziva',
+                    preset: {
+                      risk: 'CAUTIOUS',
+                      shooting: 'SHOOT_OFTEN',
+                      physical: 'HEAVY_HITS',
+                      rotation: 'FOUR_LINES_FRESH',
+                    } as MatchTacticsState,
+                  },
+                ]
+              ).map((item) => {
+                const isMatch =
+                  tactics.risk === item.preset.risk &&
+                  tactics.shooting === item.preset.shooting &&
+                  tactics.physical === item.preset.physical &&
+                  tactics.rotation === item.preset.rotation;
+                return (
+                  <button
+                    key={item.label}
+                    type="button"
+                    onClick={() => {
+                      audio.playConfirm();
+                      onUpdateTactics(item.preset);
+                    }}
+                    className={`rounded-xl p-2 border text-center transition ${
+                      isMatch
+                        ? 'border-[var(--accent)] bg-[var(--accent)]/16 t-text'
+                        : 'border-[var(--border-color)] t-panel-inset t-text-sec hover:opacity-90'
+                    }`}
+                  >
+                    <span className="block text-[10.5px] font-extrabold leading-tight">
+                      {item.label}
+                    </span>
+                    <span className="block text-[9px] t-text-muted mt-0.5">{item.sub}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 1. Risk & Forecheck */}
+          <div className="t-panel p-3 space-y-2">
+            <p className="font-heading text-xs font-bold t-text">Herní riziko a forčeking</p>
+            <div className="grid grid-cols-3 gap-1.5">
+              {(
+                [
+                  ['CAUTIOUS', 'Jistota', 'Pevnější obrana, nižší únava'],
+                  ['BALANCED', 'Střed', 'Vyvážený styl 5v5'],
+                  ['HIGH_PRESSURE', 'Tlak', '+Útok, vyšší spotřeba Staminy'],
+                ] as Array<[TacticalRiskMode, string, string]>
+              ).map(([val, title, desc]) => {
+                const active = tactics.risk === val;
+                return (
+                  <button
+                    key={val}
+                    type="button"
+                    onClick={() => onUpdateTactics({ risk: val })}
+                    className={`rounded-xl p-2 border text-left transition ${
+                      active
+                        ? 'border-[var(--accent)] bg-[var(--accent)]/18 t-text'
+                        : 'border-[var(--border-color)] t-panel-inset t-text-sec'
+                    }`}
+                  >
+                    <span className="block text-[11px] font-extrabold">{title}</span>
+                    <span className="block text-[8.5px] t-text-muted leading-tight mt-0.5">
+                      {desc}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 2. Shooting Style */}
+          <div className="t-panel p-3 space-y-2">
+            <p className="font-heading text-xs font-bold t-text">Ofenzivní styl a střelba</p>
+            <div className="grid grid-cols-3 gap-1.5">
+              {(
+                [
+                  ['SHOOT_OFTEN', 'Pálit', 'Více střel, tečí a dorážek'],
+                  ['MIXED', 'Mix', 'Přirozený výběr akcí'],
+                  ['PATIENT_COMBO', 'Kombo', 'Více 2-karetních kombinací'],
+                ] as Array<[TacticalShootingMode, string, string]>
+              ).map(([val, title, desc]) => {
+                const active = tactics.shooting === val;
+                return (
+                  <button
+                    key={val}
+                    type="button"
+                    onClick={() => onUpdateTactics({ shooting: val })}
+                    className={`rounded-xl p-2 border text-left transition ${
+                      active
+                        ? 'border-[var(--accent)] bg-[var(--accent)]/18 t-text'
+                        : 'border-[var(--border-color)] t-panel-inset t-text-sec'
+                    }`}
+                  >
+                    <span className="block text-[11px] font-extrabold">{title}</span>
+                    <span className="block text-[8.5px] t-text-muted leading-tight mt-0.5">
+                      {desc}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 3. Physicality & Discipline */}
+          <div className="t-panel p-3 space-y-2">
+            <p className="font-heading text-xs font-bold t-text">Fyzický důraz a disciplína</p>
+            <div className="grid grid-cols-3 gap-1.5">
+              {(
+                [
+                  ['DISCIPLINED', 'Čistě', 'Méně faulů, bonus k vypichování'],
+                  ['NORMAL', 'Normál', 'Vyrovnaný důraz a buly'],
+                  ['HEAVY_HITS', 'Tvrdě', 'Silné hity, více únavy i TM'],
+                ] as Array<[TacticalPhysicalMode, string, string]>
+              ).map(([val, title, desc]) => {
+                const active = tactics.physical === val;
+                return (
+                  <button
+                    key={val}
+                    type="button"
+                    onClick={() => onUpdateTactics({ physical: val })}
+                    className={`rounded-xl p-2 border text-left transition ${
+                      active
+                        ? 'border-[var(--accent)] bg-[var(--accent)]/18 t-text'
+                        : 'border-[var(--border-color)] t-panel-inset t-text-sec'
+                    }`}
+                  >
+                    <span className="block text-[11px] font-extrabold">{title}</span>
+                    <span className="block text-[8.5px] t-text-muted leading-tight mt-0.5">
+                      {desc}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 4. Line Rotation & Stamina Management */}
+          <div className="t-panel p-3 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <p className="font-heading text-xs font-bold t-text">Vytížení lajn a Stamina</p>
+              <span className="inline-flex items-center gap-0.5 text-[9.5px] font-mono-num text-emerald-400 font-bold">
+                <Flame className="w-3 h-3" /> Vliv na únavu
+              </span>
+            </div>
+            <div className="grid grid-cols-3 gap-1.5">
+              {(
+                [
+                  ['STARS_HEAVY', '1.–2. lajna', 'Hvězdy častěji, rychleji se unaví'],
+                  ['BALANCED_LINES', 'Střední', 'Standardní rozložení TOI'],
+                  ['FOUR_LINES_FRESH', '4 lajny', 'Šetří Staminu pro závěr'],
+                ] as Array<[TacticalRotationMode, string, string]>
+              ).map(([val, title, desc]) => {
+                const active = tactics.rotation === val;
+                return (
+                  <button
+                    key={val}
+                    type="button"
+                    onClick={() => onUpdateTactics({ rotation: val })}
+                    className={`rounded-xl p-2 border text-left transition ${
+                      active
+                        ? 'border-[var(--accent)] bg-[var(--accent)]/18 t-text'
+                        : 'border-[var(--border-color)] t-panel-inset t-text-sec'
+                    }`}
+                  >
+                    <span className="block text-[11px] font-extrabold">{title}</span>
+                    <span className="block text-[8.5px] t-text-muted leading-tight mt-0.5">
+                      {desc}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Live Projected Impact Bars */}
+          <div className="t-panel p-3 space-y-2">
+            <p className="font-heading text-xs font-bold t-text">Profil nastavení v zápase</p>
+            {[
+              { label: 'Ofenzivní tlak', val: tacticalMeters.offense, color: '#0ea5e9' },
+              { label: 'Pevnost obrany', val: tacticalMeters.defense, color: '#10b981' },
+              { label: 'Spotřeba Staminy', val: tacticalMeters.staminaDrain, color: '#f59e0b' },
+              { label: 'Riziko vyloučení', val: tacticalMeters.penaltyRisk, color: '#f43f5e' },
+            ].map((m) => (
+              <div key={m.label} className="space-y-1">
+                <div className="flex items-center justify-between text-[10.5px]">
+                  <span className="t-text-sec font-medium">{m.label}</span>
+                  <span className="font-mono-num font-bold t-text">{m.val} %</span>
+                </div>
+                <div className="h-1.5 rounded-full bg-[var(--surface-3)] overflow-hidden">
+                  <div
+                    className="h-full rounded-full transition-all duration-300"
+                    style={{ width: `${m.val}%`, backgroundColor: m.color }}
+                  />
+                </div>
+              </div>
+            ))}
+            <p className="text-[10px] t-text-muted pt-1 leading-snug">
+              Taktika se automaticky přenese do každého živého 2D zápasu i rychlé simulace. Během utkání ji můžeš dál měnit na střídačce.
+            </p>
+          </div>
         </div>
       ) : (
         /* SPECIAL TEAMS & CAPTAINCY TAB */
@@ -625,40 +1098,59 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
               </div>
             )}
             <div className="flex-1 overflow-y-auto p-3 pb-safe grid grid-cols-2 gap-2.5">
-              {pickerCandidates.map(({ instance, template, vha, tec, unik, blk, inUse, naturalMatch }) => (
+              {pickerCandidates.map(({ instance, template, vha, tec, unik, blk, vyd, inUse, naturalMatch }, candIdx) => (
                 <div key={instance.instanceId} className="flex flex-col gap-1">
-                  <HockeyCard
-                    template={template}
-                    instance={instance}
-                    size="grid"
-                    isInLineup={Boolean(pickerTarget) && inUse}
-                    onClick={() => {
-                      audio.playCardFlip();
-                      if (pickerTarget) {
-                        onAssignSlot(pickerTarget, instance.instanceId);
-                        setPickerTarget(null);
-                      } else {
-                        handleAssignSpecial(instance.instanceId);
-                      }
-                    }}
-                  />
-                  <div className="flex items-center justify-between px-1 text-[9px] font-mono-num">
+                  <div className="relative">
+                    <HockeyCard
+                      template={template}
+                      instance={instance}
+                      size="grid"
+                      isInLineup={Boolean(pickerTarget) && inUse}
+                      onClick={() => {
+                        audio.playCardFlip();
+                        if (pickerTarget) {
+                          onAssignSlot(pickerTarget, instance.instanceId);
+                          setPickerTarget(null);
+                        } else {
+                          handleAssignSpecial(instance.instanceId);
+                        }
+                      }}
+                    />
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setInspectState({ source: 'PICKER', index: candIdx });
+                      }}
+                      className="absolute bottom-1.5 right-1.5 z-30 w-6 h-6 rounded-md bg-slate-950/80 border border-white/25 text-white flex items-center justify-center hover:bg-slate-900 transition"
+                      title="Prohlédnout detail a listovat ← →"
+                      aria-label={`Detail karty ${template.fullName}`}
+                    >
+                      <Eye className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <div className="flex items-center justify-between px-1 text-[9px] font-mono-num gap-1">
                     <span className={naturalMatch ? 't-accent-text font-bold' : 't-text-muted'}>
-                      {template.slot} ({template.hand})
+                      {template.slot}({template.hand})
                     </span>
                     {renderConditionPill(instance) ??
                       (template.position === 'F' ? (
-                        <span className="t-text-muted">
-                          VHA <strong className="t-text">{vha}</strong> · TEČ{' '}
-                          <strong className="t-text">{tec}</strong> · ÚNI{' '}
-                          <strong className="t-text">{unik}</strong>
+                        <span className="t-text-muted truncate">
+                          VHA <strong className="t-text">{vha}</strong> · VÝD{' '}
+                          <strong className="text-emerald-400">{vyd}</strong> · TEČ{' '}
+                          <strong className="t-text">{tec}</strong>
                         </span>
                       ) : template.position === 'D' ? (
-                        <span className="t-text-muted">
-                          BLK <strong className="t-text">{blk}</strong> · ÚNI{' '}
+                        <span className="t-text-muted truncate">
+                          BLK <strong className="t-text">{blk}</strong> · VÝD{' '}
+                          <strong className="text-emerald-400">{vyd}</strong> · ÚNI{' '}
                           <strong className="t-text">{unik}</strong>
                         </span>
-                      ) : null)}
+                      ) : (
+                        <span className="t-text-muted">
+                          ODL <strong className="text-emerald-400">{vyd}</strong>
+                        </span>
+                      ))}
                   </div>
                 </div>
               ))}
@@ -712,6 +1204,18 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
             </div>
           </div>
         </div>
+      )}
+      {activeInspectItem && inspectState && (
+        <CardDetailModal
+          template={activeInspectItem.template}
+          instance={activeInspectItem.instance}
+          items={activeInspectItems}
+          currentIndex={inspectState.index}
+          onSelectIndex={(nextIdx) =>
+            setInspectState((prev) => (prev ? { ...prev, index: nextIdx } : null))
+          }
+          onClose={() => setInspectState(null)}
+        />
       )}
     </div>
   );

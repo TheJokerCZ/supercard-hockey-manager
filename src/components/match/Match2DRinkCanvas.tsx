@@ -27,6 +27,7 @@ export interface Match2DRinkCanvasProps {
   /** In PLAYBACK mode: who scored a goal on this play (if any)? */
   goalScoredBy?: 'HOME' | 'AWAY' | null;
   userGoalHornId?: string;
+  onOutcomeTriggered?: () => void;
   onPlaybackComplete?: () => void;
 }
 
@@ -144,6 +145,7 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
   userWonDuel = true,
   goalScoredBy = null,
   userGoalHornId = 'auto',
+  onOutcomeTriggered,
   onPlaybackComplete,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -153,6 +155,8 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
     tone: 'GOAL_USER' | 'GOAL_AI' | 'DEF_WIN' | 'SAVE';
   } | null>(null);
 
+  const outcomeTriggerRef = useRef(onOutcomeTriggered);
+  outcomeTriggerRef.current = onOutcomeTriggered;
   const completeCallbackRef = useRef(onPlaybackComplete);
   completeCallbackRef.current = onPlaybackComplete;
 
@@ -1119,6 +1123,7 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
       // Trigger Goal Horn / Save Whistle & Banner at climax of PLAYBACK
       if (mode === 'PLAYBACK' && t > 0.75 && !outcomeTriggered) {
         outcomeTriggered = true;
+        outcomeTriggerRef.current?.();
         if (goalScoredBy === 'HOME') {
           audio.playGoalHorn(userGoalHornId, { withCrowd: true });
           setResultOverlay({

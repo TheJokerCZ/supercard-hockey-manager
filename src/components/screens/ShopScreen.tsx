@@ -9,7 +9,7 @@ import {
 } from '../../types/game';
 import { PLAYERS, getPlayerById } from '../../data/players';
 import { HockeyCard } from '../card/HockeyCard';
-import { CardDetailModal } from '../card/CardDetailModal';
+import { CardDetailModal, InspectableCardItem } from '../card/CardDetailModal';
 import { audio, useAudioPreferences } from '../../audio/audioEngine';
 
 interface ShopScreenProps {
@@ -159,10 +159,7 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
     packName: string;
     cards: Array<{ instance: OwnedCardInstance; template: PlayerTemplate; revealed: boolean }>;
   } | null>(null);
-  const [inspectCard, setInspectCard] = useState<{
-    template: PlayerTemplate;
-    instance: OwnedCardInstance;
-  } | null>(null);
+  const [inspectIndex, setInspectIndex] = useState<number | null>(null);
 
   const handleBuy = (pack: PackDef) => {
     if (profile.coins < pack.cost) {
@@ -208,6 +205,20 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
   };
 
   const allRevealed = revealState ? revealState.cards.every((c) => c.revealed) : false;
+  const revealedInspectItems: InspectableCardItem[] = revealState
+    ? revealState.cards
+        .filter((c) => c.revealed)
+        .map((c, idx) => ({
+          key: c.instance.instanceId,
+          template: c.template,
+          instance: c.instance,
+          contextLabel: `${revealState.packName} · ${idx + 1}`,
+        }))
+    : [];
+  const inspectedPackCard =
+    inspectIndex !== null && revealedInspectItems[inspectIndex]
+      ? revealedInspectItems[inspectIndex]
+      : null;
 
   return (
     <div className="px-4 py-3.5 space-y-3.5 pb-6">
@@ -330,7 +341,12 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
                       template={item.template}
                       instance={item.instance}
                       size="grid"
-                      onClick={() => setInspectCard({ template: item.template, instance: item.instance })}
+                      onClick={() => {
+                        const rIdx = revealedInspectItems.findIndex(
+                          (x) => x.key === item.instance.instanceId
+                        );
+                        setInspectIndex(rIdx >= 0 ? rIdx : 0);
+                      }}
                     />
                   </div>
                 ) : (
@@ -368,11 +384,14 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
         </div>
       )}
 
-      {inspectCard && (
+      {inspectedPackCard && inspectIndex !== null && (
         <CardDetailModal
-          template={inspectCard.template}
-          instance={inspectCard.instance}
-          onClose={() => setInspectCard(null)}
+          template={inspectedPackCard.template}
+          instance={inspectedPackCard.instance}
+          items={revealedInspectItems}
+          currentIndex={inspectIndex}
+          onSelectIndex={setInspectIndex}
+          onClose={() => setInspectIndex(null)}
         />
       )}
     </div>

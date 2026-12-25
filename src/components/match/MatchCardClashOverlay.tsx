@@ -37,16 +37,16 @@ export const MatchCardClashOverlay: React.FC<MatchCardClashOverlayProps> = ({
     const t1 = window.setTimeout(() => {
       audio.playCardFlip();
       setOpponentRevealed(true);
-    }, 450);
+    }, 600);
 
     const t2 = window.setTimeout(() => {
       audio.playComboClash(anyBoost || comboSynergyBonus > 0, comboSynergyBonus >= 3);
       setBoostActivated(true);
-    }, 980);
+    }, 1250);
 
     const t3 = window.setTimeout(() => {
       onClashComplete();
-    }, isDual ? 2750 : 2300);
+    }, isDual ? 3400 : 2850);
 
     return () => {
       window.clearTimeout(t1);

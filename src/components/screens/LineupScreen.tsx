@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Shield, Sparkles, Wand2, X } from 'lucide-react';
+import { Shield, Sparkles, Trash2, Wand2, X } from 'lucide-react';
 import {
   CaptaincySetup,
   OwnedCardInstance,
@@ -22,6 +22,8 @@ import { audio } from '../../audio/audioEngine';
 interface LineupScreenProps {
   profile: UserClubProfile;
   onAssignSlot: (target: SlotTarget, instanceId: string) => void;
+  onClearSlot: (target: SlotTarget) => void;
+  onClearLineup: () => void;
   onUpdateSpecialTeams: (next: SpecialTeamsSetup) => void;
   onUpdateCaptaincy: (next: CaptaincySetup) => void;
   onAutoOptimize: () => void;
@@ -50,6 +52,8 @@ const SLOT_LABEL: Record<string, string> = {
 export const LineupScreen: React.FC<LineupScreenProps> = ({
   profile,
   onAssignSlot,
+  onClearSlot,
+  onClearLineup,
   onUpdateSpecialTeams,
   onUpdateCaptaincy,
   onAutoOptimize,
@@ -59,6 +63,7 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
   const [specialSubTab, setSpecialSubTab] = useState<SpecialSubTab>('PP');
   const [pickerTarget, setPickerTarget] = useState<SlotTarget | null>(null);
   const [specialPicker, setSpecialPicker] = useState<SpecialPickerTarget | null>(null);
+  const [confirmClearOpen, setConfirmClearOpen] = useState(false);
 
   const byId = useMemo(
     () => new Map(profile.collection.map((i) => [i.instanceId, i])),
@@ -234,6 +239,7 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
       ovr: number;
       vha: number;
       tec: number;
+      unik: number;
       blk: number;
       inUse: boolean;
       naturalMatch: boolean;
@@ -253,6 +259,7 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
         ovr: eff.ovr,
         vha: eff.skaterSubStats?.vha ?? 0,
         tec: eff.skaterSubStats?.tec ?? 0,
+        unik: eff.skaterSubStats?.unik ?? 0,
         blk: eff.skaterSubStats?.blk ?? 0,
         inUse: activeIds.has(inst.instanceId),
         naturalMatch: tpl.slot === wantSlotUpper,
@@ -267,7 +274,7 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
     return list;
   }, [pickerTarget, specialPicker, profile.collection, activeIds]);
 
-  const handleAssignSpecial = (instanceId: string) => {
+  const handleAssignSpecial = (instanceId: string | null) => {
     if (!specialPicker) return;
     if (specialPicker.kind === 'PP') {
       onUpdateSpecialTeams({
@@ -303,26 +310,54 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
     setSpecialPicker(null);
   };
 
+  const currentPickerAssignedId: string | null = pickerTarget
+    ? pickerTarget.kind === 'GOALIE'
+      ? pickerTarget.role === 'starter'
+        ? profile.starterGoalieId
+        : profile.backupGoalieId
+      : profile.lines[pickerTarget.lineNumber - 1]?.[pickerTarget.slot] ?? null
+    : specialPicker
+    ? specialPicker.kind === 'PP'
+      ? specialTeams[specialPicker.unit][specialPicker.slot]
+      : specialPicker.kind === 'PK'
+      ? specialTeams[specialPicker.unit][specialPicker.slot]
+      : specialPicker.kind === 'OT'
+      ? specialTeams[specialPicker.unit][specialPicker.slot]
+      : specialPicker.kind === 'SO'
+      ? specialTeams.shootoutOrder[specialPicker.index]
+      : captaincy[specialPicker.role]
+    : null;
+
   return (
     <div className="px-4 py-3.5 space-y-3 pb-6">
       <div className="flex items-center justify-between gap-2">
-        <div>
+        <div className="min-w-0">
           <h1 className="font-heading text-lg font-bold t-text leading-tight">
             Sestava & formace
           </h1>
-          <p className="text-[11px] t-text-muted">
+          <p className="text-[11px] t-text-muted truncate">
             <span className="font-mono-num">{activeIds.size}/20</span> hráčů · Auto vyplní i PP/PK/C/A
           </p>
         </div>
-        <button
-          onClick={() => {
-            audio.playConfirm();
-            onAutoOptimize();
-          }}
-          className="t-btn-primary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs"
-        >
-          <Wand2 className="w-3.5 h-3.5" /> Auto
-        </button>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => setConfirmClearOpen(true)}
+            className="t-btn-ghost inline-flex items-center gap-1 px-2.5 py-1.5 text-xs text-rose-400 border border-rose-500/35 hover:bg-rose-500/10"
+            title="Vyčistit celou sestavu na 0/20"
+          >
+            <Trash2 className="w-3.5 h-3.5" /> Vyčistit
+          </button>
+          <button
+            onClick={() => {
+              audio.playConfirm();
+              onAutoOptimize();
+            }}
+            className="t-btn-primary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs"
+          >
+            <Wand2 className="w-3.5 h-3.5" /> Auto
+          </button>
+        </div>
       </div>
 
       {/* 6 Formation Tabs */}
@@ -570,8 +605,27 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
                 <X className="w-4 h-4" />
               </button>
             </div>
+            {currentPickerAssignedId && (
+              <div className="px-3 pt-2.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (pickerTarget) {
+                      onClearSlot(pickerTarget);
+                      setPickerTarget(null);
+                    } else {
+                      handleAssignSpecial(null);
+                    }
+                  }}
+                  className="w-full py-2 px-3 rounded-xl border border-rose-500/40 bg-rose-500/12 text-rose-300 text-xs font-bold inline-flex items-center justify-center gap-1.5 hover:bg-rose-500/20 transition"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Odebrat hráče z tohoto postu
+                </button>
+              </div>
+            )}
             <div className="flex-1 overflow-y-auto p-3 pb-safe grid grid-cols-2 gap-2.5">
-              {pickerCandidates.map(({ instance, template, vha, tec, blk, inUse, naturalMatch }) => (
+              {pickerCandidates.map(({ instance, template, vha, tec, unik, blk, inUse, naturalMatch }) => (
                 <div key={instance.instanceId} className="flex flex-col gap-1">
                   <HockeyCard
                     template={template}
@@ -588,7 +642,7 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
                       }
                     }}
                   />
-                  <div className="flex items-center justify-between px-1 text-[9.5px] font-mono-num">
+                  <div className="flex items-center justify-between px-1 text-[9px] font-mono-num">
                     <span className={naturalMatch ? 't-accent-text font-bold' : 't-text-muted'}>
                       {template.slot} ({template.hand})
                     </span>
@@ -596,16 +650,65 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
                       (template.position === 'F' ? (
                         <span className="t-text-muted">
                           VHA <strong className="t-text">{vha}</strong> · TEČ{' '}
-                          <strong className="t-text">{tec}</strong>
+                          <strong className="t-text">{tec}</strong> · ÚNI{' '}
+                          <strong className="t-text">{unik}</strong>
                         </span>
                       ) : template.position === 'D' ? (
                         <span className="t-text-muted">
-                          BLK <strong className="t-text">{blk}</strong>
+                          BLK <strong className="t-text">{blk}</strong> · ÚNI{' '}
+                          <strong className="t-text">{unik}</strong>
                         </span>
                       ) : null)}
                   </div>
                 </div>
               ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Confirmation Modal for Complete Lineup Clear */}
+      {confirmClearOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 backdrop-blur-sm p-4 animate-subtle-pop"
+          onClick={() => setConfirmClearOpen(false)}
+        >
+          <div
+            className="t-modal w-full max-w-[340px] p-4 space-y-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-rose-500/20 border border-rose-500/40 text-rose-300 flex items-center justify-center shrink-0">
+                <Trash2 className="w-4 h-4" />
+              </div>
+              <div>
+                <h3 className="font-heading text-sm font-bold t-text">
+                  Vyčistit celou sestavu?
+                </h3>
+                <p className="text-[11px] t-text-muted mt-1 leading-relaxed">
+                  Všech 20 slotů (lajny 1–4, oba brankáři), přesilovky, oslabení, 3v3, pořadí nájezdů i kapitáni (C/A) budou nastaveny na prázdné (<span className="font-mono-num">0/20</span>). Karty ve sbírce zůstanou zachovány.
+                </p>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setConfirmClearOpen(false)}
+                className="t-btn-ghost py-2 text-xs font-semibold"
+              >
+                Zrušit
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onClearLineup();
+                  audio.playConfirm();
+                  setConfirmClearOpen(false);
+                }}
+                className="py-2 rounded-[10px] bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold transition"
+              >
+                Ano, vyčistit (0/20)
+              </button>
             </div>
           </div>
         </div>

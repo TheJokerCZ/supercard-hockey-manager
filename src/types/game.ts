@@ -97,8 +97,8 @@ export interface SkaterSubAttributes {
   // 2. STŘ — Střelba a zakončení
   zap: number; // Střela zápěstím / švihem
   nap: number; // Golfák a střela z první
-  tec: number; // Tečování a clona
-  dor: number; // Dorážky v brankovišti
+  tec: number; // Tečování a dorážka v brankovišti
+  unik: number; // Samostatný únik a nájezdy (1 na 0)
   // 3. KRE — Kreativita a hokejka
   pas: number; // Přihrávka a přehled
   roz: number; // Rozehrávka (první pas z pásma)
@@ -137,7 +137,7 @@ export interface GoalieSubAttributes {
   // 3. KNT — Kontrola dorážek
   tlu: number; // Tlumení střel / přikrytí puku
   sme: number; // Směrování vyražených puků do rohu
-  dru: number; // Druhý zákrok v pádu (přímo proti dorážkám DOR)
+  dru: number; // Druhý zákrok v pádu (přímo proti tečování a dorážkám TEČ)
   // 4. PŘE — Přehled v provozu
   clo: number; // Čtení přes clonu
   rte: number; // Reakce na teč ve vzduchu

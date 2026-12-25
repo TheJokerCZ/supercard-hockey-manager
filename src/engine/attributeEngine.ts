@@ -47,12 +47,12 @@ export const SKATER_PILLAR_DEFINITIONS: PillarMetaDefinition<
     key: 'str',
     code: 'STŘ',
     label: 'Střelba a zakončení',
-    description: 'Švih ze slotu, golfák od modré a z první, tečování ve vzduchu i dorážky',
+    description: 'Švih ze slotu, golfák od modré a z první, tečování s dorážkou i samostatné úniky',
     subStats: [
       { key: 'zap', code: 'ZÁP', label: 'Střela zápěstím', hint: 'Rychlé a přesné zakončení z mezikruží a jízdy' },
       { key: 'nap', code: 'NÁP', label: 'Golfák a z první', hint: 'Dělovka od modré čáry i one-timer po křížném pasu' },
-      { key: 'tec', code: 'TEČ', label: 'Tečování a clona', hint: 'Tečování střel od modré ve vzduchu a stínění gólmanovi' },
-      { key: 'dor', code: 'DOR', label: 'Dorážky', hint: 'Pohotové uklízení vyražených puků v brankovišti' },
+      { key: 'tec', code: 'TEČ', label: 'Tečování a dorážka', hint: 'Tečování střel ve vzduchu a pohotové dorážky vyražených puků v brankovišti' },
+      { key: 'unik', code: 'ÚNI', label: 'Samostatný únik', hint: 'Chladnokrevné zakončení v samostatném úniku 1 na 0, trestném střílení a nájezdech' },
     ],
   },
   {
@@ -219,7 +219,7 @@ const SKATER_PILLAR_WEIGHTS: Record<
   },
   W: {
     bru: [0.35, 0.3, 0.2, 0.15],
-    str: [0.4, 0.25, 0.15, 0.2],
+    str: [0.38, 0.24, 0.16, 0.22],
     kre: [0.4, 0.12, 0.43, 0.05],
     obr: [0.25, 0.25, 0.1, 0.4],
     fyz: [0.25, 0.3, 0.25, 0.2],
@@ -227,7 +227,7 @@ const SKATER_PILLAR_WEIGHTS: Record<
   },
   D: {
     bru: [0.25, 0.2, 0.3, 0.25],
-    str: [0.25, 0.65, 0.03, 0.07],
+    str: [0.25, 0.65, 0.05, 0.05],
     kre: [0.3, 0.55, 0.15, 0.0],
     obr: [0.35, 0.3, 0.3, 0.05],
     fyz: [0.3, 0.35, 0.15, 0.2],
@@ -258,7 +258,7 @@ export function computeSkaterPillars(
 
   return {
     bru: dot4([sub.ryc, sub.zry, sub.agi, sub.rov], w.bru),
-    str: dot4([sub.zap, sub.nap, sub.tec, sub.dor], w.str),
+    str: dot4([sub.zap, sub.nap, sub.tec, sub.unik], w.str),
     kre: dot4([sub.pas, sub.roz, sub.kli, sub.vha], w.kre),
     obr: dot4([sub.poz, sub.vyp, sub.blk, sub.for], w.obr),
     fyz: dot4([sub.hit, sub.sil, sub.odv, sub.vyd], w.fyz),
@@ -319,8 +319,8 @@ export function getBaseSkaterSubAttributes(template: PlayerTemplate): SkaterSubA
 
   let zap = base.sho + jitter(id, 'zap', 2);
   let nap = base.sho + jitter(id, 'nap', 2);
-  let tec = Math.round(base.sho * 0.5 + base.phy * 0.5) + jitter(id, 'tec', 3);
-  let dor = Math.round(base.sho * 0.55 + base.phy * 0.45) + jitter(id, 'dor', 2);
+  let tec = Math.round(base.sho * 0.52 + base.phy * 0.48) + jitter(id, 'tec', 3);
+  let unik = Math.round(base.dek * 0.42 + base.sho * 0.36 + base.spd * 0.22) + jitter(id, 'unik', 3);
 
   let pas = base.pas + jitter(id, 'pas', 2);
   let roz = Math.round(base.pas * 0.65 + base.def * 0.35) + jitter(id, 'roz', 2);
@@ -347,8 +347,8 @@ export function getBaseSkaterSubAttributes(template: PlayerTemplate): SkaterSubA
     case 'SNIPER':
       zap += 4;
       nap += 3;
-      dor += 2;
-      tec -= 3;
+      unik += 5;
+      tec -= 1;
       vyb += 4;
       ryc += 2;
       zry += 2;
@@ -359,6 +359,7 @@ export function getBaseSkaterSubAttributes(template: PlayerTemplate): SkaterSubA
     case 'PLAYMAKER':
       pas += 5;
       kli += 4;
+      unik += 4;
       agi += 3;
       zry += 2;
       roz += 2;
@@ -371,8 +372,8 @@ export function getBaseSkaterSubAttributes(template: PlayerTemplate): SkaterSubA
       blk -= 3;
       break;
     case 'POWER_FORWARD':
-      tec += 6; // Clona a tečování před brankou!
-      dor += 6; // Dorážky v brankovišti!
+      tec += 7; // Tečování a dorážky před brankou!
+      unik -= 2;
       sil += 5;
       hit += 4;
       rov += 4;
@@ -388,7 +389,7 @@ export function getBaseSkaterSubAttributes(template: PlayerTemplate): SkaterSubA
       fore += 4;
       blk += 2;
       tec += 2;
-      dor += 1;
+      unik += 1;
       odv += 2;
       dis += 3;
       kon += 3;
@@ -400,8 +401,8 @@ export function getBaseSkaterSubAttributes(template: PlayerTemplate): SkaterSubA
       agi += 3;
       ryc += 2;
       zap += 1;
-      tec = 54 + Math.max(0, jitter(id, 'dtec', 5));
-      dor = 60 + Math.max(0, jitter(id, 'ddor', 6));
+      unik += 1;
+      tec = 55 + Math.max(0, jitter(id, 'dtec', 6));
       fore -= 6;
       blk -= 3;
       sil -= 3;
@@ -418,9 +419,9 @@ export function getBaseSkaterSubAttributes(template: PlayerTemplate): SkaterSubA
       zap -= 5;
       nap -= 1;
       kli -= 4;
+      unik -= 6;
       vyb -= 6;
-      tec = 52 + Math.max(0, jitter(id, 'dtec', 4));
-      dor = 55 + Math.max(0, jitter(id, 'ddor', 4));
+      tec = 53 + Math.max(0, jitter(id, 'dtec', 4));
       fore -= 8;
       break;
     case 'ENFORCER_D':
@@ -434,11 +435,11 @@ export function getBaseSkaterSubAttributes(template: PlayerTemplate): SkaterSubA
       agi -= 4;
       ryc -= 3;
       kli -= 6;
+      unik -= 9;
       roz -= 3;
       dis -= 7; // Vyšší riziko 2min trestu!
       vyb -= 8;
-      tec = 51 + Math.max(0, jitter(id, 'dtec', 4));
-      dor = 55 + Math.max(0, jitter(id, 'ddor', 4));
+      tec = 52 + Math.max(0, jitter(id, 'dtec', 4));
       fore -= 8;
       break;
     default:
@@ -482,7 +483,7 @@ export function getBaseSkaterSubAttributes(template: PlayerTemplate): SkaterSubA
     zap: clampBase(zap),
     nap: clampBase(nap),
     tec: clampBase(tec),
-    dor: clampBase(dor),
+    unik: clampBase(unik),
     pas: clampBase(pas),
     roz: clampBase(roz),
     kli: clampBase(kli),
@@ -627,11 +628,11 @@ export function getAbilityTargetSubStats(template: PlayerTemplate): string[] {
 
   switch (ab.statKey) {
     case 'sho':
-      return template.role === 'POWER_FORWARD' ? ['tec', 'dor', 'zap'] : ['nap', 'zap', 'vyb'];
+      return template.role === 'POWER_FORWARD' ? ['tec', 'zap', 'sil'] : ['nap', 'zap', 'unik'];
     case 'pas':
       return template.position === 'D' ? ['roz', 'pas'] : ['pas', 'vyb', 'kli'];
     case 'dek':
-      return ['kli', 'agi', 'dor'];
+      return ['kli', 'unik', 'agi'];
     case 'spd':
       return ['ryc', 'zry', 'agi'];
     case 'def':
@@ -642,7 +643,7 @@ export function getAbilityTargetSubStats(template: PlayerTemplate): string[] {
         : ['poz', 'for', 'vyp'];
     case 'phy':
       return template.role === 'POWER_FORWARD'
-        ? ['sil', 'tec', 'dor', 'hit']
+        ? ['sil', 'tec', 'hit']
         : ['hit', 'sil', 'odv'];
     case 'ref':
       return ['lap', 'vyr', 'dru', 'zak'];
@@ -735,7 +736,7 @@ export function getEffectiveSkaterSubAttributes(
     zap: calc('zap'),
     nap: calc('nap'),
     tec: calc('tec'),
-    dor: calc('dor'),
+    unik: calc('unik'),
     pas: calc('pas'),
     roz: calc('roz'),
     kli: calc('kli'),

@@ -175,17 +175,23 @@ export function buildAutoSpecialTeamsAndCaptaincy(
 
   const ppF = rank(
     'F',
-    (x) => x.sub.zap * 0.3 + x.sub.nap * 0.25 + x.sub.pas * 0.25 + x.sub.tec * 0.1 + x.sub.dor * 0.1
+    (x) => x.sub.zap * 0.3 + x.sub.nap * 0.25 + x.sub.pas * 0.25 + x.sub.tec * 0.2
   );
   const ppD = rank('D', (x) => x.sub.nap * 0.45 + x.sub.pas * 0.3 + x.sub.roz * 0.25);
 
   const pkF = rank('F', (x) => x.sub.vha * 0.35 + x.sub.poz * 0.35 + x.sub.vyp * 0.3);
   const pkD = rank('D', (x) => x.sub.blk * 0.4 + x.sub.poz * 0.35 + x.sub.sil * 0.25);
 
-  const otF = rank('F', (x) => x.sub.ryc * 0.35 + x.sub.kli * 0.35 + x.sub.zap * 0.3);
+  const otF = rank(
+    'F',
+    (x) => x.sub.ryc * 0.32 + x.sub.unik * 0.28 + x.sub.kli * 0.22 + x.sub.zap * 0.18
+  );
   const otD = rank('D', (x) => x.sub.ryc * 0.35 + x.sub.agi * 0.3 + x.sub.roz * 0.35);
 
-  const soPool = rank('ANY', (x) => x.sub.kli * 0.5 + x.sub.zap * 0.35 + x.sub.clu * 0.15);
+  const soPool = rank(
+    'ANY',
+    (x) => x.sub.unik * 0.46 + x.sub.kli * 0.26 + x.sub.zap * 0.16 + x.sub.clu * 0.12
+  );
   const capPool = rank('ANY', (x) => x.eff.ovr + x.sub.clu * 0.4 + (x.sub.dis * 0.15));
 
   const idAt = (arr: typeof enriched, idx: number): string | null =>
@@ -244,6 +250,28 @@ export function buildAutoSpecialTeamsAndCaptaincy(
   };
 
   return { specialTeams, captaincy };
+}
+
+export function createEmptySpecialTeamsAndCaptaincy(): {
+  specialTeams: SpecialTeamsSetup;
+  captaincy: CaptaincySetup;
+} {
+  return {
+    specialTeams: {
+      pp1: { f1: null, f2: null, f3: null, f4: null, d1: null },
+      pp2: { f1: null, f2: null, f3: null, f4: null, d1: null },
+      pk1: { f1: null, f2: null, d1: null, d2: null },
+      pk2: { f1: null, f2: null, d1: null, d2: null },
+      ot1: { f1: null, f2: null, d1: null },
+      ot2: { f1: null, f2: null, d1: null },
+      shootoutOrder: [null, null, null, null, null],
+    },
+    captaincy: {
+      captainId: null,
+      alternate1Id: null,
+      alternate2Id: null,
+    },
+  };
 }
 
 function createStarterProfile(input: NewClubInput): UserClubProfile {
@@ -439,6 +467,44 @@ export function useGameStore() {
     setProfile((prev) => {
       if (!prev) return prev;
       return { ...prev, captaincy };
+    });
+  }, []);
+
+  const clearSlot = useCallback((target: SlotTarget) => {
+    setProfile((prev) => {
+      if (!prev) return prev;
+      if (target.kind === 'GOALIE') {
+        return {
+          ...prev,
+          starterGoalieId: target.role === 'starter' ? null : prev.starterGoalieId,
+          backupGoalieId: target.role === 'backup' ? null : prev.backupGoalieId,
+        };
+      }
+      const nextLines = prev.lines.map((line, idx) =>
+        idx === target.lineNumber - 1 ? { ...line, [target.slot]: null } : line
+      ) as [LineFormation, LineFormation, LineFormation, LineFormation];
+      return { ...prev, lines: nextLines };
+    });
+  }, []);
+
+  const clearLineup = useCallback(() => {
+    setProfile((prev) => {
+      if (!prev) return prev;
+      const lines: [LineFormation, LineFormation, LineFormation, LineFormation] = [
+        { lineNumber: 1, lw: null, c: null, rw: null, ld: null, rd: null },
+        { lineNumber: 2, lw: null, c: null, rw: null, ld: null, rd: null },
+        { lineNumber: 3, lw: null, c: null, rw: null, ld: null, rd: null },
+        { lineNumber: 4, lw: null, c: null, rw: null },
+      ];
+      const { specialTeams, captaincy } = createEmptySpecialTeamsAndCaptaincy();
+      return {
+        ...prev,
+        lines,
+        starterGoalieId: null,
+        backupGoalieId: null,
+        specialTeams,
+        captaincy,
+      };
     });
   }, []);
 
@@ -732,6 +798,8 @@ export function useGameStore() {
     createClub,
     updateClubIdentity,
     assignCardToSlot,
+    clearSlot,
+    clearLineup,
     updateSpecialTeams,
     updateCaptaincy,
     autoOptimizeLineup,

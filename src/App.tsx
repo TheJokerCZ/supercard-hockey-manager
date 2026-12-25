@@ -40,6 +40,8 @@ function AppInner() {
     createClub,
     updateClubIdentity,
     assignCardToSlot,
+    clearSlot,
+    clearLineup,
     updateSpecialTeams,
     updateCaptaincy,
     autoOptimizeLineup,
@@ -184,6 +186,8 @@ function AppInner() {
             <LineupScreen
               profile={profile}
               onAssignSlot={assignCardToSlot}
+              onClearSlot={clearSlot}
+              onClearLineup={clearLineup}
               onUpdateSpecialTeams={updateSpecialTeams}
               onUpdateCaptaincy={updateCaptaincy}
               onAutoOptimize={autoOptimizeLineup}

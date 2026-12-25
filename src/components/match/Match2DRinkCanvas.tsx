@@ -212,7 +212,7 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
     }
 
     const startTime = performance.now();
-    const TOTAL_DURATION_MS = 3050;
+    const TOTAL_DURATION_MS = 4800;
     let slapPlayed = false;
     let hitPlayed = false;
     let outcomeTriggered = false;
@@ -1069,23 +1069,42 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
           }
         }
       } else {
-        // SHOOTOUT_ATTEMPT: Official 1-on-1 Penalty Shot
-        const rush = Math.min(1, t / 0.66);
-        const deke = rush > 0.52 ? Math.sin((rush - 0.52) * 15) * 19 : 0;
+        // SHOOTOUT_ATTEMPT / PENALTY_SHOT_LIVE: Official 1-on-0 Penalty Shot
+        const rush = Math.min(1, t / 0.64);
+        const deke = rush > 0.5 ? Math.sin((rush - 0.5) * 14) * 18 : 0;
         attPos[0] = {
           x: cx + deke,
           y: lerp(Y(0.88), goalY + 28, rush),
           stick: deke >= 0 ? 0.25 : -2.2,
         };
-        if (t < 0.66) {
+        if (t < 0.64) {
           pX = attPos[0].x + deke * 0.35;
           pY = attPos[0].y - 10;
           gX = cx + deke * 0.45;
+          if (!attackerScores && !hitPost && t > 0.52) gPoke = (t - 0.52) / 0.12;
         } else {
-          const st = Math.min(1, (t - 0.66) / 0.18);
+          const st = Math.min(1, (t - 0.64) / 0.14);
           gButterfly = true;
-          pX = lerp(attPos[0].x, attackerScores ? cx + 11 : cx, st);
-          pY = lerp(attPos[0].y - 10, attackerScores ? goalY - 6 : gY + 3, st);
+          if (attackerScores) {
+            gX = cx - 7;
+            pX = lerp(attPos[0].x, cx + 11, st);
+            pY = lerp(attPos[0].y - 10, goalY - 6, st);
+          } else if (hitPost) {
+            gX = cx - 5;
+            if (t < 0.74) {
+              const pt = (t - 0.64) / 0.1;
+              pX = lerp(attPos[0].x, cx + 18, pt);
+              pY = lerp(attPos[0].y - 10, goalY, pt);
+            } else {
+              const rt = Math.min(1, (t - 0.74) / 0.2);
+              pX = lerp(cx + 18, X(0.84), rt);
+              pY = lerp(goalY, Y(0.24), rt);
+            }
+          } else {
+            gPoke = 1;
+            pX = lerp(attPos[0].x, X(0.16), st);
+            pY = lerp(attPos[0].y - 10, Y(0.27), st);
+          }
         }
       }
 
@@ -1112,7 +1131,7 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
             text: `GÓL SOUPEŘE (${aiTeam.shortCode})!`,
             tone: 'GOAL_AI',
           });
-        } else if (hitPost && context === 'USER_ATTACK') {
+        } else if (hitPost && (context === 'USER_ATTACK' || playKind === 'SHOOTOUT_ATTEMPT')) {
           audio.playPostPing();
           setResultOverlay({
             text: `TYČKA! Zazvonila branková konstrukce!`,
@@ -1148,7 +1167,7 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
         completionScheduled = true;
         completionTimer = window.setTimeout(() => {
           completeCallbackRef.current?.();
-        }, 720);
+        }, 1650);
       }
 
       // Draw Tactical Preview Trajectory Arrows in PREVIEW mode!

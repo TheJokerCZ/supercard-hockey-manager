@@ -112,7 +112,7 @@ export const KEY_MOMENT_SCENARIOS: Record<KeyMomentKind, KeyMomentScenarioMeta> 
   },
   POINT_DEFLECTION: {
     kind: 'POINT_DEFLECTION',
-    title: 'Od modré + Clona a Teč',
+    title: 'Od modré + Teč před bránou',
     subtitle: 'Bomba od modré čáry v plném provozu se stíněním a tečí před brankou',
     context: 'USER_ATTACK',
     cardCount: 1,
@@ -128,9 +128,9 @@ export const KEY_MOMENT_SCENARIOS: Record<KeyMomentKind, KeyMomentScenarioMeta> 
     subtitle: 'Vyražený kotouč před betonem — boj o volný puk a pohotová dorážka',
     context: 'USER_ATTACK',
     cardCount: 1,
-    userStatCodes: ['DOR', 'ZRY'],
+    userStatCodes: ['TEČ', 'SÍL'],
     oppStatCodes: ['DRU', 'TLU'],
-    userSubKeys: ['dor', 'zry', 'sil'],
+    userSubKeys: ['tec', 'sil', 'zry'],
     oppSubKeys: ['dru', 'tlu'],
     recommendedSlots: ['LW', 'C', 'RW'],
   },
@@ -140,9 +140,9 @@ export const KEY_MOMENT_SCENARIOS: Record<KeyMomentKind, KeyMomentScenarioMeta> 
     subtitle: 'Průnik za obranu — nájezd na gólmana stíhaný vracejícími se beky',
     context: 'USER_ATTACK',
     cardCount: 1,
-    userStatCodes: ['RYC', 'KLI'],
+    userStatCodes: ['ÚNI', 'RYC'],
     oppStatCodes: ['ÚNI', 'HPK'],
-    userSubKeys: ['ryc', 'kli', 'zap'],
+    userSubKeys: ['unik', 'ryc', 'kli'],
     oppSubKeys: ['uni', 'hpk'],
     recommendedSlots: ['C', 'LW', 'RW'],
   },
@@ -164,9 +164,9 @@ export const KEY_MOMENT_SCENARIOS: Record<KeyMomentKind, KeyMomentScenarioMeta> 
     subtitle: 'Faul při samostatném úniku — přímý souboj střelce s brankářem 1 na 0!',
     context: 'USER_ATTACK',
     cardCount: 1,
-    userStatCodes: ['KLI', 'ZÁP'],
+    userStatCodes: ['ÚNI', 'KLI'],
     oppStatCodes: ['ÚNI', 'HPK'],
-    userSubKeys: ['kli', 'zap', 'clu'],
+    userSubKeys: ['unik', 'kli', 'clu'],
     oppSubKeys: ['uni', 'hpk'],
     recommendedSlots: ['LW', 'C', 'RW'],
   },
@@ -271,9 +271,9 @@ export const KEY_MOMENT_SCENARIOS: Record<KeyMomentKind, KeyMomentScenarioMeta> 
     userSubKeys: ['ryc', 'pas'],
     oppSubKeys: ['poz', 'agi'],
     recommendedSlots: ['LW', 'C'],
-    slot2StatCodes: ['ZÁP', 'KLI'],
+    slot2StatCodes: ['ÚNI', 'ZÁP'],
     opp2StatCodes: ['PŘES', 'ÚNI'],
-    user2SubKeys: ['zap', 'kli'],
+    user2SubKeys: ['unik', 'zap'],
     opp2SubKeys: ['pres', 'uni'],
     slot2RecommendedSlots: ['RW', 'LW', 'C'],
   },
@@ -290,9 +290,9 @@ export const KEY_MOMENT_SCENARIOS: Record<KeyMomentKind, KeyMomentScenarioMeta> 
     userSubKeys: ['pas', 'roz'],
     oppSubKeys: ['blk', 'vyp'],
     recommendedSlots: ['C', 'LD', 'RD'],
-    slot2StatCodes: ['DOR', 'CLU'],
+    slot2StatCodes: ['TEČ', 'CLU'],
     opp2StatCodes: ['TLK', 'GCLU'],
-    user2SubKeys: ['dor', 'clu'],
+    user2SubKeys: ['tec', 'clu'],
     opp2SubKeys: ['tlk', 'gclu'],
     slot2RecommendedSlots: ['LW', 'RW', 'C'],
   },
@@ -324,14 +324,14 @@ export const KEY_MOMENT_SCENARIOS: Record<KeyMomentKind, KeyMomentScenarioMeta> 
     slot1Label: '1. Čistič před bránou',
     slot2Label: '2. Náš brankář',
     userStatCodes: ['SÍL', 'BLK'],
-    oppStatCodes: ['SÍL', 'DOR'],
+    oppStatCodes: ['SÍL', 'TEČ'],
     userSubKeys: ['sil', 'blk'],
-    oppSubKeys: ['sil', 'dor'],
+    oppSubKeys: ['sil', 'tec'],
     recommendedSlots: ['LD', 'RD'],
     slot2StatCodes: ['DRU', 'TLK'],
-    opp2StatCodes: ['DOR', 'ZÁP'],
+    opp2StatCodes: ['TEČ', 'ZÁP'],
     user2SubKeys: ['dru', 'tlk'],
-    opp2SubKeys: ['dor', 'zap'],
+    opp2SubKeys: ['tec', 'zap'],
     slot2RecommendedSlots: ['G'],
   },
 };
@@ -342,7 +342,7 @@ export interface MatchLengthPreset {
   subtitle: string;
   momentsRange: [number, number];
   otMoments: number;
-  boostTokensPerPeriod: number;
+  boostTokensPerMatch: number;
   comboChance: number;
   durationLabel: string;
 }
@@ -351,32 +351,32 @@ export const MATCH_LENGTH_PRESETS: Record<MatchLengthMode, MatchLengthPreset> = 
   QUICK: {
     mode: 'QUICK',
     label: 'Rychlý (Sprint)',
-    subtitle: '2–3 momenty / tř. · 1 Boost',
+    subtitle: '2–3 momenty / tř. · 2 Boosty / zápas',
     momentsRange: [2, 3],
     otMoments: 1,
-    boostTokensPerPeriod: 1,
+    boostTokensPerMatch: 2,
     comboChance: 0.25,
-    durationLabel: '2–3 min',
+    durationLabel: '3–4 min',
   },
   STANDARD: {
     mode: 'STANDARD',
     label: 'Standardní (NHL)',
-    subtitle: '4–5 momentů / tř. · 2 Boosty',
+    subtitle: '4–5 momentů / tř. · 2 Boosty / zápas',
     momentsRange: [4, 5],
     otMoments: 2,
-    boostTokensPerPeriod: 2,
+    boostTokensPerMatch: 2,
     comboChance: 0.32,
-    durationLabel: '4–6 min',
+    durationLabel: '5–8 min',
   },
   FULL: {
     mode: 'FULL',
     label: 'Plný přenos',
-    subtitle: '6–7 momentů / tř. · 3 Boosty',
+    subtitle: '6–7 momentů / tř. · 2 Boosty / zápas',
     momentsRange: [6, 7],
     otMoments: 3,
-    boostTokensPerPeriod: 3,
+    boostTokensPerMatch: 2,
     comboChance: 0.36,
-    durationLabel: '7–9 min',
+    durationLabel: '9–12 min',
   },
 };
 
@@ -420,6 +420,7 @@ export interface CardOptionEvaluation {
   abilityName?: string;
   chemistryBoost: number;
   spotlightCardBonus: number;
+  tacticalBonus: number;
   finalUserScore: number;
   opponentSlot: MatchRosterSlot;
   oppStat1Code: string;
@@ -428,6 +429,113 @@ export interface CardOptionEvaluation {
   oppStat2Val: number;
   opponentScore: number;
   winProbabilityPct: number;
+}
+
+export type ShootoutOutcome = 'GOAL' | 'SAVE' | 'POST';
+
+export interface ShootoutAttemptResult {
+  outcome: ShootoutOutcome;
+  isGoal: boolean;
+  hitPost: boolean;
+  finishStyle: 'DEKE' | 'SHOT';
+  shooterScore: number;
+  goalieScore: number;
+  probPct: number;
+  summaryText: string;
+}
+
+/**
+ * Samostatný nájezd / únik 1 na 0: porovnává atribut ÚNI (+ KLI/ZÁP + CLU) střelce
+ * proti brankářovu ÚNI (+ HPK/ZÁK proti blafáku nebo ÚHL/LAP/BET proti ostré střele).
+ */
+export function computeOneOnZeroScores(
+  sEff: SkaterSubAttributes,
+  gEff: GoalieSubAttributes,
+  isLiveRush: boolean
+): { sVal: number; gVal: number; finishStyle: 'DEKE' | 'SHOT' } {
+  const finishStyle: 'DEKE' | 'SHOT' = sEff.kli >= sEff.zap ? 'DEKE' : 'SHOT';
+  const highFinish = Math.max(sEff.kli, sEff.zap);
+  const lowFinish = Math.min(sEff.kli, sEff.zap);
+
+  const sVal = isLiveRush
+    ? Math.round(
+        0.38 * sEff.unik +
+          0.24 * sEff.ryc +
+          0.2 * highFinish +
+          0.08 * sEff.zry +
+          0.1 * sEff.clu
+      )
+    : Math.round(
+        0.46 * sEff.unik + 0.24 * highFinish + 0.15 * lowFinish + 0.15 * sEff.clu
+      );
+
+  const gVal =
+    finishStyle === 'DEKE'
+      ? Math.round(0.48 * gEff.uni + 0.27 * gEff.hpk + 0.13 * gEff.zak + 0.12 * gEff.gclu)
+      : Math.round(
+          0.45 * gEff.uni +
+            0.25 * gEff.uhl +
+            0.18 * ((gEff.lap + gEff.bet) / 2) +
+            0.12 * gEff.gclu
+        );
+
+  return { sVal, gVal, finishStyle };
+}
+
+function computeTacticalMomentBonus(
+  moment: ScheduledKeyMoment,
+  tactics: MatchTacticsState
+): number {
+  const meta = KEY_MOMENT_SCENARIOS[moment.kind];
+  let bonus = 0;
+
+  if (meta.context === 'USER_ATTACK') {
+    if (tactics.risk === 'HIGH_PRESSURE') bonus += 1;
+    else if (tactics.risk === 'CAUTIOUS') bonus -= 1;
+
+    if (
+      tactics.shooting === 'PATIENT_COMBO' &&
+      (meta.cardCount === 2 ||
+        moment.kind === 'ONE_TIMER' ||
+        moment.kind === 'BREAKAWAY' ||
+        moment.kind === 'PENALTY_SHOT_LIVE')
+    ) {
+      bonus += 1;
+    } else if (
+      tactics.shooting === 'SHOOT_OFTEN' &&
+      (moment.kind === 'WRIST_SLOT' ||
+        moment.kind === 'POINT_DEFLECTION' ||
+        moment.kind === 'CREASE_REBOUND' ||
+        moment.kind === 'FACEOFF_PLAY')
+    ) {
+      bonus += 1;
+    }
+
+    if (
+      tactics.physical === 'HEAVY_HITS' &&
+      (moment.kind === 'CREASE_REBOUND' ||
+        moment.kind === 'POINT_DEFLECTION' ||
+        moment.kind === 'COMBO_POINT_TIP' ||
+        moment.kind === 'COMBO_6V5_SIEGE')
+    ) {
+      bonus += 1;
+    }
+  } else {
+    if (tactics.risk === 'CAUTIOUS') bonus += 1;
+    else if (tactics.risk === 'HIGH_PRESSURE') bonus -= 1;
+
+    if (tactics.physical === 'HEAVY_HITS') {
+      if (moment.kind === 'BOARD_HIT') bonus += 2;
+      else if (moment.kind === 'COMBO_PK_CREASE_CRISIS') bonus += 1;
+      else if (moment.kind === 'POKE_DEFENSE') bonus -= 1;
+    } else if (tactics.physical === 'DISCIPLINED') {
+      if (moment.kind === 'POKE_DEFENSE') bonus += 2;
+      else if (moment.kind === 'COMBO_DEFEND_2ON1') bonus += 1;
+      else if (moment.kind === 'BOARD_HIT') bonus -= 1;
+    }
+  }
+
+  return Math.max(-2, Math.min(2, bonus));
 }
 
 export interface DualCardOptionEvaluation {
@@ -628,7 +736,8 @@ export function evaluateKeyMomentCardOption(
   leg: 1 | 2 = 1,
   synergyBonus = 0,
   momentum = 0,
-  lengthMode: MatchLengthMode = 'STANDARD'
+  lengthMode: MatchLengthMode = 'STANDARD',
+  tactics: MatchTacticsState = DEFAULT_MATCH_TACTICS
 ): CardOptionEvaluation {
   const meta = KEY_MOMENT_SCENARIOS[moment.kind];
   const uLine = userTeam.lines[moment.userLineNumber - 1] ?? userTeam.lines[0];
@@ -642,6 +751,7 @@ export function evaluateKeyMomentCardOption(
 
   let s1Val = userSlot.ovr;
   let s2Val = userSlot.ovr;
+  let userSkEff: SkaterSubAttributes | null = null;
   if (userSlot.template.position === 'G') {
     const gEff: GoalieSubAttributes = getEffectiveGoalieSubAttributes(
       userSlot.template,
@@ -661,17 +771,20 @@ export function evaluateKeyMomentCardOption(
         isClutchMoment: moment.isClutch,
       }
     );
+    userSkEff = skEff;
     s1Val = Math.round(skEff[(uKeys[0] as SkaterSubStatKey) ?? 'zap'] ?? userSlot.ovr);
     s2Val = Math.round(skEff[(uKeys[1] as SkaterSubStatKey) ?? 'kli'] ?? userSlot.ovr);
   }
 
   let o1Val = oppSlot.ovr;
   let o2Val = oppSlot.ovr;
+  let oppGoalieEff: GoalieSubAttributes | null = null;
   if (oppSlot.template.position === 'G') {
     const gEff = getEffectiveGoalieSubAttributes(oppSlot.template, oppSlot.instance, {
       assignedSlot: 'G',
       isClutchMoment: moment.isClutch,
     });
+    oppGoalieEff = gEff;
     o1Val = Math.round(gEff[(oKeys[0] as GoalieSubStatKey) ?? 'uhl'] ?? oppSlot.ovr);
     o2Val = Math.round(gEff[(oKeys[1] as GoalieSubStatKey) ?? 'lap'] ?? oppSlot.ovr);
   } else {
@@ -685,8 +798,23 @@ export function evaluateKeyMomentCardOption(
     o2Val = Math.round(skEff[(oKeys[1] as SkaterSubStatKey) ?? 'zap'] ?? oppSlot.ovr);
   }
 
-  const baseScore = Math.round(s1Val * 0.58 + s2Val * 0.42);
-  const opponentScore = Math.round(o1Val * 0.58 + o2Val * 0.42);
+  let baseScore = Math.round(s1Val * 0.58 + s2Val * 0.42);
+  let opponentScore = Math.round(o1Val * 0.58 + o2Val * 0.42);
+
+  if (
+    leg === 1 &&
+    (moment.kind === 'BREAKAWAY' || moment.kind === 'PENALTY_SHOT_LIVE') &&
+    userSkEff &&
+    oppGoalieEff
+  ) {
+    const oneOnZero = computeOneOnZeroScores(
+      userSkEff,
+      oppGoalieEff,
+      moment.kind === 'BREAKAWAY'
+    );
+    baseScore = oneOnZero.sVal;
+    opponentScore = oneOnZero.gVal;
+  }
 
   let abilityBoost = 0;
   let abilityName: string | undefined;
@@ -702,9 +830,16 @@ export function evaluateKeyMomentCardOption(
   const chemistryBoost = useCardToken ? Math.max(1, userSlot.chemistryBonus) : Math.max(0, userSlot.chemistryBonus);
   const spotlightCardBonus = useCardToken ? 3 : 0;
   const momBonus = Math.round(Math.max(-2, Math.min(2, momentum / 35)));
+  const tacticalBonus = computeTacticalMomentBonus(moment, tactics);
 
   const finalUserScore =
-    baseScore + abilityBoost + chemistryBoost + spotlightCardBonus + synergyBonus + momBonus;
+    baseScore +
+    abilityBoost +
+    chemistryBoost +
+    spotlightCardBonus +
+    synergyBonus +
+    momBonus +
+    tacticalBonus;
 
   const { k, beta0 } = getDuelCalibration(moment.kind, useCardToken, meta.cardCount === 2, lengthMode);
   const logit = k * (finalUserScore - opponentScore) + beta0;
@@ -722,6 +857,7 @@ export function evaluateKeyMomentCardOption(
     abilityName,
     chemistryBoost,
     spotlightCardBonus,
+    tacticalBonus,
     finalUserScore,
     opponentSlot: oppSlot,
     oppStat1Code: oppCodes[0],
@@ -741,7 +877,8 @@ export function evaluateDualCardMoment(
   moment: ScheduledKeyMoment,
   useBoost: boolean,
   momentum = 0,
-  lengthMode: MatchLengthMode = 'STANDARD'
+  lengthMode: MatchLengthMode = 'STANDARD',
+  tactics: MatchTacticsState = DEFAULT_MATCH_TACTICS
 ): DualCardOptionEvaluation {
   const syn = computePairComboSynergy(slot1, slot2);
   const halfSyn = Math.ceil(syn.bonus / 2);
@@ -754,7 +891,8 @@ export function evaluateDualCardMoment(
     1,
     halfSyn,
     momentum,
-    lengthMode
+    lengthMode,
+    tactics
   );
   const leg2 = evaluateKeyMomentCardOption(
     slot2,
@@ -765,7 +903,8 @@ export function evaluateDualCardMoment(
     2,
     syn.bonus - halfSyn,
     momentum,
-    lengthMode
+    lengthMode,
+    tactics
   );
   const p1 = leg1.winProbabilityPct / 100;
   const p2 = leg2.winProbabilityPct / 100;
@@ -1902,7 +2041,8 @@ export class LiveMatchController {
         moment,
         usePrimaryBoost || useSecondaryBoost,
         this.momentum,
-        this.lengthMode
+        this.lengthMode,
+        this.tactics
       );
       evalResult = dual.leg1;
       secondaryEvalResult = dual.leg2;
@@ -1926,7 +2066,7 @@ export class LiveMatchController {
         // Split duel -> tense tiebreaker weighted by clutch!
         userWonDuel = Math.random() < 0.54;
         if (!userWonDuel && meta.context === 'USER_ATTACK') {
-          hitPost = Math.random() < 0.55;
+          hitPost = Math.random() < 0.45;
         }
       } else {
         userWonDuel = false;
@@ -1942,11 +2082,17 @@ export class LiveMatchController {
         1,
         0,
         this.momentum,
-        this.lengthMode
+        this.lengthMode,
+        this.tactics
       );
       userWonDuel = Math.random() * 100 < evalResult.winProbabilityPct;
-      if (!userWonDuel && meta.context === 'USER_ATTACK' && Math.random() < 0.28) {
-        hitPost = true;
+      if (!userWonDuel && meta.context === 'USER_ATTACK') {
+        if (moment.kind === 'BREAKAWAY' || moment.kind === 'PENALTY_SHOT_LIVE') {
+          const isClose = evalResult.finalUserScore >= evalResult.opponentScore - 5;
+          hitPost = Math.random() < (isClose ? 0.25 : 0.14);
+        } else {
+          hitPost = Math.random() < 0.22;
+        }
       }
       const pSt = this.ensureStatLine(primarySlot, 'HOME');
       pSt.duelsPlayed += 1;
@@ -2064,11 +2210,14 @@ export class LiveMatchController {
     };
 
     if (meta.context === 'USER_ATTACK') {
-      this.homeStats.shots += 1;
-      this.homeStats.periodShots[pIdx] += 1;
-      this.ensureStatLine(scorerSlot, 'HOME').shots += 1;
-      if (!this.awayTeam.isGoaliePulled) {
-        this.ensureStatLine(this.awayTeam.goalie, 'AWAY').shotsAgainst += 1;
+      const countsAsSog = userWonDuel || !hitPost;
+      if (countsAsSog) {
+        this.homeStats.shots += 1;
+        this.homeStats.periodShots[pIdx] += 1;
+        this.ensureStatLine(scorerSlot, 'HOME').shots += 1;
+        if (!this.awayTeam.isGoaliePulled) {
+          this.ensureStatLine(this.awayTeam.goalie, 'AWAY').shotsAgainst += 1;
+        }
       }
       if (moment.kind === 'POINT_DEFLECTION' || moment.kind === 'COMBO_POINT_TIP') {
         this.homeStats.deflections += 1;
@@ -2101,7 +2250,10 @@ export class LiveMatchController {
         recordGoal('AWAY', evalResult.opponentSlot, aLine.c, null, 'EMPTY_NET', true);
       } else if (hitPost) {
         this.homeStats.postsHit += 1;
-        this.ensureStatLine(scorerSlot, 'HOME').postsHit += 1;
+        this.homeStats.shotsWide += 1;
+        const shSt = this.ensureStatLine(scorerSlot, 'HOME');
+        shSt.postsHit += 1;
+        shSt.shotsWide += 1;
         const txt = formatPostHitText(
           scorerSlot.template.fullName,
           this.awayTeam.goalie.template.lastName,
@@ -2260,7 +2412,11 @@ export class LiveMatchController {
     return [...map.values()].sort((a, b) => {
       const ea = getEffectiveSkaterSubAttributes(a.template, a.instance, { isClutchMoment: true });
       const eb = getEffectiveSkaterSubAttributes(b.template, b.instance, { isClutchMoment: true });
-      return 0.5 * eb.kli + 0.35 * eb.zap + 0.15 * eb.clu - (0.5 * ea.kli + 0.35 * ea.zap + 0.15 * ea.clu);
+      const sa =
+        0.46 * ea.unik + 0.24 * Math.max(ea.kli, ea.zap) + 0.15 * Math.min(ea.kli, ea.zap) + 0.15 * ea.clu;
+      const sb =
+        0.46 * eb.unik + 0.24 * Math.max(eb.kli, eb.zap) + 0.15 * Math.min(eb.kli, eb.zap) + 0.15 * eb.clu;
+      return sb - sa;
     });
   }
 
@@ -2268,26 +2424,66 @@ export class LiveMatchController {
     shooter: MatchRosterSlot,
     goalie: MatchRosterSlot,
     goalieSide: 'HOME' | 'AWAY'
-  ): { isGoal: boolean; shooterScore: number; goalieScore: number; probPct: number } {
+  ): ShootoutAttemptResult {
     const sEff = getEffectiveSkaterSubAttributes(shooter.template, shooter.instance, {
       isClutchMoment: true,
     });
     const gEff = getEffectiveGoalieSubAttributes(goalie.template, goalie.instance, {
       isClutchMoment: true,
     });
-    const sVal = Math.round(0.5 * sEff.kli + 0.35 * sEff.zap + 0.15 * sEff.clu);
-    const gVal = Math.round(0.5 * gEff.uni + 0.25 * gEff.hpk + 0.25 * gEff.gclu);
-    const duel = resolveLogisticDuel(sVal, gVal, 0.08, -0.45, sEff.kon);
+    const { sVal, gVal, finishStyle } = computeOneOnZeroScores(sEff, gEff, false);
+    const duel = resolveLogisticDuel(sVal, gVal, 0.082, -0.52, sEff.kon);
 
     const gSt = this.ensureStatLine(goalie, goalieSide);
     gSt.shootoutShotsAgainst += 1;
-    if (!duel.success) gSt.shootoutSaves += 1;
+
+    const shooterSide: 'HOME' | 'AWAY' = goalieSide === 'AWAY' ? 'HOME' : 'AWAY';
+    const shooterStats = shooterSide === 'HOME' ? this.homeStats : this.awayStats;
+
+    let outcome: ShootoutOutcome;
+    let isGoal = false;
+    let hitPost = false;
+    let summaryText = '';
+
+    if (duel.success) {
+      outcome = 'GOAL';
+      isGoal = true;
+      summaryText =
+        finishStyle === 'DEKE'
+          ? `${shooter.template.lastName} rozhýbal ${goalie.template.lastName} blafákem a zakončil do odkryté sítě!`
+          : `${shooter.template.lastName} přesně zamířil zápěstím nad beton ${goalie.template.lastName}!`;
+    } else {
+      const nearMiss = duel.margin > -4.2;
+      const postProb = (finishStyle === 'SHOT' ? 0.24 : 0.14) + (nearMiss ? 0.06 : 0);
+      hitPost = Math.random() < postProb;
+
+      if (hitPost) {
+        outcome = 'POST';
+        shooterStats.postsHit += 1;
+        this.ensureStatLine(shooter, shooterSide).postsHit += 1;
+        summaryText =
+          finishStyle === 'SHOT'
+            ? `Tyčka! ${shooter.template.lastName} překonal ${goalie.template.lastName}, ale jeho rána zazvonila o konstrukci!`
+            : `Tyčka! Puk po blafáku ${shooter.template.lastName} sklouzl jen na vnější tyč!`;
+      } else {
+        outcome = 'SAVE';
+        gSt.shootoutSaves += 1;
+        summaryText =
+          finishStyle === 'DEKE'
+            ? `${goalie.template.lastName} skvěle přečetl kličku a vypíchl / vykryl nájezd ${shooter.template.lastName}!`
+            : `${goalie.template.lastName} vytáhl pohotový zákrok lapačkou/betonem proti střele ${shooter.template.lastName}!`;
+      }
+    }
 
     return {
-      isGoal: duel.success,
+      outcome,
+      isGoal,
+      hitPost,
+      finishStyle,
       shooterScore: sVal,
       goalieScore: gVal,
       probPct: Math.min(88, Math.max(18, Math.round(duel.prob * 100))),
+      summaryText,
     };
   }
 
@@ -2390,10 +2586,11 @@ export function runUnifiedAutoSimulation(
   const ctrl = new LiveMatchController(homeSetup, awaySetup, lengthMode);
   const preset = MATCH_LENGTH_PRESETS[lengthMode];
 
+  let boostLeft = preset.boostTokensPerMatch;
+
   for (const period of [1, 2, 3] as const) {
     const momentTimes = ctrl.buildMomentTimestampsForPeriod(period);
     let mIdx = 0;
-    let boostLeft = preset.boostTokensPerPeriod;
 
     for (let sec = 36; sec <= 1200; sec += 36) {
       ctrl.simulateBackgroundTick(period, sec, 36);
@@ -2444,7 +2641,9 @@ export function runUnifiedAutoSimulation(
         KEY_MOMENT_SCENARIOS[m.kind].cardCount === 2
           ? pickDefaultAiControlledUserSlot(ctrl.homeTeam, ctrl.awayTeam, m, 2, s1.template.id)
           : undefined;
-      ctrl.resolveKeyMoment(m, s1, true, s2, true);
+      const useBoost = boostLeft > 0;
+      if (useBoost) boostLeft -= 1;
+      ctrl.resolveKeyMoment(m, s1, useBoost, s2, useBoost);
       if (ctrl.homeStats.goals !== ctrl.awayStats.goals) break;
     }
   }

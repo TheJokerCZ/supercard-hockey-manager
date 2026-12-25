@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
+  Bot,
   ChevronDown,
   ChevronRight,
   ChevronUp,
@@ -7,6 +9,8 @@ import {
   FastForward,
   Flame,
   Link2,
+  Lock,
+  Pause,
   Play,
   RotateCcw,
   Shield,
@@ -16,6 +20,7 @@ import {
   Swords,
   Timer,
   Trophy,
+  Unlock,
   Users,
   Volume2,
   VolumeX,
@@ -49,6 +54,11 @@ import {
   getEligibleUserSlotsForMoment,
   pickDefaultAiControlledUserSlot,
 } from '../../engine/matchMoments';
+import {
+  getEffectiveGoalieSubAttributes,
+  getEffectiveSkaterSubAttributes,
+} from '../../engine/attributeEngine';
+import { getActiveInstanceIds } from '../../engine/cardMath';
 import type { MatchCompletionPayload } from '../../store/useGameStore';
 import { ClubCrest } from '../club/ClubCrest';
 import { HockeyCard } from '../card/HockeyCard';
@@ -80,15 +90,18 @@ type LiveMatchStage =
 interface ShootoutState {
   round: number;
   turn: 'HOME' | 'AWAY';
-  homeHistory: boolean[];
-  awayHistory: boolean[];
+  homeHistory: Array<'GOAL' | 'SAVE' | 'POST'>;
+  awayHistory: Array<'GOAL' | 'SAVE' | 'POST'>;
   homeOrder: MatchRosterSlot[];
   awayOrder: MatchRosterSlot[];
+  lastSummary: string | null;
   animatingAttempt: {
     shooter: MatchRosterSlot;
     goalie: MatchRosterSlot;
     isGoal: boolean;
+    hitPost: boolean;
     side: 'HOME' | 'AWAY';
+    summaryText: string;
   } | null;
 }
 
@@ -136,13 +149,17 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
   // Live Clock, Period & Boost Tokens
   const [period, setPeriod] = useState<1 | 2 | 3 | 4>(1);
   const [clockSec, setClockSec] = useState<number>(0);
-  const [clockSpeed, setClockSpeed] = useState<1 | 2>(1);
+  const [clockSpeed, setClockSpeed] = useState<1 | 1.5 | 2>(1);
+  const [isClockPaused, setIsClockPaused] = useState<boolean>(false);
+  const [aiAutoLocked, setAiAutoLocked] = useState<boolean>(false);
+  const [intermissionSecLeft, setIntermissionSecLeft] = useState<number | null>(null);
   const [activeLineNum, setActiveLineNum] = useState<1 | 2 | 3 | 4>(1);
   const [currentZone, setCurrentZone] = useState<'DEF' | 'NEU' | 'OFF'>('NEU');
   const [liveTicker, setLiveTicker] = useState<string>('Úvodní buly připraveno.');
   const [, setTickVersion] = useState<number>(0);
 
   const [boostTokensLeft, setBoostTokensLeft] = useState<number>(2);
+  const [completedPeriodNum, setCompletedPeriodNum] = useState<1 | 2 | 3>(1);
   const [momentTimes, setMomentTimes] = useState<Record<1 | 2 | 3 | 4, number[]>>({
     1: [],
     2: [],
@@ -166,6 +183,7 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
   // Shootout State
   const [shootout, setShootout] = useState<ShootoutState | null>(null);
 
+  const activeRosterCount = useMemo(() => getActiveInstanceIds(profile).size, [profile]);
   const userSetup = useMemo(() => buildMatchTeamFromUserProfile(profile), [profile]);
   const opponentClub = useMemo(
     () => CLUBS.find((c) => c.id === selectedClubId) ?? CLUBS[0],
@@ -183,6 +201,9 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
   const finalizeMatch = useCallback(
     (sim: MatchSimulationResult) => {
       setFinalResult(sim);
+      setAiAutoLocked(false);
+      setIsClockPaused(false);
+      setIntermissionSecLeft(null);
       setStage('FINISHED');
       if (!rewardClaimed) {
         const won = sim.winner === 'HOME';
@@ -230,10 +251,14 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
     setPeriodMomentsTotal({ 1: p1.length, 2: p2.length, 3: p3.length, 4: p4.length });
     setPeriod(1);
     setClockSec(0);
+    setIsClockPaused(false);
+    setAiAutoLocked(false);
+    setIntermissionSecLeft(null);
+    setCompletedPeriodNum(1);
     setActiveLineNum(1);
     setCurrentZone('NEU');
     setLiveTicker(`Utkání zahájeno! ${userSetup.name} vs. ${opponentPreview.name}.`);
-    setBoostTokensLeft(preset.boostTokensPerPeriod);
+    setBoostTokensLeft(preset.boostTokensPerMatch);
     setActiveMoment(null);
     setActiveResolution(null);
     setShootout(null);
@@ -241,6 +266,7 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
     setRewardClaimed(false);
     setActiveTab('FEED');
     setFeedFilter('IMPORTANT');
+    setStatsPeriod('TOTAL');
     setBenchExpanded(false);
     setStage('CLOCK_RUNNING');
   };
@@ -271,15 +297,42 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
     setStage('MOMENT_SELECT');
   }, []);
 
+  const runAiMomentPlayback = useCallback(
+    (moment: ScheduledKeyMoment) => {
+      const ctrl = controllerRef.current;
+      if (!ctrl) return;
+      const meta = KEY_MOMENT_SCENARIOS[moment.kind];
+      const s1 = pickDefaultAiControlledUserSlot(ctrl.homeTeam, ctrl.awayTeam, moment, 1);
+      const s2 =
+        meta.cardCount === 2
+          ? pickDefaultAiControlledUserSlot(ctrl.homeTeam, ctrl.awayTeam, moment, 2, s1.template.id)
+          : undefined;
+      const shouldBoost =
+        boostTokensLeft > 0 &&
+        moment.period >= 3 &&
+        Math.abs(ctrl.homeStats.goals - ctrl.awayStats.goals) <= 1;
+      if (shouldBoost) {
+        setBoostTokensLeft((prev) => Math.max(0, prev - 1));
+      }
+      const res = ctrl.resolveKeyMoment(moment, s1, shouldBoost, s2, shouldBoost);
+      setActiveMoment(moment);
+      setActiveLineNum(moment.userLineNumber);
+      setActiveResolution(res);
+      setTickVersion((v) => v + 1);
+      setStage('MOMENT_PLAYBACK');
+    },
+    [boostTokensLeft]
+  );
+
   // Main Clock Loop during CLOCK_RUNNING
   useEffect(() => {
-    if (stage !== 'CLOCK_RUNNING') return;
+    if (stage !== 'CLOCK_RUNNING' || isClockPaused) return;
     const ctrl = controllerRef.current;
     if (!ctrl) return;
 
     const maxClock = period === 4 ? 300 : 1200;
     const stepSec = period === 4 ? 25 : 36;
-    const intervalMs = clockSpeed === 2 ? 250 : 470;
+    const intervalMs = clockSpeed === 2 ? 380 : clockSpeed === 1.5 ? 580 : 880;
 
     const timer = window.setInterval(() => {
       const nextClock = Math.min(maxClock, clockSec + stepSec);
@@ -294,7 +347,11 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
           [period]: prev[period].filter((t) => t !== hitClock),
         }));
         const dynMoment = ctrl.createDynamicMomentAt(period, hitClock);
-        openMomentSelection(dynMoment);
+        if (aiAutoLocked) {
+          runAiMomentPlayback(dynMoment);
+        } else {
+          openMomentSelection(dynMoment);
+        }
         return;
       }
 
@@ -310,6 +367,12 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
         if (period < 3) {
           ctrl.recordPeriodEnd(period as 1 | 2);
           audio.playPeriodBuzzer();
+          setCompletedPeriodNum(period as 1 | 2);
+          setActiveTab('STATS');
+          setStatsPeriod((period - 1) as 0 | 1);
+          setShowPlayerBoxscore(false);
+          setBenchExpanded(false);
+          setIntermissionSecLeft(aiAutoLocked ? 8 : null);
           setStage('INTERMISSION');
         } else if (period === 3) {
           ctrl.recordPeriodEnd(3);
@@ -320,9 +383,14 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
             ctrl.wentToOvertime = true;
             ctrl.homeTeam.isGoaliePulled = false;
             ctrl.awayTeam.isGoaliePulled = false;
+            setCompletedPeriodNum(3);
             setPeriod(4);
             setClockSec(0);
-            setBoostTokensLeft(1);
+            setActiveTab('STATS');
+            setStatsPeriod(2);
+            setShowPlayerBoxscore(false);
+            setBenchExpanded(false);
+            setIntermissionSecLeft(aiAutoLocked ? 8 : null);
             setLiveTicker('Prodloužení 3 na 3! Náhlá smrt — první gól rozhoduje!');
             setStage('INTERMISSION');
           }
@@ -338,6 +406,7 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
               awayHistory: [],
               homeOrder: ctrl.getTopShootoutOrder('HOME'),
               awayOrder: ctrl.getTopShootoutOrder('AWAY'),
+              lastSummary: null,
               animatingAttempt: null,
             });
             setStage('SHOOTOUT');
@@ -347,7 +416,18 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
     }, intervalMs);
 
     return () => window.clearInterval(timer);
-  }, [clockSec, clockSpeed, finalizeMatch, momentTimes, openMomentSelection, period, stage]);
+  }, [
+    aiAutoLocked,
+    clockSec,
+    clockSpeed,
+    finalizeMatch,
+    isClockPaused,
+    momentTimes,
+    openMomentSelection,
+    period,
+    runAiMomentPlayback,
+    stage,
+  ]);
 
   const handlePlayMoment = (useBoost: boolean, useAiAuto = false) => {
     const ctrl = controllerRef.current;
@@ -399,26 +479,56 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
     setStage('CLOCK_RUNNING');
   }, [finalizeMatch, period]);
 
-  const handleStartNextPeriod = () => {
+  const handleStartNextPeriod = useCallback(() => {
     audio.playWhistle('faceoff');
-    const preset = MATCH_LENGTH_PRESETS[lengthMode];
+    setIntermissionSecLeft(null);
+    setIsClockPaused(false);
+    setBenchExpanded(false);
     if (period < 3 && clockSec >= 1200) {
       const nextP = (period + 1) as 2 | 3;
       setPeriod(nextP);
       setClockSec(0);
-      setBoostTokensLeft(preset.boostTokensPerPeriod);
-      setLiveTicker(`Začíná ${nextP}. třetina! Boosty obnoveny (${preset.boostTokensPerPeriod}/${preset.boostTokensPerPeriod}).`);
+      setLiveTicker(
+        `Začíná ${nextP}. třetina! Zbývající boosty: ${boostTokensLeft}/${MATCH_LENGTH_PRESETS[lengthMode].boostTokensPerMatch}.`
+      );
       setStage('CLOCK_RUNNING');
     } else if (period === 4) {
       setClockSec(0);
-      setBoostTokensLeft(1);
       setStage('CLOCK_RUNNING');
     }
-  };
+  }, [boostTokensLeft, clockSec, lengthMode, period]);
+
+  // If user locks AI Auto while already choosing cards, immediately let AI resolve and animate
+  useEffect(() => {
+    if (stage === 'MOMENT_SELECT' && aiAutoLocked && activeMoment) {
+      runAiMomentPlayback(activeMoment);
+    }
+  }, [activeMoment, aiAutoLocked, runAiMomentPlayback, stage]);
+
+  // 8-second Intermission Timer under AI Auto lock (last 3 seconds show visible countdown)
+  useEffect(() => {
+    if (stage !== 'INTERMISSION' || !aiAutoLocked) {
+      setIntermissionSecLeft(null);
+      return;
+    }
+    if (intermissionSecLeft === null) {
+      setIntermissionSecLeft(8);
+      return;
+    }
+    if (intermissionSecLeft <= 0) {
+      handleStartNextPeriod();
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setIntermissionSecLeft((prev) => (prev === null ? null : prev - 1));
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [aiAutoLocked, handleStartNextPeriod, intermissionSecLeft, stage]);
 
   const handleSkipRemainingMatch = () => {
     const ctrl = controllerRef.current;
     if (!ctrl) return;
+    let remBoosts = boostTokensLeft;
 
     for (const p of [1, 2, 3] as const) {
       if (p < period) continue;
@@ -435,12 +545,15 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
             KEY_MOMENT_SCENARIOS[m.kind].cardCount === 2
               ? pickDefaultAiControlledUserSlot(ctrl.homeTeam, ctrl.awayTeam, m, 2, s1.template.id)
               : undefined;
-          ctrl.resolveKeyMoment(m, s1, false, s2, false);
+          const useB = remBoosts > 0 && p >= 3 && Math.abs(ctrl.homeStats.goals - ctrl.awayStats.goals) <= 1;
+          if (useB) remBoosts -= 1;
+          ctrl.resolveKeyMoment(m, s1, useB, s2, useB);
           mIdx += 1;
         }
       }
       ctrl.recordPeriodEnd(p);
     }
+    setBoostTokensLeft(remBoosts);
 
     if (ctrl.homeStats.goals === ctrl.awayStats.goals) {
       const hOrder = ctrl.getTopShootoutOrder('HOME');
@@ -456,7 +569,7 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
     finalizeMatch(ctrl.buildFinalResult());
   };
 
-  const handleRunShootoutAttempt = () => {
+  const handleRunShootoutAttempt = useCallback(() => {
     const ctrl = controllerRef.current;
     if (!ctrl || !shootout || shootout.animatingAttempt) return;
     const isHomeTurn = shootout.turn === 'HOME';
@@ -471,27 +584,45 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
         shooter,
         goalie,
         isGoal: res.isGoal,
+        hitPost: res.hitPost,
         side: isHomeTurn ? 'HOME' : 'AWAY',
+        summaryText: res.summaryText,
       },
     });
-  };
+  }, [shootout]);
+
+  // Auto-run shootout rounds sequentially when AI Auto is locked
+  useEffect(() => {
+    if (stage !== 'SHOOTOUT' || !aiAutoLocked || !shootout || shootout.animatingAttempt) return;
+    const timer = window.setTimeout(() => {
+      handleRunShootoutAttempt();
+    }, 950);
+    return () => window.clearTimeout(timer);
+  }, [aiAutoLocked, handleRunShootoutAttempt, shootout, stage]);
 
   const handleCompleteShootoutAnimation = () => {
     const ctrl = controllerRef.current;
     if (!ctrl || !shootout || !shootout.animatingAttempt) return;
-    const { isGoal, side, shooter } = shootout.animatingAttempt;
+    const { isGoal, hitPost, side, shooter, summaryText } = shootout.animatingAttempt;
+    const outcomeTag: 'GOAL' | 'SAVE' | 'POST' = isGoal ? 'GOAL' : hitPost ? 'POST' : 'SAVE';
     const nextHomeHist =
-      side === 'HOME' ? [...shootout.homeHistory, isGoal] : shootout.homeHistory;
+      side === 'HOME' ? [...shootout.homeHistory, outcomeTag] : shootout.homeHistory;
     const nextAwayHist =
-      side === 'AWAY' ? [...shootout.awayHistory, isGoal] : shootout.awayHistory;
+      side === 'AWAY' ? [...shootout.awayHistory, outcomeTag] : shootout.awayHistory;
 
     if (side === 'HOME') {
-      setShootout({ ...shootout, turn: 'AWAY', homeHistory: nextHomeHist, animatingAttempt: null });
+      setShootout({
+        ...shootout,
+        turn: 'AWAY',
+        homeHistory: nextHomeHist,
+        lastSummary: summaryText,
+        animatingAttempt: null,
+      });
       return;
     }
 
-    const hGoals = nextHomeHist.filter(Boolean).length;
-    const aGoals = nextAwayHist.filter(Boolean).length;
+    const hGoals = nextHomeHist.filter((x) => x === 'GOAL').length;
+    const aGoals = nextAwayHist.filter((x) => x === 'GOAL').length;
     const completedRound = shootout.round;
     const remStdRounds = Math.max(0, 5 - completedRound);
 
@@ -519,6 +650,7 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
         turn: 'HOME',
         homeHistory: nextHomeHist,
         awayHistory: nextAwayHist,
+        lastSummary: summaryText,
         animatingAttempt: null,
       });
     }
@@ -621,6 +753,10 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
     );
   }, [candidatesLeg2, isDualMoment, previewSlot2Id, selectedSlot1]);
 
+  const tacticsRisk = liveCtrl?.tactics.risk ?? 'BALANCED';
+  const tacticsShooting = liveCtrl?.tactics.shooting ?? 'MIXED';
+  const tacticsPhysical = liveCtrl?.tactics.physical ?? 'NORMAL';
+
   const dualPreview = useMemo(() => {
     if (!activeMoment || !liveCtrl || !selectedSlot1 || !selectedSlot2) return null;
     return evaluateDualCardMoment(
@@ -631,9 +767,19 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
       activeMoment,
       boostTokensLeft > 0,
       liveCtrl.momentum,
-      liveCtrl.lengthMode
+      liveCtrl.lengthMode,
+      liveCtrl.tactics
     );
-  }, [activeMoment, boostTokensLeft, liveCtrl, selectedSlot1, selectedSlot2]);
+  }, [
+    activeMoment,
+    boostTokensLeft,
+    liveCtrl,
+    selectedSlot1,
+    selectedSlot2,
+    tacticsPhysical,
+    tacticsRisk,
+    tacticsShooting,
+  ]);
 
   const singlePreview = useMemo(() => {
     if (!activeMoment || !liveCtrl || !selectedSlot1 || isDualMoment) return null;
@@ -646,9 +792,19 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
       1,
       0,
       liveCtrl.momentum,
-      liveCtrl.lengthMode
+      liveCtrl.lengthMode,
+      liveCtrl.tactics
     );
-  }, [activeMoment, boostTokensLeft, isDualMoment, liveCtrl, selectedSlot1]);
+  }, [
+    activeMoment,
+    boostTokensLeft,
+    isDualMoment,
+    liveCtrl,
+    selectedSlot1,
+    tacticsPhysical,
+    tacticsRisk,
+    tacticsShooting,
+  ]);
 
   const filteredEvents = useMemo(() => {
     if (!displayResult) return [];
@@ -873,7 +1029,7 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
                         {p.momentsRange[0]}–{p.momentsRange[1]} / tř.
                       </p>
                       <p className="text-[9px] t-text-muted mt-0.5">
-                        {p.durationLabel} · {p.boostTokensPerPeriod}⚡
+                        {p.durationLabel} · {p.boostTokensPerMatch}⚡/zápas
                       </p>
                     </button>
                   );
@@ -943,6 +1099,15 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
                 <p className="text-[9.5px] t-text-muted mt-0.5">Skutečná soupiska bez úprav</p>
               </button>
             </div>
+
+            {activeRosterCount < 20 && (
+              <div className="rounded-xl border border-amber-400/45 bg-amber-500/12 px-3 py-2 flex items-start gap-2 text-[10.5px] text-amber-200">
+                <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+                <p className="leading-snug">
+                  Neúplná sestava (<strong className="font-mono-num">{activeRosterCount}/20</strong>). Prázdné posty v utkání automaticky doplní náhradníci s OVR ≤ 76.
+                </p>
+              </div>
+            )}
 
             <div className="grid grid-cols-2 gap-2 pt-1">
               <button
@@ -1051,56 +1216,125 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
                 </div>
               )}
 
-              {/* Boost Token & Speed Controls */}
+              {/* Boost Token, Pause, AI Auto Lock & Tactics Controls */}
               {stage !== 'FINISHED' ? (
-                <div className="flex items-center justify-between gap-1.5 pt-0.5">
-                  <span
-                    className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-mono-num text-[9.5px] font-bold border ${
-                      boostTokensLeft > 0
-                        ? 'bg-amber-500/15 border-amber-400/50 text-amber-300'
-                        : 'bg-[var(--surface-3)] border-[var(--border-color)] t-text-muted'
-                    }`}
-                  >
-                    <Zap className="w-2.5 h-2.5" />
-                    Boost: {boostTokensLeft}/{period === 4 ? 1 : MATCH_LENGTH_PRESETS[lengthMode].boostTokensPerPeriod}
-                  </span>
+                <div className="space-y-1.5 pt-0.5">
+                  <div className="flex items-center justify-between gap-1 flex-wrap">
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-mono-num text-[9.5px] font-bold border ${
+                        boostTokensLeft > 0
+                          ? 'bg-amber-500/15 border-amber-400/50 text-amber-300'
+                          : 'bg-[var(--surface-3)] border-[var(--border-color)] t-text-muted'
+                      }`}
+                      title="2 boosty na celý zápas (bez obnovy o přestávce)"
+                    >
+                      <Zap className="w-2.5 h-2.5" />
+                      Boost: {boostTokensLeft}/{MATCH_LENGTH_PRESETS[lengthMode].boostTokensPerMatch}
+                    </span>
 
-                  <div className="flex items-center gap-1">
-                    {stage === 'CLOCK_RUNNING' && (
+                    <div className="flex items-center gap-1 flex-wrap">
+                      {(stage === 'CLOCK_RUNNING' ||
+                        stage === 'MOMENT_SELECT' ||
+                        stage === 'INTERMISSION') && (
+                        <button
+                          type="button"
+                          onClick={() => setBenchExpanded((v) => !v)}
+                          className={`px-2 py-0.5 text-[9.5px] font-bold inline-flex items-center gap-1 rounded-lg border transition ${
+                            benchExpanded
+                              ? 'border-[var(--accent)] bg-[var(--accent)]/20 t-text'
+                              : 't-btn-ghost border-transparent'
+                          }`}
+                        >
+                          <SlidersHorizontal className="w-2.5 h-2.5" />
+                          Taktika
+                          {benchExpanded ? (
+                            <ChevronUp className="w-2.5 h-2.5" />
+                          ) : (
+                            <ChevronDown className="w-2.5 h-2.5" />
+                          )}
+                        </button>
+                      )}
+
+                      {stage === 'CLOCK_RUNNING' && (
+                        <button
+                          type="button"
+                          onClick={() => setIsClockPaused((p) => !p)}
+                          className={`px-2 py-0.5 text-[9.5px] font-bold inline-flex items-center gap-1 rounded-lg border transition ${
+                            isClockPaused
+                              ? 'border-amber-400/60 bg-amber-500/20 text-amber-200'
+                              : 't-btn-ghost border-transparent'
+                          }`}
+                          title="Pozastavit / obnovit běh třetiny"
+                        >
+                          {isClockPaused ? (
+                            <>
+                              <Play className="w-2.5 h-2.5" /> Hrát
+                            </>
+                          ) : (
+                            <>
+                              <Pause className="w-2.5 h-2.5" /> Pauza
+                            </>
+                          )}
+                        </button>
+                      )}
+
+                      {stage === 'CLOCK_RUNNING' && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setClockSpeed((s) => (s === 1 ? 1.5 : s === 1.5 ? 2 : 1))
+                          }
+                          className="t-btn-ghost px-2 py-0.5 text-[9.5px] font-mono-num font-bold"
+                          title="Rychlost simulace (1× / 1.5× / 2×)"
+                        >
+                          {clockSpeed}×
+                        </button>
+                      )}
+
                       <button
                         type="button"
                         onClick={() => {
-                          setBenchExpanded((v) => !v);
+                          setAiAutoLocked((prev) => {
+                            const next = !prev;
+                            if (next) {
+                              setIsClockPaused(false);
+                              if (stage === 'INTERMISSION') setIntermissionSecLeft(8);
+                            } else {
+                              setIntermissionSecLeft(null);
+                            }
+                            return next;
+                          });
                         }}
-                        className="t-btn-ghost px-2 py-0.5 text-[9.5px] font-bold inline-flex items-center gap-1"
+                        className={`px-2 py-0.5 text-[9.5px] font-bold inline-flex items-center gap-1 rounded-lg border transition ${
+                          aiAutoLocked
+                            ? 'border-emerald-400/65 bg-emerald-500/20 text-emerald-200'
+                            : 't-btn-ghost border-transparent'
+                        }`}
+                        title={
+                          aiAutoLocked
+                            ? 'Odemknout AI a vrátit se do manuálního řízení'
+                            : 'Zamknout AI postupnou simulaci celého zápasu'
+                        }
                       >
-                        <SlidersHorizontal className="w-2.5 h-2.5" />
-                        Taktika
-                        {benchExpanded ? (
-                          <ChevronUp className="w-2.5 h-2.5" />
+                        {aiAutoLocked ? (
+                          <>
+                            <Lock className="w-2.5 h-2.5" /> AI Auto
+                          </>
                         ) : (
-                          <ChevronDown className="w-2.5 h-2.5" />
+                          <>
+                            <Bot className="w-2.5 h-2.5" /> AI Auto
+                          </>
                         )}
                       </button>
-                    )}
-                    {stage === 'CLOCK_RUNNING' && (
+
                       <button
                         type="button"
-                        onClick={() => {
-                          setClockSpeed((s) => (s === 1 ? 2 : 1));
-                        }}
-                        className="t-btn-ghost px-2 py-0.5 text-[9.5px] font-mono-num font-bold"
+                        onClick={handleSkipRemainingMatch}
+                        className="t-btn-ghost px-2 py-0.5 text-[9.5px] font-semibold inline-flex items-center gap-0.5"
                       >
-                        {clockSpeed}×
+                        <FastForward className="w-2.5 h-2.5" /> Konec
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={handleSkipRemainingMatch}
-                      className="t-btn-ghost px-2 py-0.5 text-[9.5px] font-semibold inline-flex items-center gap-0.5"
-                    >
-                      <FastForward className="w-2.5 h-2.5" /> Konec
-                    </button>
+                    </div>
                   </div>
                 </div>
               ) : finalResult ? (
@@ -1119,8 +1353,12 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
                 </div>
               ) : null}
 
-              {/* Collapsible Live Tactical Bench Drawer (NO Coach's Challenge!) */}
-              {stage === 'CLOCK_RUNNING' && benchExpanded && liveCtrl && (
+              {/* Collapsible Live Tactical Bench Drawer (CLOCK_RUNNING / paused / MOMENT_SELECT / INTERMISSION) */}
+              {(stage === 'CLOCK_RUNNING' ||
+                stage === 'MOMENT_SELECT' ||
+                stage === 'INTERMISSION') &&
+                benchExpanded &&
+                liveCtrl && (
                 <div className="mt-1.5 pt-2 border-t border-[var(--border-color)] space-y-2 animate-subtle-pop">
                   <div className="space-y-1.5 text-[9.5px]">
                     <div className="grid grid-cols-[62px_1fr] items-center gap-1.5">
@@ -1206,10 +1444,14 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
                   <div className="grid grid-cols-3 gap-1.5 pt-0.5">
                     <button
                       type="button"
-                      disabled={!liveCtrl.homeTimeoutLeft}
+                      disabled={
+                        !liveCtrl.homeTimeoutLeft ||
+                        (stage !== 'CLOCK_RUNNING' && stage !== 'MOMENT_SELECT')
+                      }
                       onClick={handleUseTimeout}
                       className={`py-1.5 rounded-lg text-[9.5px] font-bold border inline-flex items-center justify-center gap-1 ${
-                        liveCtrl.homeTimeoutLeft
+                        liveCtrl.homeTimeoutLeft &&
+                        (stage === 'CLOCK_RUNNING' || stage === 'MOMENT_SELECT')
                           ? 'border-amber-400/50 bg-amber-500/15 text-amber-300'
                           : 'border-[var(--border-color)] t-text-muted opacity-50'
                       }`}
@@ -1218,12 +1460,15 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
                     </button>
                     <button
                       type="button"
-                      disabled={period < 3 && !liveCtrl.homeTeam.isGoaliePulled}
+                      disabled={
+                        stage !== 'CLOCK_RUNNING' ||
+                        (period < 3 && !liveCtrl.homeTeam.isGoaliePulled)
+                      }
                       onClick={handleTogglePullGoalie}
                       className={`py-1.5 rounded-lg text-[9.5px] font-bold border inline-flex items-center justify-center gap-1 ${
-                        liveCtrl.homeTeam.isGoaliePulled
+                        liveCtrl.homeTeam.isGoaliePulled && stage === 'CLOCK_RUNNING'
                           ? 'border-rose-400/60 bg-rose-500/20 text-rose-200'
-                          : period >= 3
+                          : stage === 'CLOCK_RUNNING' && period >= 3
                           ? 'border-sky-400/50 bg-sky-500/15 text-sky-200'
                           : 'border-[var(--border-color)] t-text-muted opacity-50'
                       }`}
@@ -1232,8 +1477,9 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
                     </button>
                     <button
                       type="button"
+                      disabled={stage !== 'CLOCK_RUNNING' && stage !== 'INTERMISSION'}
                       onClick={handleSwapGoalie}
-                      className="py-1.5 rounded-lg text-[9.5px] font-bold border border-[var(--border-strong)] bg-[var(--surface-3)] t-text inline-flex items-center justify-center gap-1"
+                      className="py-1.5 rounded-lg text-[9.5px] font-bold border border-[var(--border-strong)] bg-[var(--surface-3)] t-text inline-flex items-center justify-center gap-1 disabled:opacity-50"
                     >
                       <Users className="w-3 h-3" /> Střídat G
                     </button>
@@ -1434,6 +1680,9 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
                         <p className="font-mono-num text-[9.5px] t-text-muted">
                           {singlePreview.stat1Code} {singlePreview.stat1Val} · {singlePreview.stat2Code}{' '}
                           {singlePreview.stat2Val}
+                          {singlePreview.tacticalBonus !== 0
+                            ? ` · Takt. ${singlePreview.tacticalBonus > 0 ? `+${singlePreview.tacticalBonus}` : singlePreview.tacticalBonus}`
+                            : ''}
                           {singlePreview.abilityName ? ` · ★ ${singlePreview.abilityName}` : ''}
                         </p>
                       </div>
@@ -1576,48 +1825,8 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
             )}
 
             {/* ===============================================================
-                STAGE 3: INTERMISSION
+                STAGE 3: INTERMISSION HEADER MOVED INTO SHARED STATS STUDIO BELOW
                =============================================================== */}
-            {stage === 'INTERMISSION' && liveCtrl && (
-              <div className="flex-1 p-5 flex flex-col items-center justify-center text-center space-y-3">
-                <div className="w-11 h-11 rounded-2xl t-accent-pill flex items-center justify-center">
-                  <Sparkles className="w-5 h-5" />
-                </div>
-                <div>
-                  <h3 className="font-heading text-base font-extrabold t-text">
-                    {period === 4
-                      ? 'Nerozhodně — Prodloužení 3 na 3!'
-                      : `Konec ${period}. třetiny (${liveHomeScore}:${liveAwayScore})`}
-                  </h3>
-                  <p className="text-[11px] t-text-muted mt-1 font-mono-num">
-                    Střely {liveCtrl.homeStats.shots}:{liveCtrl.awayStats.shots} · Buly{' '}
-                    {liveCtrl.homeStats.faceoffsWon}:{liveCtrl.awayStats.faceoffsWon} · Hity{' '}
-                    {liveCtrl.homeStats.hits}:{liveCtrl.awayStats.hits} · TM{' '}
-                    {liveCtrl.homeStats.penaltyMinutes}:{liveCtrl.awayStats.penaltyMinutes}
-                  </p>
-                </div>
-
-                <div className="w-full t-panel-inset p-3 text-xs space-y-1">
-                  <p className="font-bold text-amber-400">
-                    ⚡ Boosty obnoveny (
-                    {period === 4 ? 1 : MATCH_LENGTH_PRESETS[lengthMode].boostTokensPerPeriod}
-                    /{period === 4 ? 1 : MATCH_LENGTH_PRESETS[lengthMode].boostTokensPerPeriod})
-                  </p>
-                  <p className="text-[10.5px] t-text-muted">
-                    Formace si o přestávce odpočinuly (+22 % energie).
-                  </p>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={handleStartNextPeriod}
-                  className="w-full t-btn-primary py-2.5 text-xs font-bold inline-flex items-center justify-center gap-1.5"
-                >
-                  <Play className="w-3.5 h-3.5" />
-                  {period === 4 ? 'Zahájit prodloužení 3v3' : `Zahájit ${period + 1}. třetinu`}
-                </button>
-              </div>
-            )}
 
             {/* ===============================================================
                 STAGE 4: INTERACTIVE SHOOTOUT
@@ -1625,11 +1834,18 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
             {stage === 'SHOOTOUT' && shootout && liveCtrl && (
               <div className="flex-1 overflow-y-auto p-3.5 space-y-3">
                 <div className="t-panel-inset p-3 text-center space-y-2">
-                  <p className="font-heading text-xs font-extrabold t-text uppercase">
-                    {shootout.round <= 5
-                      ? `${shootout.round}. série nájezdů`
-                      : `Náhlá smrt · ${shootout.round}. série`}
-                  </p>
+                  <div className="flex items-center justify-center gap-2">
+                    <p className="font-heading text-xs font-extrabold t-text uppercase">
+                      {shootout.round <= 5
+                        ? `${shootout.round}. série nájezdů`
+                        : `Náhlá smrt · ${shootout.round}. série`}
+                    </p>
+                    {aiAutoLocked && (
+                      <span className="rounded-full bg-emerald-500/20 border border-emerald-400/50 px-1.5 py-[1px] font-mono-num text-[8.5px] font-bold text-emerald-300">
+                        🔒 AI
+                      </span>
+                    )}
+                  </div>
                   <div className="grid grid-cols-2 gap-3">
                     {[
                       { code: userSetup.shortCode, hist: shootout.homeHistory, side: 'HOME' },
@@ -1639,21 +1855,32 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
                         <span className="font-mono-num text-[10px] font-bold t-text-sec">
                           {row.code}
                         </span>
-                        <div className="flex items-center gap-1">
+                        <div className="flex items-center gap-1 flex-wrap justify-center">
                           {Array.from({ length: Math.max(5, shootout.round) }).map((_, i) => {
                             const val = row.hist[i];
                             return (
                               <span
                                 key={i}
+                                title={
+                                  val === 'GOAL'
+                                    ? 'Gól'
+                                    : val === 'POST'
+                                    ? 'Tyčka!'
+                                    : val === 'SAVE'
+                                    ? 'Zákrok'
+                                    : undefined
+                                }
                                 className={`w-4 h-4 rounded-full font-mono-num text-[9px] font-extrabold flex items-center justify-center border ${
-                                  val === true
+                                  val === 'GOAL'
                                     ? 'bg-emerald-500 border-emerald-300 text-slate-950'
-                                    : val === false
+                                    : val === 'POST'
+                                    ? 'bg-amber-400 border-yellow-200 text-slate-950'
+                                    : val === 'SAVE'
                                     ? 'bg-rose-600 border-rose-300 text-white'
                                     : 'bg-[var(--surface-3)] border-[var(--border-color)] t-text-muted'
                                 }`}
                               >
-                                {val === true ? '✓' : val === false ? '✕' : i + 1}
+                                {val === 'GOAL' ? '✓' : val === 'POST' ? 'T' : val === 'SAVE' ? '✕' : i + 1}
                               </span>
                             );
                           })}
@@ -1661,6 +1888,11 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
                       </div>
                     ))}
                   </div>
+                  {shootout.lastSummary && !shootout.animatingAttempt && (
+                    <p className="text-[10.5px] t-text-sec border-t border-[var(--border-color)] pt-1.5 leading-snug">
+                      {shootout.lastSummary}
+                    </p>
+                  )}
                 </div>
 
                 {shootout.animatingAttempt ? (
@@ -1681,6 +1913,7 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
                         ? liveCtrl.awayTeam.goalie
                         : shootout.animatingAttempt.shooter
                     }
+                    hitPost={shootout.animatingAttempt.hitPost}
                     userWonDuel={
                       shootout.animatingAttempt.side === 'HOME'
                         ? shootout.animatingAttempt.isGoal
@@ -1703,6 +1936,21 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
                       ? liveCtrl.awayTeam.goalie
                       : shootout.awayOrder[idx];
 
+                    const uUni = isUserShooting
+                      ? getEffectiveSkaterSubAttributes(userCardSlot.template, userCardSlot.instance, {
+                          isClutchMoment: true,
+                        }).unik
+                      : getEffectiveGoalieSubAttributes(userCardSlot.template, userCardSlot.instance, {
+                          isClutchMoment: true,
+                        }).uni;
+                    const oUni = isUserShooting
+                      ? getEffectiveGoalieSubAttributes(oppCardSlot.template, oppCardSlot.instance, {
+                          isClutchMoment: true,
+                        }).uni
+                      : getEffectiveSkaterSubAttributes(oppCardSlot.template, oppCardSlot.instance, {
+                          isClutchMoment: true,
+                        }).unik;
+
                     return (
                       <div className="space-y-3">
                         <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
@@ -1717,6 +1965,9 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
                                 size="grid"
                               />
                             </div>
+                            <span className="font-mono-num text-[10px] font-bold t-accent-text">
+                              ÚNI {Math.round(uUni)}
+                            </span>
                           </div>
                           <span className="font-heading text-xs font-black t-text-muted">VS</span>
                           <div className="flex flex-col items-center gap-1">
@@ -1730,6 +1981,9 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
                                 size="grid"
                               />
                             </div>
+                            <span className="font-mono-num text-[10px] font-bold text-rose-300">
+                              ÚNI {Math.round(oUni)}
+                            </span>
                           </div>
                         </div>
                         <button
@@ -1750,10 +2004,67 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
             )}
 
             {/* ===============================================================
-                STAGE 5: CLOCK RUNNING & FINISHED — CLEAN ON-DEMAND PANELS
+                STAGE 5: CLOCK RUNNING, INTERMISSION & FINISHED — STATS STUDIO
                =============================================================== */}
-            {(stage === 'CLOCK_RUNNING' || stage === 'FINISHED') && displayResult && (
+            {(stage === 'CLOCK_RUNNING' || stage === 'INTERMISSION' || stage === 'FINISHED') &&
+              displayResult && (
               <>
+                {stage === 'INTERMISSION' && liveCtrl && (
+                  <div className="px-3.5 pt-2 shrink-0 space-y-1.5">
+                    <div className="rounded-xl border border-[var(--accent)]/45 bg-[var(--accent)]/12 px-3 py-2 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="font-heading text-xs font-extrabold t-text truncate">
+                            {period === 4
+                              ? 'Nerozhodně — Prodloužení 3 na 3!'
+                              : `Přestávka po ${completedPeriodNum}. třetině (${liveHomeScore}:${liveAwayScore})`}
+                          </p>
+                          <p className="font-mono-num text-[9.5px] t-text-sec">
+                            Třetiny: {liveCtrl.homeStats.periodGoals[0]}:{liveCtrl.awayStats.periodGoals[0]}
+                            {completedPeriodNum >= 2
+                              ? `, ${liveCtrl.homeStats.periodGoals[1]}:${liveCtrl.awayStats.periodGoals[1]}`
+                              : ''}
+                            {completedPeriodNum >= 3
+                              ? `, ${liveCtrl.homeStats.periodGoals[2]}:${liveCtrl.awayStats.periodGoals[2]}`
+                              : ''}{' '}
+                            · Odpočinek +22 % · Boosty {boostTokensLeft}/
+                            {MATCH_LENGTH_PRESETS[lengthMode].boostTokensPerMatch}
+                          </p>
+                        </div>
+                        <Sparkles className="w-4 h-4 t-accent-text shrink-0" />
+                      </div>
+
+                      {aiAutoLocked && intermissionSecLeft !== null && (
+                        <div className="pt-1.5 border-t border-[var(--border-color)] flex items-center justify-between gap-2">
+                          {intermissionSecLeft <= 3 && intermissionSecLeft >= 1 ? (
+                            <span className="inline-flex items-center gap-1.5 rounded-lg bg-amber-400 text-slate-950 px-2.5 py-1 font-heading text-[11px] font-extrabold animate-subtle-pop">
+                              Další část začíná za {intermissionSecLeft} s...
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-300">
+                              <Lock className="w-3 h-3" />
+                              AI Auto: Přehled třetiny ({intermissionSecLeft} s)
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAiAutoLocked(false);
+                              setIntermissionSecLeft(null);
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg border border-white/25 bg-slate-950/60 px-2 py-1 text-[9.5px] font-bold text-white hover:bg-slate-900 transition shrink-0"
+                          >
+                            <Unlock className="w-2.5 h-2.5" />
+                            {intermissionSecLeft <= 3
+                              ? 'Zrušit odpočet'
+                              : 'Přerušit (Manuálně)'}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+
                 {stage === 'CLOCK_RUNNING' && liveCtrl && (
                   <div className="px-3.5 pt-2 space-y-1.5 shrink-0">
                     <div className="t-panel-inset p-2 space-y-1">
@@ -1786,7 +2097,9 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
                           ÚTOČNÉ
                         </span>
                       </div>
-                      <p className="text-[10.5px] t-text truncate">{liveTicker}</p>
+                      <p className="text-[10.5px] t-text truncate">
+                        {isClockPaused ? '⏸ Hra pozastavena — nastav taktiku a pokračuj.' : liveTicker}
+                      </p>
                     </div>
 
                     <div className="grid grid-cols-4 gap-1.5">
@@ -2135,6 +2448,24 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
                     </div>
                   )}
                 </div>
+
+                {stage === 'INTERMISSION' && (
+                  <div className="p-3 border-t border-[var(--border-color)] shrink-0">
+                    <button
+                      type="button"
+                      onClick={handleStartNextPeriod}
+                      className="w-full t-btn-primary py-2.5 text-xs font-extrabold inline-flex items-center justify-center gap-1.5"
+                    >
+                      <Play className="w-3.5 h-3.5" />
+                      {period === 4
+                        ? 'Zahájit prodloužení 3v3'
+                        : `Zahájit ${period + 1}. třetinu`}
+                      {aiAutoLocked && intermissionSecLeft !== null && intermissionSecLeft <= 3
+                        ? ` (${intermissionSecLeft} s)`
+                        : ''}
+                    </button>
+                  </div>
+                )}
 
                 {stage === 'FINISHED' && (
                   <div className="p-3 border-t border-[var(--border-color)] grid grid-cols-2 gap-2 shrink-0">

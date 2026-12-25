@@ -208,7 +208,41 @@ function AppInner() {
         </main>
 
         {/* Navigation Variations for bottom layouts */}
-        {navMode === 'bottom-dock' ? (
+        {navMode === 'bottom-capsule' ? (
+          /* NHL Broadcast OLED Bottom Capsule Navigation */
+          <nav className="t-nav shrink-0 pb-safe z-20">
+            <div className="grid grid-cols-5 h-[62px] px-1">
+              {NAV_ITEMS.map(({ id, label, icon: Icon }) => {
+                const active = tab === id;
+                return (
+                  <button
+                    key={id}
+                    onClick={() => {
+                      sound.playClick();
+                      setTab(id);
+                    }}
+                    className="flex flex-col items-center justify-center gap-0.5 transition"
+                  >
+                    <span
+                      className={`w-12 h-7 rounded-full flex items-center justify-center transition ${
+                        active ? 'bg-[#2a2d32] text-white' : 'text-[#7b8089]'
+                      }`}
+                    >
+                      <Icon className="w-[18px] h-[18px]" />
+                    </span>
+                    <span
+                      className={`text-[10px] leading-none ${
+                        active ? 'text-white font-semibold' : 'text-[#7b8089] font-medium'
+                      }`}
+                    >
+                      {label}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </nav>
+        ) : navMode === 'bottom-dock' ? (
           /* Floating Pill Dock (Slate Command) */
           <div className="absolute inset-x-3 bottom-3 pb-safe z-20 pointer-events-none">
             <nav className="pointer-events-auto grid grid-cols-5 h-[54px] rounded-full border border-[var(--border-strong)] bg-[var(--nav-bg)] backdrop-blur-xl shadow-2xl px-1.5">

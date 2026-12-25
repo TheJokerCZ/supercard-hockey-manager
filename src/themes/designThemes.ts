@@ -1,4 +1,5 @@
 export type DesignThemeId =
+  | 'pil-broadcast'
   | 'ceramic-studio'
   | 'slate-command'
   | 'ice-bento'
@@ -6,6 +7,7 @@ export type DesignThemeId =
   | 'midnight-hybrid';
 
 export type NavPlacement =
+  | 'bottom-capsule'
   | 'bottom-line'
   | 'bottom-dock'
   | 'top-segmented'
@@ -38,8 +40,25 @@ export interface DesignThemeMeta {
 
 export const DESIGN_THEMES: DesignThemeMeta[] = [
   {
-    id: 'ceramic-studio',
+    id: 'pil-broadcast',
     index: 1,
+    shortName: 'Broadcast',
+    title: 'PIL Broadcast OLED',
+    subtitle: 'OLED černá · NHL Broadcast rozhraní',
+    layoutSummary: 'Matchday hub + spodní kapsule',
+    description:
+      'Věrná adaptace oficiální NHL aplikace. Čistá OLED černá, kontrastní bílé pilulky, elektrická modř pro data a interakce, dělené kruhy zápasů a spodní navigační kapsule.',
+    fontLabel: 'Inter + JetBrains Mono',
+    cardStyleName: 'Broadcast OLED (1:1)',
+    navPlacement: 'bottom-capsule',
+    homeLayout: 'bento',
+    isLight: false,
+    swatches: ['#000000', '#0D0E10', '#FFFFFF', '#0A9CFF'],
+    previewBg: '#000000',
+  },
+  {
+    id: 'ceramic-studio',
+    index: 2,
     shortName: 'Ceramic',
     title: 'Ceramic Studio',
     subtitle: 'Originální desktop HM · světlá keramika',
@@ -56,7 +75,7 @@ export const DESIGN_THEMES: DesignThemeMeta[] = [
   },
   {
     id: 'slate-command',
-    index: 2,
+    index: 3,
     shortName: 'Slate',
     title: 'Slate Command',
     subtitle: 'Tmavé IDE / Linear rozhraní',
@@ -73,7 +92,7 @@ export const DESIGN_THEMES: DesignThemeMeta[] = [
   },
   {
     id: 'ice-bento',
-    index: 3,
+    index: 4,
     shortName: 'Bento',
     title: 'Ice Bento',
     subtitle: 'Tmavá Bento mřížka · barvy Slate',
@@ -90,7 +109,7 @@ export const DESIGN_THEMES: DesignThemeMeta[] = [
   },
   {
     id: 'scouting-sheet',
-    index: 4,
+    index: 5,
     shortName: 'Dossier',
     title: 'Scouting Dossier',
     subtitle: 'Technický papír · analytické tabulky',
@@ -107,7 +126,7 @@ export const DESIGN_THEMES: DesignThemeMeta[] = [
   },
   {
     id: 'midnight-hybrid',
-    index: 5,
+    index: 6,
     shortName: 'Hybrid',
     title: 'Midnight Desk',
     subtitle: 'Tmavý stůl + bílé sběratelské karty',

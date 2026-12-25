@@ -9,6 +9,53 @@
    5 PRECISION ENGINEER-CRAFTED HOCKEY MANAGER THEMES
    ========================================================================= */
 
+/* 0. PIL BROADCAST OLED — Faithful NHL App Broadcast Design */
+[data-theme="pil-broadcast"] {
+  color-scheme: dark;
+  --font-heading: "Inter", system-ui, -apple-system, sans-serif;
+  --font-sans: "Inter", system-ui, -apple-system, sans-serif;
+  --font-mono-num: "JetBrains Mono", ui-monospace, monospace;
+
+  --outer-bg: #000000;
+  --app-bg: #000000;
+  --header-bg: rgba(0, 0, 0, 0.94);
+  --nav-bg: rgba(6, 6, 7, 0.97);
+
+  --surface-1: #0d0e10;
+  --surface-2: #141619;
+  --surface-3: #1b1e23;
+  --border-color: #1f2124;
+  --border-strong: #2d3138;
+  --panel-radius: 16px;
+  --panel-shadow: none;
+
+  --text-primary: #ffffff;
+  --text-secondary: #d4d8df;
+  --text-muted: #8a8f98;
+
+  --accent: #ffffff;
+  --accent-link: #0a9cff;
+  --accent-ink: #000000;
+  --accent-soft: rgba(10, 156, 255, 0.14);
+  --accent-soft-ink: #0a9cff;
+  --accent-border: rgba(10, 156, 255, 0.35);
+
+  --rink-bg: linear-gradient(180deg, #0d0f13 0%, #07080a 100%);
+  --rink-line: rgba(10, 156, 255, 0.28);
+  --rink-crease: rgba(239, 68, 68, 0.35);
+  --rink-border: #1f2124;
+
+  --success-bg: rgba(30, 168, 76, 0.18);
+  --success-border: rgba(30, 168, 76, 0.4);
+  --success-ink: #22c55e;
+  --warn-bg: rgba(245, 158, 11, 0.16);
+  --warn-border: rgba(245, 158, 11, 0.35);
+  --warn-ink: #f59e0b;
+  --danger-ink: #f43f5e;
+  --modal-bg: #0d0e10;
+  --shell-shadow: 0 30px 90px rgba(0, 0, 0, 0.92), 0 0 0 1px #1f2124;
+}
+
 /* 1. CERAMIC STUDIO — Reference Desktop Hockey Manager (Light Ceramic) */
 :root,
 [data-theme="ceramic-studio"] {
@@ -415,6 +462,44 @@
   background: var(--warn-bg);
   border: 1px solid var(--warn-border);
   color: var(--warn-ink);
+}
+
+/* NHL Broadcast OLED utility classes */
+.nhl-outline-btn {
+  background: transparent;
+  border: 1px solid #2d3138;
+  color: #0a9cff;
+  border-radius: 10px;
+  font-weight: 600;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+.nhl-outline-btn:hover:not(:disabled) {
+  background: rgba(10, 156, 255, 0.1);
+  border-color: rgba(10, 156, 255, 0.45);
+}
+
+.nhl-cta-pill {
+  background: #ffffff;
+  color: #000000;
+  border-radius: 9999px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  transition: background-color 140ms ease, transform 100ms ease;
+}
+.nhl-cta-pill:hover:not(:disabled) {
+  background: #e8eaee;
+}
+.nhl-cta-pill:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.nhl-selected-corner {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 26px;
+  height: 26px;
+  clip-path: polygon(0 0, 100% 0, 0 100%);
 }
 
 /* =========================================================================

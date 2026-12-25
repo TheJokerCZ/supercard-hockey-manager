@@ -1,7 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { DESIGN_THEMES, DesignThemeId, DesignThemeMeta, getDesignThemeMeta } from './designThemes';
 
-const STORAGE_KEY = 'iceclash_hm_design_v3';
+const STORAGE_KEY = 'iceclash_hm_design_v4';
 
 interface ThemeContextValue {
   themeId: DesignThemeId;
@@ -13,8 +13,8 @@ interface ThemeContextValue {
 }
 
 const ThemeContext = createContext<ThemeContextValue>({
-  themeId: 'ice-bento',
-  themeMeta: DESIGN_THEMES[2],
+  themeId: 'pil-broadcast',
+  themeMeta: DESIGN_THEMES[0],
   setThemeId: () => {},
   isStudioOpen: false,
   openStudio: () => {},
@@ -22,7 +22,7 @@ const ThemeContext = createContext<ThemeContextValue>({
 });
 
 function loadInitialTheme(): DesignThemeId {
-  if (typeof window === 'undefined') return 'ice-bento';
+  if (typeof window === 'undefined') return 'pil-broadcast';
   try {
     const saved = localStorage.getItem(STORAGE_KEY) as DesignThemeId | null;
     if (saved && DESIGN_THEMES.some((t) => t.id === saved)) {
@@ -31,7 +31,7 @@ function loadInitialTheme(): DesignThemeId {
   } catch {
     // Ignore storage read errors
   }
-  return 'ice-bento';
+  return 'pil-broadcast';
 }
 
 export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {

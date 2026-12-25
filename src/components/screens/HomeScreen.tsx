@@ -2,12 +2,14 @@ import React, { useMemo, useState } from 'react';
 import {
   ChevronRight,
   Layers,
+  Library,
+  Play,
   Shield,
   Swords,
-  Trophy,
 } from 'lucide-react';
 import {
   AppTab,
+  ClubTeam,
   OwnedCardInstance,
   PlayerTemplate,
   RARITY_META,
@@ -15,8 +17,10 @@ import {
 } from '../../types/game';
 import { TeamPowerSummary, getEffectiveCardStats } from '../../engine/cardMath';
 import { CARD_SERIES_LIST } from '../../data/cardSeries';
+import { CLUBS } from '../../data/clubs';
 import { PLAYERS, getPlayerById } from '../../data/players';
 import { useDesignTheme } from '../../themes/ThemeContext';
+import { ClubCrest } from '../club/ClubCrest';
 import { HockeyCard } from '../card/HockeyCard';
 import { CardDetailModal } from '../card/CardDetailModal';
 import { ExhibitionMatchModal } from '../match/ExhibitionMatchModal';
@@ -28,6 +32,66 @@ interface HomeScreenProps {
   onNavigate: (tab: AppTab) => void;
   onRecordMatchResult: (won: boolean, coinReward: number) => void;
 }
+
+type HomeShowcaseTab = 'CARDS' | 'SERIES' | 'SEASON';
+
+const FEATURED_RIVAL_IDS = ['nfb', 'fdt', 'slv', 'gbs'] as const;
+
+function getClubAvgOvr(clubId: string): number {
+  const roster = PLAYERS.filter((p) => p.clubId === clubId);
+  if (roster.length === 0) return 78;
+  return Math.round(roster.reduce((sum, p) => sum + p.baseOvr, 0) / roster.length);
+}
+
+interface RadialGaugeProps {
+  pct: number;
+  color: string;
+  label: string;
+  mainValue: string;
+  subValue: string;
+}
+
+const RadialGauge: React.FC<RadialGaugeProps> = ({
+  pct,
+  color,
+  label,
+  mainValue,
+  subValue,
+}) => {
+  const r = 41;
+  const c = 2 * Math.PI * r;
+  const clamped = Math.max(0, Math.min(100, pct));
+  const dash = (clamped / 100) * c;
+
+  return (
+    <div className="relative flex items-center justify-center w-[108px] h-[108px]">
+      <svg width="108" height="108" viewBox="0 0 108 108" className="-rotate-90">
+        <circle cx="54" cy="54" r={r} fill="none" stroke="#24272d" strokeWidth="10" />
+        <circle
+          cx="54"
+          cy="54"
+          r={r}
+          fill="none"
+          stroke={color}
+          strokeWidth="10"
+          strokeLinecap="round"
+          strokeDasharray={`${dash.toFixed(1)} ${c.toFixed(1)}`}
+        />
+      </svg>
+      <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
+        <span className="text-[9.5px] font-bold tracking-wider uppercase" style={{ color }}>
+          {label}
+        </span>
+        <span className="font-mono-num text-[17px] leading-tight font-bold t-text">
+          {mainValue}
+        </span>
+        <span className="font-mono-num text-[9.5px] t-text-muted leading-none mt-0.5">
+          {subValue}
+        </span>
+      </div>
+    </div>
+  );
+};
 
 export const HomeScreen: React.FC<HomeScreenProps> = ({
   profile,
@@ -42,6 +106,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   } | null>(null);
   const [showExhibition, setShowExhibition] = useState(false);
   const [phaseNotice, setPhaseNotice] = useState<'SEASON' | null>(null);
+  const [showcaseTab, setShowcaseTab] = useState<HomeShowcaseTab>('CARDS');
 
   const topCards = useMemo(() => {
     return profile.collection
@@ -59,203 +124,447 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       .slice(0, 4);
   }, [profile.collection]);
 
+  const rivalClubs = useMemo(() => {
+    const mapped = FEATURED_RIVAL_IDS.map((id) => CLUBS.find((c) => c.id === id)).filter(
+      (c): c is ClubTeam => Boolean(c)
+    );
+    const list = mapped.length > 0 ? mapped : CLUBS.slice(0, 4);
+    return list.map((club, index) => ({
+      club,
+      avgOvr: getClubAvgOvr(club.id),
+      badge: index === 0 ? 'LIVE' : index === 1 ? 'HRÁT' : '5v5',
+    }));
+  }, []);
+
+  const primaryRival = rivalClubs[0];
+  const starCard = topCards[0] ?? null;
   const tierMeta = RARITY_META[power.tier];
+  const capFree = Math.max(0, power.capLimit - power.capUsed);
+  const capUsedPct = power.capLimit > 0 ? (power.capUsed / power.capLimit) * 100 : 0;
 
   return (
-    <div className="px-4 py-3.5 space-y-3.5 pb-6">
-      {/* 5 New Physical Card Series Showcase Banner */}
-      <button
-        onClick={() => {
-          sound.playClick();
-          openStudio();
-        }}
-        className="w-full t-panel px-3.5 py-3 flex items-center justify-between gap-2.5 text-left hover:opacity-95 transition"
-      >
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-9 h-9 rounded-lg t-accent-pill flex items-center justify-center shrink-0">
-            <Layers className="w-4 h-4" />
-          </div>
-          <div className="min-w-0">
-            <p className="font-heading text-[13.5px] font-bold t-text truncate">
-              Katalog 5 nových sérií karet
-            </p>
-            <p className="text-[11px] t-text-muted truncate">
-              Victory · Authentics · Gold Arch · Patch · Immortal ★
-            </p>
-          </div>
-        </div>
-        <span className="shrink-0 t-accent-pill rounded-full px-2.5 py-1 text-[10.5px] font-semibold">
-          Zobrazit
+    <div className="px-3.5 py-3 space-y-3.5 pb-6">
+      {/* Top Broadcast Title Row */}
+      <div className="flex items-center justify-between gap-2 px-0.5 pt-0.5">
+        <h1 className="font-heading text-[24px] font-extrabold tracking-tight t-text leading-none">
+          Přehled
+        </h1>
+        <span className="shrink-0 rounded-full bg-[#141619] border border-[#24272d] px-2.5 py-1 font-mono-num text-[10.5px] font-semibold t-text-sec">
+          ${power.capUsed.toFixed(1)}M / ${power.capLimit.toFixed(0)}M
         </span>
-      </button>
-
-      {/* 2x2 Dark Slate Bento KPI Tiles */}
-      <div className="grid grid-cols-2 gap-2.5">
-        <div className="t-panel p-3.5">
-          <p className="text-[10.5px] t-text-muted">Síla sestavy</p>
-          <div className="flex items-baseline gap-2 mt-1">
-            <span className="font-heading text-3xl font-bold t-text leading-none">
-              {power.avgOvr}
-            </span>
-            <span className="font-mono-num text-[10.5px] t-accent-text font-semibold">
-              {tierMeta.label}
-            </span>
-          </div>
-          <div className="mt-2 h-1.5 w-full rounded-full bg-[var(--surface-3)] overflow-hidden">
-            <div
-              className="h-full rounded-full"
-              style={{ width: `${power.tierProgressPct}%`, backgroundColor: 'var(--accent)' }}
-            />
-          </div>
-        </div>
-
-        <div className="t-panel p-3.5">
-          <p className="text-[10.5px] t-text-muted">Platový prostor</p>
-          <p className="font-mono-num text-2xl font-bold t-text mt-1 leading-none">
-            ${(power.capLimit - power.capUsed).toFixed(1)}M
-          </p>
-          <p className="text-[10.5px] t-text-muted mt-2 font-mono-num">
-            Využito ${power.capUsed.toFixed(1)}M
-          </p>
-        </div>
-
-        <div className="t-panel p-3">
-          <p className="text-[10.5px] t-text-muted">Chemie formací</p>
-          <p className="font-mono-num text-xl font-bold t-accent-text mt-0.5">
-            +{power.totalChemistryPoints} b.
-          </p>
-        </div>
-
-        <div className="t-panel p-3">
-          <p className="text-[10.5px] t-text-muted">Sbírka karet</p>
-          <p className="font-mono-num text-xl font-bold t-text mt-0.5">
-            {profile.collection.length} / {PLAYERS.length}
-          </p>
-        </div>
       </div>
 
-      {/* Best Cards in Roster (New Physical Designs) */}
-      <div className="t-panel p-3.5">
-        <div className="flex items-center justify-between mb-2.5">
-          <p className="font-heading text-sm font-bold t-text">Nejlepší karty v kádru</p>
+      {/* Horizontal Diagonal Split-Team Matchup Rings */}
+      <div className="flex gap-3.5 overflow-x-auto no-scrollbar py-0.5 px-0.5">
+        {rivalClubs.map(({ club, badge }, idx) => {
+          const isLive = idx === 0;
+          return (
+            <button
+              key={club.id}
+              onClick={() => {
+                sound.playClick();
+                setShowExhibition(true);
+              }}
+              className="flex flex-col items-center gap-1.5 shrink-0 cursor-pointer group"
+            >
+              <div
+                className="relative w-[62px] h-[62px] rounded-full p-[2.5px] transition-transform group-active:scale-95"
+                style={{ backgroundColor: isLive ? '#0a9cff' : '#3a3e45' }}
+              >
+                <div className="w-full h-full rounded-full relative overflow-hidden bg-white">
+                  <div
+                    className="absolute inset-0"
+                    style={{
+                      backgroundColor: `${profile.primaryColor}24`,
+                      clipPath: 'polygon(0 0, 100% 0, 0 100%)',
+                    }}
+                  />
+                  <div
+                    className="absolute inset-0"
+                    style={{
+                      backgroundColor: `${club.primaryColor}2c`,
+                      clipPath: 'polygon(100% 0, 100% 100%, 0 100%)',
+                    }}
+                  />
+                  <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                    <div className="w-[74px] h-[1.5px] bg-black/35 -rotate-45" />
+                  </div>
+                  <div className="absolute top-[5px] left-[5px]">
+                    <ClubCrest
+                      crest={profile.crest}
+                      primaryColor={profile.primaryColor}
+                      secondaryColor={profile.secondaryColor}
+                      size={22}
+                    />
+                  </div>
+                  <div className="absolute bottom-[5px] right-[5px]">
+                    <ClubCrest
+                      crest={club.crest}
+                      primaryColor={club.primaryColor}
+                      secondaryColor={club.secondaryColor}
+                      size={22}
+                    />
+                  </div>
+                </div>
+              </div>
+              <span
+                className="px-2 py-[2px] rounded-full text-[9px] font-bold tracking-wide text-white leading-none"
+                style={{ backgroundColor: isLive ? '#0a9cff' : '#1b8bd6' }}
+              >
+                {badge}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Broadcast Matchday Card */}
+      <div className="t-panel p-3.5 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1.5 rounded-md bg-[#1a1d22] border border-[#2b2f37] px-2 py-1 text-[10px] font-bold tracking-wider uppercase t-text">
+            <span className="w-1.5 h-1.5 rounded-full bg-[#22c55e]" />
+            Exhibice · 5v5
+          </span>
+          <span className="font-mono-num text-[10.5px] font-semibold t-text-muted">
+            {profile.wins}V–{profile.losses}P
+          </span>
+        </div>
+
+        <div className="space-y-2.5 pt-0.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <ClubCrest
+                crest={profile.crest}
+                primaryColor={profile.primaryColor}
+                secondaryColor={profile.secondaryColor}
+                size={34}
+              />
+              <div className="min-w-0">
+                <p className="font-heading text-[15.5px] font-bold t-text truncate leading-tight">
+                  {profile.clubName}
+                </p>
+                <p className="text-[11px] t-text-muted font-mono-num leading-tight mt-0.5">
+                  {tierMeta.label} · CHEM +{power.totalChemistryPoints}
+                </p>
+              </div>
+            </div>
+            <span className="font-mono-num text-[26px] font-extrabold t-text leading-none">
+              {power.avgOvr}
+            </span>
+          </div>
+
+          {primaryRival && (
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <ClubCrest
+                  crest={primaryRival.club.crest}
+                  primaryColor={primaryRival.club.primaryColor}
+                  secondaryColor={primaryRival.club.secondaryColor}
+                  size={34}
+                />
+                <div className="min-w-0">
+                  <p className="font-heading text-[15.5px] font-bold t-text-sec truncate leading-tight">
+                    {primaryRival.club.fullName}
+                  </p>
+                  <p className="text-[11px] t-text-muted font-mono-num leading-tight mt-0.5">
+                    {primaryRival.club.division} · PIL
+                  </p>
+                </div>
+              </div>
+              <span className="font-mono-num text-[26px] font-extrabold t-text-muted leading-none">
+                {primaryRival.avgOvr}
+              </span>
+            </div>
+          )}
+        </div>
+
+        {/* Key Player Highlight Sub-card */}
+        {starCard && (
+          <div className="pt-0.5">
+            <p className="text-[11.5px] font-bold t-text mb-1.5">Klíčová karta kádru</p>
+            <button
+              onClick={() => {
+                sound.playClick();
+                setInspectCard({ template: starCard.template, instance: starCard.instance });
+              }}
+              className="w-full t-panel-inset px-3 py-2.5 flex items-center justify-between gap-2.5 text-left hover:border-[#343942] transition"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div
+                  className="w-10 h-10 rounded-full shrink-0 flex items-center justify-center font-heading text-xs font-extrabold text-white border border-white/20"
+                  style={{
+                    background: `radial-gradient(circle at 30% 30%, ${profile.primaryColor}, ${profile.secondaryColor})`,
+                  }}
+                >
+                  {starCard.template.firstName[0]}
+                  {starCard.template.lastName[0]}
+                </div>
+                <div className="min-w-0">
+                  <p className="text-[13px] leading-tight truncate t-text">
+                    <span className="font-bold">{starCard.template.fullName}</span>{' '}
+                    <span className="t-text-muted font-mono-num text-[11.5px]">
+                      ({starCard.ovr})
+                    </span>
+                  </p>
+                  <p className="text-[11px] t-text-muted truncate mt-0.5">
+                    #{starCard.template.number} · {starCard.template.slot} ·{' '}
+                    {starCard.template.ability?.name ?? `${starCard.template.nation}`}
+                  </p>
+                </div>
+              </div>
+              <span className="w-7 h-7 rounded-full bg-[#0a9cff] text-white flex items-center justify-center shrink-0">
+                <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+              </span>
+            </button>
+          </div>
+        )}
+
+        {/* 3 Electric-Blue Outline Buttons */}
+        <div className="grid grid-cols-3 gap-2 pt-0.5">
+          <button
+            onClick={() => {
+              sound.playClick();
+              onNavigate('LINEUP');
+            }}
+            className="nhl-outline-btn py-2 px-1.5 text-[11.5px] inline-flex items-center justify-center gap-1"
+          >
+            <Layers className="w-3.5 h-3.5" />
+            <span>Sestava</span>
+          </button>
           <button
             onClick={() => {
               sound.playClick();
               onNavigate('CARDS');
             }}
-            className="text-[11px] font-semibold t-accent-text"
+            className="nhl-outline-btn py-2 px-1.5 text-[11.5px] inline-flex items-center justify-center gap-1"
           >
-            Vše →
+            <Library className="w-3.5 h-3.5" />
+            <span>Karty</span>
           </button>
-        </div>
-        <div className="grid grid-cols-2 gap-2.5">
-          {topCards.slice(0, 2).map((item) => (
-            <HockeyCard
-              key={item.instance.instanceId}
-              template={item.template}
-              instance={item.instance}
-              size="grid"
-              onClick={() => setInspectCard(item)}
-            />
-          ))}
-        </div>
-      </div>
-
-      {/* Quick Series Strip Preview (Scrollable All 5 Series!) */}
-      <div className="t-panel p-3.5">
-        <div className="flex items-center justify-between mb-2.5">
-          <div>
-            <p className="font-heading text-sm font-bold t-text">Série karet v sezóně</p>
-            <p className="text-[10.5px] t-text-muted">Posuň do strany nebo ťukni pro detail</p>
-          </div>
           <button
             onClick={() => {
               sound.playClick();
-              openStudio();
+              setShowExhibition(true);
             }}
-            className="text-[11px] font-semibold t-accent-text"
+            className="nhl-outline-btn py-2 px-1.5 text-[11.5px] inline-flex items-center justify-center gap-1"
           >
-            3D náhled →
+            <Swords className="w-3.5 h-3.5" />
+            <span>Hrát zápas</span>
           </button>
-        </div>
-        <div className="flex gap-2.5 overflow-x-auto no-scrollbar pb-1">
-          {CARD_SERIES_LIST.map((series, idx) => {
-            const samplePlayer =
-              idx === 3
-                ? PLAYERS.find((p) => p.position === 'G' && p.baseOvr >= 84) ?? PLAYERS[0]
-                : PLAYERS.find((p) => p.position === 'F' && p.baseOvr >= 84 - idx) ?? PLAYERS[0];
-            return (
-              <div key={series.id} className="w-[144px] shrink-0 flex flex-col gap-1">
-                <HockeyCard
-                  template={samplePlayer}
-                  seriesOverride={series.id}
-                  overrideOvr={series.sampleOvr}
-                  instance={{
-                    level: series.id === 'master-immortal' ? 15 : 1,
-                    isPro: series.id === 'master-immortal',
-                  }}
-                  size="grid"
-                  onClick={() => openStudio()}
-                />
-                <div className="flex items-center justify-between px-0.5 text-[10px]">
-                  <span className="font-semibold t-text truncate">{series.shortName}</span>
-                  <span className="font-mono-num t-text-muted">{series.sampleOvr}</span>
-                </div>
-              </div>
-            );
-          })}
         </div>
       </div>
 
-      {/* Game Modes */}
-      <div className="space-y-2">
-        <button
-          onClick={() => {
-            sound.playClick();
-            setShowExhibition(true);
+      {/* Team Form / Hot Streak Spotlight Card */}
+      <div className="t-panel overflow-hidden">
+        <div
+          className="px-4 py-3 flex items-center justify-between gap-2 border-b border-[var(--border-color)]"
+          style={{
+            background:
+              'linear-gradient(125deg, #0b1629 0%, #10151d 55%, #1d170b 100%)',
           }}
-          className="w-full t-panel px-3.5 py-3 flex items-center gap-3 text-left hover:opacity-95 transition border-[var(--accent)]/40"
         >
-          <div className="w-9 h-9 rounded-lg t-accent-pill flex items-center justify-center shrink-0">
-            <Swords className="w-4 h-4" />
-          </div>
-          <div className="flex-1 min-w-0">
-            <div className="flex items-center gap-2">
-              <p className="font-heading text-sm font-bold t-text leading-tight">Exhibiční zápas</p>
-              <span className="rounded-full t-badge-success px-2 py-0.5 font-mono-num text-[9.5px] font-bold">
-                HRÁT · {profile.wins}V–{profile.losses}P
-              </span>
-            </div>
-            <p className="text-[11px] t-text-muted truncate">
-              2D simulace 5v5/5v4, 10 typů situací a souboje tvých karet
-            </p>
-          </div>
-          <ChevronRight className="w-4 h-4 t-accent-text shrink-0" />
-        </button>
-
-        <button
-          onClick={() => {
-            sound.playClick();
-            setPhaseNotice('SEASON');
-          }}
-          className="w-full t-panel px-3.5 py-3 flex items-center gap-3 text-left hover:opacity-95 transition"
-        >
-          <div className="w-9 h-9 rounded-lg t-badge-warn flex items-center justify-center shrink-0">
-            <Trophy className="w-4 h-4" />
-          </div>
-          <div className="flex-1 min-w-0">
-            <div className="flex items-center gap-2">
-              <p className="font-heading text-sm font-bold t-text leading-tight">
-                Sezóna Prime Ice League
+          <div className="flex items-center gap-2.5 min-w-0">
+            <ClubCrest
+              crest={profile.crest}
+              primaryColor={profile.primaryColor}
+              secondaryColor={profile.secondaryColor}
+              size={34}
+            />
+            <div className="min-w-0">
+              <p className="text-[9.5px] font-bold uppercase tracking-widest text-[#9aa3b2]">
+                Týmová forma
               </p>
-              <span className="font-mono-num text-[9.5px] t-text-muted">Fáze 3</span>
+              <p className="font-heading text-[14.5px] font-extrabold uppercase tracking-tight t-text truncate leading-tight">
+                {profile.clubName}
+              </p>
             </div>
-            <p className="text-[11px] t-text-muted truncate">
-              32 klubů, tabulka divizí a play-off
+          </div>
+          <div className="text-right shrink-0">
+            <p className="font-mono-num text-[14px] font-extrabold t-text leading-none">
+              {profile.wins}–{profile.losses}
+            </p>
+            <p className="font-mono-num text-[9.5px] text-[#0a9cff] mt-1">
+              {profile.collection.length}/{PLAYERS.length} karet
             </p>
           </div>
-          <ChevronRight className="w-4 h-4 t-text-muted shrink-0" />
-        </button>
+        </div>
+
+        <div className="p-3.5">
+          <div className="flex items-center justify-around py-1">
+            <RadialGauge
+              pct={power.avgOvr}
+              color={profile.primaryColor || '#f59e0b'}
+              label="SÍLA"
+              mainValue={String(power.avgOvr)}
+              subValue="/ 99 OVR"
+            />
+            <RadialGauge
+              pct={capUsedPct}
+              color="#0a9cff"
+              label="STROP"
+              mainValue={`$${capFree.toFixed(1)}M`}
+              subValue="volné"
+            />
+          </div>
+
+          <button
+            onClick={() => {
+              sound.playClick();
+              setShowExhibition(true);
+            }}
+            className="mt-3 w-full nhl-cta-pill py-3 text-[13px]"
+          >
+            Hrát exhibiční zápas
+          </button>
+        </div>
+      </div>
+
+      {/* White-Underlined Tabbed Roster / Series / Season Card */}
+      <div className="t-panel overflow-hidden">
+        <div className="grid grid-cols-3 border-b border-[var(--border-color)] text-[12px]">
+          {(
+            [
+              ['CARDS', 'Nejlepší karty'],
+              ['SERIES', '5 sérií'],
+              ['SEASON', 'Sezóna PIL'],
+            ] as Array<[HomeShowcaseTab, string]>
+          ).map(([id, label]) => {
+            const active = showcaseTab === id;
+            return (
+              <button
+                key={id}
+                onClick={() => {
+                  sound.playClick();
+                  setShowcaseTab(id);
+                }}
+                className={`py-3 text-center transition ${
+                  active
+                    ? 't-text font-bold border-b-2 border-white'
+                    : 't-text-muted font-medium hover:t-text-sec'
+                }`}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="p-3.5">
+          {showcaseTab === 'CARDS' && (
+            <div className="space-y-3">
+              <div className="grid grid-cols-2 gap-2.5">
+                {topCards.slice(0, 4).map((item) => (
+                  <HockeyCard
+                    key={item.instance.instanceId}
+                    template={item.template}
+                    instance={item.instance}
+                    size="grid"
+                    onClick={() => setInspectCard(item)}
+                  />
+                ))}
+              </div>
+              <button
+                onClick={() => {
+                  sound.playClick();
+                  onNavigate('CARDS');
+                }}
+                className="w-full nhl-outline-btn py-2.5 text-[12.5px]"
+              >
+                Zobrazit celou sbírku ({profile.collection.length})
+              </button>
+            </div>
+          )}
+
+          {showcaseTab === 'SERIES' && (
+            <div className="space-y-3">
+              <div className="flex gap-2.5 overflow-x-auto no-scrollbar pb-1">
+                {CARD_SERIES_LIST.map((series, idx) => {
+                  const samplePlayer =
+                    idx === 3
+                      ? PLAYERS.find((p) => p.position === 'G' && p.baseOvr >= 84) ?? PLAYERS[0]
+                      : PLAYERS.find((p) => p.position === 'F' && p.baseOvr >= 84 - idx) ??
+                        PLAYERS[0];
+                  return (
+                    <div key={series.id} className="w-[144px] shrink-0 flex flex-col gap-1">
+                      <HockeyCard
+                        template={samplePlayer}
+                        seriesOverride={series.id}
+                        overrideOvr={series.sampleOvr}
+                        instance={{
+                          level: series.id === 'master-immortal' ? 15 : 1,
+                          isPro: series.id === 'master-immortal',
+                        }}
+                        size="grid"
+                        onClick={() => openStudio()}
+                      />
+                      <div className="flex items-center justify-between px-0.5 text-[10px]">
+                        <span className="font-semibold t-text truncate">{series.shortName}</span>
+                        <span className="font-mono-num t-text-muted">{series.sampleOvr}</span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+              <button
+                onClick={() => {
+                  sound.playClick();
+                  openStudio();
+                }}
+                className="w-full nhl-outline-btn py-2.5 text-[12.5px]"
+              >
+                Otevřít 3D katalog sérií
+              </button>
+            </div>
+          )}
+
+          {showcaseTab === 'SEASON' && (
+            <div className="space-y-3">
+              <div className="t-panel-inset p-3.5 flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-[#0a9cff]/15 border border-[#0a9cff]/35 text-[#0a9cff] flex items-center justify-center shrink-0">
+                  <Shield className="w-5 h-5" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <p className="font-heading text-[14px] font-bold t-text leading-tight">
+                    Prime Ice League
+                  </p>
+                  <p className="text-[11px] t-text-muted mt-0.5">
+                    32 originálních klubů · 4 divize · {PLAYERS.length} karet
+                  </p>
+                </div>
+                <button
+                  onClick={() => {
+                    sound.playClick();
+                    setPhaseNotice('SEASON');
+                  }}
+                  className="w-7 h-7 rounded-full bg-[#0a9cff] text-white flex items-center justify-center shrink-0"
+                  aria-label="Info o sezóně"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  onClick={() => {
+                    sound.playClick();
+                    onNavigate('CLUB');
+                  }}
+                  className="nhl-outline-btn py-2.5 text-[12px]"
+                >
+                  Tabulka 32 klubů
+                </button>
+                <button
+                  onClick={() => {
+                    sound.playClick();
+                    setPhaseNotice('SEASON');
+                  }}
+                  className="nhl-outline-btn py-2.5 text-[12px]"
+                >
+                  Detail Fáze 3
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
       </div>
 
       {inspectCard && (
@@ -276,7 +585,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
       {phaseNotice && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 backdrop-blur-sm p-4 animate-subtle-pop"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 animate-subtle-pop"
           onClick={() => setPhaseNotice(null)}
         >
           <div
@@ -299,13 +608,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   setPhaseNotice(null);
                   onNavigate('SHOP');
                 }}
-                className="flex-1 t-btn-primary py-2 text-xs"
+                className="flex-1 nhl-cta-pill py-2.5 text-xs"
               >
                 Otevřít balíček
               </button>
               <button
                 onClick={() => setPhaseNotice(null)}
-                className="t-btn-ghost px-4 py-2 text-xs"
+                className="nhl-outline-btn px-4 py-2.5 text-xs"
               >
                 Zavřít
               </button>

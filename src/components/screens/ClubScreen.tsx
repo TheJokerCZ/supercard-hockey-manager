@@ -40,25 +40,29 @@ export const ClubScreen: React.FC<ClubScreenProps> = ({
   const [haptics, setHaptics] = useState(sound.isHapticsEnabled());
 
   const divisionClubs = useMemo(() => {
-    return CLUBS.filter((c) => c.division === activeDivision).map((club) => {
-      const roster = getPlayersByClub(club.id);
-      const avgOvr = roster.length
-        ? Math.round(roster.reduce((s, p) => s + p.baseOvr, 0) / roster.length)
-        : 78;
-      return { club, rosterCount: roster.length, avgOvr };
-    });
+    return CLUBS.filter((c) => c.division === activeDivision)
+      .map((club) => {
+        const roster = getPlayersByClub(club.id);
+        const avgOvr = roster.length
+          ? Math.round(roster.reduce((s, p) => s + p.baseOvr, 0) / roster.length)
+          : 78;
+        return { club, rosterCount: roster.length, avgOvr };
+      })
+      .sort((a, b) => b.avgOvr - a.avgOvr || b.club.titles - a.club.titles);
   }, [activeDivision]);
 
   return (
     <div className="px-4 py-3.5 space-y-3.5 pb-6">
-      <div className="grid grid-cols-2 t-segmented p-0.5">
+      <div className="grid grid-cols-2 border-b border-[var(--border-color)]">
         <button
           onClick={() => {
             sound.playClick();
             setSection('IDENTITY');
           }}
-          className={`rounded-[8px] py-1.5 text-xs font-semibold transition ${
-            section === 'IDENTITY' ? 't-btn-primary' : 't-text-muted'
+          className={`py-2.5 text-[12.5px] transition ${
+            section === 'IDENTITY'
+              ? 't-text font-bold border-b-2 border-white'
+              : 't-text-muted font-medium hover:t-text-sec'
           }`}
         >
           Můj klub
@@ -68,8 +72,10 @@ export const ClubScreen: React.FC<ClubScreenProps> = ({
             sound.playClick();
             setSection('LEAGUE');
           }}
-          className={`rounded-[8px] py-1.5 text-xs font-semibold transition ${
-            section === 'LEAGUE' ? 't-btn-primary' : 't-text-muted'
+          className={`py-2.5 text-[12.5px] transition ${
+            section === 'LEAGUE'
+              ? 't-text font-bold border-b-2 border-white'
+              : 't-text-muted font-medium hover:t-text-sec'
           }`}
         >
           Liga PIL (32)
@@ -304,7 +310,7 @@ export const ClubScreen: React.FC<ClubScreenProps> = ({
         </>
       ) : (
         <>
-          <div className="grid grid-cols-4 gap-1.5">
+          <div className="grid grid-cols-4 border-b border-[var(--border-color)]">
             {DIVISIONS.map((div) => (
               <button
                 key={div}
@@ -312,8 +318,10 @@ export const ClubScreen: React.FC<ClubScreenProps> = ({
                   sound.playClick();
                   setActiveDivision(div);
                 }}
-                className={`py-1.5 text-[10.5px] font-semibold truncate px-1 ${
-                  activeDivision === div ? 't-chip-active' : 't-chip'
+                className={`py-2.5 text-[11px] truncate px-1 transition ${
+                  activeDivision === div
+                    ? 't-text font-bold border-b-2 border-white'
+                    : 't-text-muted font-medium hover:t-text-sec'
                 }`}
               >
                 {div}
@@ -321,36 +329,55 @@ export const ClubScreen: React.FC<ClubScreenProps> = ({
             ))}
           </div>
 
-          <div className="t-panel overflow-hidden divide-y divide-[var(--border-color)]">
-            {divisionClubs.map(({ club, rosterCount, avgOvr }) => (
-              <div key={club.id} className="px-3.5 py-2.5 flex items-center gap-3">
-                <ClubCrest
-                  crest={club.crest}
-                  primaryColor={club.primaryColor}
-                  secondaryColor={club.secondaryColor}
-                  size={34}
-                />
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-1.5">
-                    <span className="font-heading text-[13.5px] font-bold t-text truncate">
-                      {club.fullName}
-                    </span>
-                    <span className="font-mono-num text-[9.5px] t-text-muted">
-                      {club.code}
-                    </span>
-                  </div>
-                  <p className="text-[10.5px] t-text-muted">
-                    {club.conference === 'Eastern' ? 'Východní' : 'Západní'} · zal. {club.foundedYear} · {rosterCount} karet
-                  </p>
-                </div>
-                <div className="text-right shrink-0">
-                  <p className="font-mono-num text-base font-bold t-text leading-none">
-                    {avgOvr}
-                  </p>
-                  <p className="text-[9px] t-text-muted mt-0.5">AVG OVR</p>
-                </div>
-              </div>
-            ))}
+          <div className="t-panel overflow-hidden">
+            <table className="w-full text-[12px] border-collapse font-mono-num">
+              <thead>
+                <tr className="border-b border-[var(--border-color)] text-[10.5px]">
+                  <th className="text-left pl-3.5 pr-2 py-2.5 font-bold t-text border-r border-[var(--border-color)] w-[132px]">
+                    {activeDivision}
+                  </th>
+                  <th className="text-center py-2.5 font-semibold t-text-muted">ZAL</th>
+                  <th className="text-center py-2.5 font-semibold t-text-muted">KARTY</th>
+                  <th className="text-center py-2.5 font-semibold t-text-muted">TITULY</th>
+                  <th className="text-right pr-3.5 py-2.5 font-extrabold text-[#0a9cff]">OVR ▾</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#16181c]">
+                {divisionClubs.map(({ club, rosterCount, avgOvr }, idx) => (
+                  <tr
+                    key={club.id}
+                    className={
+                      club.code === profile.shortCode.toUpperCase()
+                        ? 'bg-[#0a9cff]/10'
+                        : 'hover:bg-[#131519]'
+                    }
+                  >
+                    <td className="pl-3 pr-2 py-2.5 border-r border-[var(--border-color)]">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="w-4 text-[10.5px] t-text-muted text-right shrink-0">
+                          {idx + 1}
+                        </span>
+                        <ClubCrest
+                          crest={club.crest}
+                          primaryColor={club.primaryColor}
+                          secondaryColor={club.secondaryColor}
+                          size={22}
+                        />
+                        <span className="font-heading font-bold text-[12.5px] t-text truncate">
+                          {club.code}
+                        </span>
+                      </div>
+                    </td>
+                    <td className="text-center t-text-sec">{club.foundedYear}</td>
+                    <td className="text-center t-text-sec">{rosterCount}</td>
+                    <td className="text-center t-text-sec">{club.titles}</td>
+                    <td className="text-right pr-3.5 font-extrabold text-[13px] t-text">
+                      {avgOvr}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </>
       )}

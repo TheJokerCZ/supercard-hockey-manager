@@ -967,6 +967,7 @@ export const HockeyCard: React.FC<HockeyCardProps> = ({
       onPointerMove={handlePointerMove}
       onPointerLeave={handlePointerLeave}
       onClick={handleClick}
+      style={{ aspectRatio: '5 / 7' }}
       className={`perspective-1000 select-none ${
         onClick || allowTapFlip ? 'cursor-pointer active:scale-[0.98] transition-transform' : ''
       } ${sizeClass} ${className}`}

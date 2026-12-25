@@ -63,7 +63,10 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
     [lineCards]
   );
 
-  const darkRink = themeId === 'slate-command' || themeId === 'ice-bento';
+  const darkRink =
+    themeId === 'pil-broadcast' ||
+    themeId === 'slate-command' ||
+    themeId === 'ice-bento';
 
   const renderSlotCard = (
     label: string,
@@ -207,24 +210,28 @@ export const LineupScreen: React.FC<LineupScreenProps> = ({
       </div>
 
       {/* Formation Tabs */}
-      <div className="grid grid-cols-5 gap-1">
-        {([1, 2, 3, 4, 'G'] as LineTab[]).map((tab) => {
-          const active = activeTab === tab;
-          return (
-            <button
-              key={String(tab)}
-              onClick={() => {
-                sound.playClick();
-                setActiveTab(tab);
-              }}
-              className={`px-1 py-1.5 text-[11px] font-semibold whitespace-nowrap truncate ${
-                active ? 't-chip-active' : 't-chip'
-              }`}
-            >
-              {tab === 'G' ? 'Gólmani' : `${tab}. lajna`}
-            </button>
-          );
-        })}
+      <div className="t-panel overflow-hidden">
+        <div className="grid grid-cols-5 text-[11px]">
+          {([1, 2, 3, 4, 'G'] as LineTab[]).map((tab) => {
+            const active = activeTab === tab;
+            return (
+              <button
+                key={String(tab)}
+                onClick={() => {
+                  sound.playClick();
+                  setActiveTab(tab);
+                }}
+                className={`px-1 py-2.5 whitespace-nowrap truncate transition ${
+                  active
+                    ? 't-text font-bold border-b-2 border-white'
+                    : 't-text-muted font-medium hover:t-text-sec'
+                }`}
+              >
+                {tab === 'G' ? 'Gólmani' : `${tab}. lajna`}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {/* Chemistry Summary */}

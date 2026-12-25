@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Volume2 } from 'lucide-react';
+import { Star, Volume2 } from 'lucide-react';
 import { CrestArchetype } from '../../types/game';
 import { ALL_CREST_OPTIONS, ClubCrest } from '../club/ClubCrest';
 import { PlayerKitGraphic } from '../card/PlayerKitGraphic';
@@ -137,28 +137,53 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({ onCreateClub
 
           <div>
             <span className="text-[11px] font-medium t-text-muted">Znak klubu</span>
-            <div className="mt-1.5 grid grid-cols-6 gap-1.5">
-              {ALL_CREST_OPTIONS.slice(0, 12).map((opt) => (
-                <button
-                  type="button"
-                  key={opt.id}
-                  onClick={() => {
-                    sound.playClick();
-                    setCrest(opt.id);
-                  }}
-                  className={`rounded-xl p-1.5 flex items-center justify-center ${
-                    crest === opt.id ? 't-accent-pill' : 't-chip'
-                  }`}
-                  title={opt.label}
-                >
-                  <ClubCrest
-                    crest={opt.id}
-                    primaryColor={palette.primary}
-                    secondaryColor={palette.secondary}
-                    size={28}
-                  />
-                </button>
-              ))}
+            <div className="mt-1.5 grid grid-cols-4 border border-[var(--border-color)] rounded-2xl overflow-hidden bg-[#050506]">
+              {ALL_CREST_OPTIONS.slice(0, 12).map((opt) => {
+                const selected = crest === opt.id;
+                return (
+                  <button
+                    type="button"
+                    key={opt.id}
+                    onClick={() => {
+                      sound.playClick();
+                      setCrest(opt.id);
+                    }}
+                    className={`relative h-[78px] px-1 flex flex-col items-center justify-center gap-1.5 border-[0.5px] transition ${
+                      selected
+                        ? 'z-10 bg-[#0d1014]'
+                        : 'border-[#1a1c20] hover:bg-[#0c0e11]'
+                    }`}
+                    style={
+                      selected
+                        ? { boxShadow: `inset 0 0 0 2px ${palette.primary}` }
+                        : undefined
+                    }
+                    title={opt.label}
+                  >
+                    {selected && (
+                      <span
+                        className="nhl-selected-corner"
+                        style={{ backgroundColor: palette.primary }}
+                      >
+                        <Star className="w-2.5 h-2.5 text-white fill-white absolute top-[3px] left-[3px]" />
+                      </span>
+                    )}
+                    <ClubCrest
+                      crest={opt.id}
+                      primaryColor={palette.primary}
+                      secondaryColor={palette.secondary}
+                      size={32}
+                    />
+                    <span
+                      className={`text-[9.5px] font-semibold tracking-wide truncate max-w-full ${
+                        selected ? 'text-white' : 'text-[#8a8f98]'
+                      }`}
+                    >
+                      {opt.label}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
@@ -210,7 +235,7 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({ onCreateClub
         </div>
 
         <div className="t-nav p-4 pb-safe">
-          <button type="submit" className="w-full t-btn-primary py-3 text-sm">
+          <button type="submit" className="w-full nhl-cta-pill py-3.5 text-sm">
             Založit klub a otevřít startovní balíček
           </button>
           <p className="mt-1.5 text-center text-[10.5px] t-text-muted">

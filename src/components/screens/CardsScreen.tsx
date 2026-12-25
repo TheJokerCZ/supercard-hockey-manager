@@ -95,14 +95,16 @@ export const CardsScreen: React.FC<CardsScreenProps> = ({ profile }) => {
 
   return (
     <div className="px-4 py-3.5 space-y-3 pb-6">
-      <div className="grid grid-cols-2 t-segmented p-0.5">
+      <div className="grid grid-cols-2 border-b border-[var(--border-color)]">
         <button
           onClick={() => {
             sound.playClick();
             setMode('OWNED');
           }}
-          className={`rounded-[8px] py-1.5 text-xs font-semibold transition ${
-            mode === 'OWNED' ? 't-btn-primary' : 't-text-muted'
+          className={`py-2.5 text-[12.5px] transition ${
+            mode === 'OWNED'
+              ? 't-text font-bold border-b-2 border-white'
+              : 't-text-muted font-medium hover:t-text-sec'
           }`}
         >
           Moje sbírka ({profile.collection.length})
@@ -112,8 +114,10 @@ export const CardsScreen: React.FC<CardsScreenProps> = ({ profile }) => {
             sound.playClick();
             setMode('CATALOG');
           }}
-          className={`rounded-[8px] py-1.5 text-xs font-semibold transition ${
-            mode === 'CATALOG' ? 't-btn-primary' : 't-text-muted'
+          className={`py-2.5 text-[12.5px] transition ${
+            mode === 'CATALOG'
+              ? 't-text font-bold border-b-2 border-white'
+              : 't-text-muted font-medium hover:t-text-sec'
           }`}
         >
           Katalog ligy ({PLAYERS.length})

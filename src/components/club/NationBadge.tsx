@@ -3,6 +3,8 @@ import React from 'react';
 interface NationBadgeProps {
   code: string;
   compact?: boolean;
+  variant?: 'dark' | 'light' | 'plain';
+  codeFirst?: boolean;
   className?: string;
 }
 
@@ -167,27 +169,50 @@ function renderFlagArt(code: string) {
 export const NationBadge: React.FC<NationBadgeProps> = ({
   code,
   compact = false,
+  variant = 'dark',
+  codeFirst = false,
   className = '',
 }) => {
   const norm = code.toUpperCase();
-  return (
-    <span
-      className={`inline-flex items-center gap-1 rounded bg-slate-950/70 px-1 py-0.5 ring-1 ring-white/10 ${className}`}
-      title={norm}
+  const wrapperClass =
+    variant === 'plain'
+      ? `inline-flex items-center gap-1 ${className}`
+      : variant === 'light'
+      ? `inline-flex items-center gap-1 rounded bg-white/80 px-1 py-0.5 ring-1 ring-black/10 ${className}`
+      : `inline-flex items-center gap-1 rounded bg-slate-950/70 px-1 py-0.5 ring-1 ring-white/10 ${className}`;
+  const textClass =
+    variant === 'plain'
+      ? 'font-mono-num text-[9px] font-bold tracking-wider leading-none'
+      : variant === 'light'
+      ? 'font-display text-[10px] font-bold tracking-wider text-slate-800 leading-none'
+      : 'font-display text-[10px] font-bold tracking-wider text-slate-200 leading-none';
+
+  const flagEl = (
+    <svg
+      width={compact ? 12 : 14}
+      height={compact ? 8 : 9.5}
+      viewBox="0 0 24 16"
+      className="rounded-[1.5px] shrink-0 overflow-hidden shadow-[0_0_0_0.5px_rgba(0,0,0,0.25)]"
+      aria-hidden="true"
     >
-      <svg
-        width={compact ? 12 : 15}
-        height={compact ? 8 : 10}
-        viewBox="0 0 24 16"
-        className="rounded-[1.5px] shrink-0 overflow-hidden"
-        aria-hidden="true"
-      >
-        {renderFlagArt(norm)}
-      </svg>
-      {!compact && (
-        <span className="font-display text-[10px] font-bold tracking-wider text-slate-200 leading-none">
-          {norm}
-        </span>
+      {renderFlagArt(norm)}
+    </svg>
+  );
+
+  const labelEl = !compact ? <span className={textClass}>{norm}</span> : null;
+
+  return (
+    <span className={wrapperClass} title={norm}>
+      {codeFirst ? (
+        <>
+          {labelEl}
+          {flagEl}
+        </>
+      ) : (
+        <>
+          {flagEl}
+          {labelEl}
+        </>
       )}
     </span>
   );

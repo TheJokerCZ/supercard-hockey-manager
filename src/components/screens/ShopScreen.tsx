@@ -38,16 +38,16 @@ interface PackDef {
 const PACK_DEFS: PackDef[] = [
   {
     id: 'victory',
-    name: 'Victory & Authentics',
+    name: 'Copper & Authentics',
     tierTag: 'BASE',
     cost: 100,
     cardsCount: 3,
-    description: 'Měděné karty Victory Copper a bílé Rookie/Prime Authentics (75–80 OVR).',
+    description: 'Měděné karty Copper a bílé Rookie/Prime Authentics (75–80 OVR).',
     pillBg: 'rgba(180, 108, 60, 0.20)',
     pillText: '#F1C194',
     accentHex: '#B46C3C',
     odds: [
-      { label: 'Victory', pct: '65 %' },
+      { label: 'Copper', pct: '65 %' },
       { label: 'Authentics', pct: '28 %' },
       { label: 'Gold Arch', pct: '7 %' },
     ],

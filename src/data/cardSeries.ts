@@ -22,8 +22,8 @@ export const CARD_SERIES_LIST: CardSeriesMeta[] = [
   {
     id: 'victory-copper',
     index: 1,
-    name: 'Victory Copper',
-    shortName: 'Victory',
+    name: 'Copper Edition',
+    shortName: 'Copper',
     editionBadge: 'BASE SERIES',
     ovrRangeLabel: '75–76 OVR',
     serialMax: 999,

@@ -1,17 +1,15 @@
 import React, { useRef, useState } from 'react';
-import { Star, Zap } from 'lucide-react';
+import { Star } from 'lucide-react';
 import {
   CardRarity,
   OwnedCardInstance,
   PlayerTemplate,
-  ROLE_LABEL_CS,
 } from '../../types/game';
 import { getClubById } from '../../data/clubs';
 import {
   CardSeriesId,
   formatSeriesSerial,
   getCardSeriesFromOvr,
-  getCardSeriesMeta,
 } from '../../data/cardSeries';
 import {
   GOALIE_PILLAR_DEFINITIONS,
@@ -20,8 +18,8 @@ import {
 } from '../../engine/attributeEngine';
 import { getCardCollectorMeta, getEffectiveCardStats } from '../../engine/cardMath';
 import { ClubCrest } from '../club/ClubCrest';
-import { NationBadge } from '../club/NationBadge';
 import { AthletePortrait } from './AthletePortrait';
+import { HockeyCardBack } from './HockeyCardBack';
 import { audio } from '../../audio/audioEngine';
 
 export type HockeyCardSize = 'slot' | 'grid' | 'hero';
@@ -113,7 +111,6 @@ export const HockeyCard: React.FC<HockeyCardProps> = ({
   const isPro = Boolean(instance?.isPro || overrideRarity === 'LEGEND');
   const seriesId: CardSeriesId =
     seriesOverride ?? getCardSeriesFromOvr(displayOvr, isPro);
-  const seriesMeta = getCardSeriesMeta(seriesId);
   const serial = formatSeriesSerial(template.id, seriesId);
 
   const effectiveForMeta =
@@ -168,7 +165,7 @@ export const HockeyCard: React.FC<HockeyCardProps> = ({
   const sizeClass = isSlot
     ? 'w-full aspect-[2.5/3.5]'
     : isHero
-    ? 'w-[266px] sm:w-[280px] aspect-[2.5/3.5]'
+    ? 'w-[296px] sm:w-[314px] aspect-[2.5/3.5]'
     : 'w-full aspect-[2.5/3.5]';
 
   const tiltTransform = interactiveTilt
@@ -234,7 +231,7 @@ export const HockeyCard: React.FC<HockeyCardProps> = ({
      5 BRAND-NEW PHYSICAL TRADING CARD SERIES
      ===================================================================== */
   const renderFrontFace = () => {
-    /* ---------- 1. VICTORY COPPER (Brushed Copper Rail + Hex Crest Bay) ---------- */
+    /* ---------- 1. COPPER EDITION (Brushed Copper Rail + Hex Crest Bay) ---------- */
     if (seriesId === 'victory-copper') {
       return (
         <div
@@ -999,105 +996,19 @@ export const HockeyCard: React.FC<HockeyCardProps> = ({
       >
         {renderFrontFace()}
 
-        {/* Back Face — Full 6-Pillar & 24/18 Sub-Attribute Collector Breakdown */}
-        <div
-          className="absolute inset-0 backface-hidden rotate-y-180 overflow-hidden rounded-[12px] border bg-[#0C121E] text-slate-100 flex flex-col p-2.5 shadow-xl select-none"
-          style={{ borderColor: seriesMeta.accentHex }}
-        >
-          <div className="flex items-start justify-between gap-1.5 pb-1.5 border-b border-white/10">
-            <div className="flex items-center gap-1.5 min-w-0">
-              {club && (
-                <ClubCrest
-                  crest={club.crest}
-                  primaryColor={primaryColor}
-                  secondaryColor={secondaryColor}
-                  size={24}
-                />
-              )}
-              <div className="min-w-0">
-                <p className="font-heading text-xs font-bold text-white truncate leading-tight">
-                  {template.fullName}
-                </p>
-                <p className="text-[9px] text-slate-400 truncate leading-tight mt-0.5">
-                  {template.slot} · {ROLE_LABEL_CS[template.role]} · #{template.number} (
-                  {template.hand === 'R' ? 'P' : 'L'})
-                </p>
-              </div>
-            </div>
-            <div className="text-right shrink-0">
-              <span
-                className="font-mono-num text-lg font-extrabold leading-none block"
-                style={{ color: seriesMeta.accentHex }}
-              >
-                {displayOvr}
-              </span>
-              <span className="font-mono-num text-[7.5px] text-slate-400 leading-none">
-                {serial}
-              </span>
-            </div>
-          </div>
-
-          {/* 2x3 Grid of 6 Pillars with All Sub-Attributes */}
-          <div className="my-1.5 flex-1 grid grid-cols-2 gap-1.5 min-h-0">
-            {backPillarBlocks.map((block) => (
-              <div
-                key={block.code}
-                className="rounded-[7px] border border-white/10 bg-white/[0.035] px-1.5 py-1 flex flex-col justify-between"
-              >
-                <div className="flex items-center justify-between border-b border-white/10 pb-0.5">
-                  <span className="font-heading text-[9.5px] font-bold tracking-wide text-slate-200">
-                    {block.code}
-                  </span>
-                  <span
-                    className="font-mono-num text-[10.5px] font-extrabold leading-none"
-                    style={{ color: block.pillarVal >= 85 ? '#38BDF8' : seriesMeta.accentHex }}
-                  >
-                    {block.pillarVal}
-                  </span>
-                </div>
-                <div className="grid grid-cols-2 gap-x-1.5 gap-y-0.5 pt-0.5">
-                  {block.subs.map((sub) => (
-                    <div
-                      key={sub.key}
-                      className="flex items-center justify-between text-[8.5px] leading-tight"
-                    >
-                      <span className="text-slate-400 font-medium">{sub.code}</span>
-                      <span
-                        className={`font-mono-num font-bold ${
-                          sub.boosted
-                            ? 'text-amber-300'
-                            : sub.val >= 85
-                            ? 'text-sky-300'
-                            : 'text-slate-100'
-                        }`}
-                      >
-                        {sub.val}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            ))}
-          </div>
-
-          {/* Compact Footer: Nation, Age, Cap & Special Ability */}
-          <div className="rounded-[7px] border border-white/10 bg-white/[0.04] px-2 py-1 flex items-center justify-between gap-1.5 text-[9px]">
-            <div className="flex items-center gap-1.5 min-w-0">
-              <NationBadge code={template.nation} />
-              <span className="font-mono-num text-slate-300 truncate">
-                {collectorMeta.age} let · ${template.salaryCapHit.toFixed(1)}M
-              </span>
-            </div>
-            {template.ability && (
-              <span className="inline-flex items-center gap-0.5 rounded bg-amber-400/20 border border-amber-400/40 px-1.5 py-0.5 text-[8.5px] font-bold text-amber-200 truncate max-w-[122px]">
-                <Zap className="w-2.5 h-2.5 text-amber-300 shrink-0" />
-                <span className="truncate">
-                  {template.ability.name} +{template.ability.boost}
-                </span>
-              </span>
-            )}
-          </div>
-        </div>
+        {/* Back Face — Series-Matched Physical Collector Breakdown */}
+        <HockeyCardBack
+          template={template}
+          club={club}
+          seriesId={seriesId}
+          displayOvr={displayOvr}
+          serial={serial}
+          level={instance?.level ?? (isPro ? 15 : 1)}
+          isPro={isPro}
+          age={collectorMeta.age}
+          backPillarBlocks={backPillarBlocks}
+          size={size}
+        />
       </div>
     </div>
   );

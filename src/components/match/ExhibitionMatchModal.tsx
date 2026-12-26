@@ -30,6 +30,7 @@ import {
 } from 'lucide-react';
 import {
   MatchLengthMode,
+  ROLE_SHORT_CS,
   TacticalPhysicalMode,
   TacticalRiskMode,
   TacticalRotationMode,
@@ -50,15 +51,20 @@ import {
   KeyMomentResolution,
   LiveMatchController,
   MATCH_LENGTH_PRESETS,
+  MatchupTier,
   ScheduledKeyMoment,
+  ShootoutTacticalChoice,
+  TacticalPlayChoiceId,
   evaluateDualCardMoment,
   evaluateKeyMomentCardOption,
   getEligibleUserSlotsForMoment,
-  pickDefaultAiControlledUserSlot,
+  getOpponentScoutingForMoment,
+  getPlayChoicesForMoment,
+  pickBestAiPlayForMoment,
 } from '../../engine/matchMoments';
 import {
+  getAbilityTargetSubStats,
   getEffectiveGoalieSubAttributes,
-  getEffectiveSkaterSubAttributes,
 } from '../../engine/attributeEngine';
 import { getActiveInstanceIds } from '../../engine/cardMath';
 import type { MatchCompletionPayload } from '../../store/useGameStore';
@@ -181,6 +187,9 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
   const [activeMoment, setActiveMoment] = useState<ScheduledKeyMoment | null>(null);
   const [previewSlot1Id, setPreviewSlot1Id] = useState<string | null>(null);
   const [previewSlot2Id, setPreviewSlot2Id] = useState<string | null>(null);
+  const [selectedPlayChoice, setSelectedPlayChoice] = useState<TacticalPlayChoiceId>('SKILL');
+  const [inspectedSlot, setInspectedSlot] = useState<MatchRosterSlot | null>(null);
+  const [inspectorFlipped, setInspectorFlipped] = useState(true);
   const [editingLeg, setEditingLeg] = useState<1 | 2>(1);
   const [activeResolution, setActiveResolution] = useState<KeyMomentResolution | null>(null);
   const [momentOutcomeRevealed, setMomentOutcomeRevealed] = useState<boolean>(false);
@@ -286,33 +295,14 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
     const ctrl = controllerRef.current;
     if (!ctrl) return;
 
-    const meta = KEY_MOMENT_SCENARIOS[moment.kind];
-    const auto1 = pickDefaultAiControlledUserSlot(
-      ctrl.homeTeam,
-      ctrl.awayTeam,
-      moment,
-      1,
-      undefined,
-      ctrl.playerStamina,
-      ctrl.playerStamina
-    );
+    const firstChoice = getPlayChoicesForMoment(moment.kind)[0];
     setActiveMoment(moment);
     setActiveLineNum(moment.userLineNumber);
-    setPreviewSlot1Id(auto1.template.id);
-    if (meta.cardCount === 2) {
-      const auto2 = pickDefaultAiControlledUserSlot(
-        ctrl.homeTeam,
-        ctrl.awayTeam,
-        moment,
-        2,
-        auto1.template.id,
-        ctrl.playerStamina,
-        ctrl.playerStamina
-      );
-      setPreviewSlot2Id(auto2.template.id);
-    } else {
-      setPreviewSlot2Id(null);
-    }
+    // No AI auto-preselection: player must consciously inspect and pick card(s)
+    setPreviewSlot1Id(null);
+    setPreviewSlot2Id(null);
+    setSelectedPlayChoice(firstChoice.id);
+    setInspectedSlot(null);
     setEditingLeg(1);
     setActiveResolution(null);
     setMomentOutcomeRevealed(false);
@@ -324,28 +314,7 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
     (moment: ScheduledKeyMoment) => {
       const ctrl = controllerRef.current;
       if (!ctrl) return;
-      const meta = KEY_MOMENT_SCENARIOS[moment.kind];
-      const s1 = pickDefaultAiControlledUserSlot(
-        ctrl.homeTeam,
-        ctrl.awayTeam,
-        moment,
-        1,
-        undefined,
-        ctrl.playerStamina,
-        ctrl.playerStamina
-      );
-      const s2 =
-        meta.cardCount === 2
-          ? pickDefaultAiControlledUserSlot(
-              ctrl.homeTeam,
-              ctrl.awayTeam,
-              moment,
-              2,
-              s1.template.id,
-              ctrl.playerStamina,
-              ctrl.playerStamina
-            )
-          : undefined;
+      const pick = pickBestAiPlayForMoment(ctrl, moment);
       const shouldBoost =
         boostTokensLeft > 0 &&
         moment.period >= 3 &&
@@ -358,7 +327,14 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
         momentum: ctrl.momentum,
       });
       setMomentOutcomeRevealed(false);
-      const res = ctrl.resolveKeyMoment(moment, s1, shouldBoost, s2, shouldBoost);
+      const res = ctrl.resolveKeyMoment(
+        moment,
+        pick.slot1,
+        shouldBoost,
+        pick.slot2,
+        shouldBoost,
+        pick.playChoiceId
+      );
       setActiveMoment(moment);
       setActiveLineNum(moment.userLineNumber);
       setActiveResolution(res);
@@ -481,33 +457,26 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
     const cands1 = getEligibleUserSlotsForMoment(ctrl.homeTeam, activeMoment, 1);
     const cands2 = getEligibleUserSlotsForMoment(ctrl.homeTeam, activeMoment, 2);
 
-    const s1 = useAiAuto
-      ? pickDefaultAiControlledUserSlot(
-          ctrl.homeTeam,
-          ctrl.awayTeam,
-          activeMoment,
-          1,
-          undefined,
-          ctrl.playerStamina,
-          ctrl.playerStamina
-        )
-      : cands1.find((s) => s.template.id === previewSlot1Id) ?? cands1[0];
-
+    let s1: MatchRosterSlot;
     let s2: MatchRosterSlot | undefined;
-    if (meta.cardCount === 2) {
-      s2 = useAiAuto
-        ? pickDefaultAiControlledUserSlot(
-            ctrl.homeTeam,
-            ctrl.awayTeam,
-            activeMoment,
-            2,
-            s1.template.id,
-            ctrl.playerStamina,
-            ctrl.playerStamina
-          )
-        : cands2.find((s) => s.template.id === previewSlot2Id && s.template.id !== s1.template.id) ??
-          cands2.find((s) => s.template.id !== s1.template.id) ??
-          cands2[0];
+    let playChoiceToUse: TacticalPlayChoiceId = selectedPlayChoice;
+
+    if (useAiAuto) {
+      const pick = pickBestAiPlayForMoment(ctrl, activeMoment);
+      s1 = pick.slot1;
+      s2 = pick.slot2;
+      playChoiceToUse = pick.playChoiceId;
+    } else {
+      const picked1 = cands1.find((s) => s.template.id === previewSlot1Id);
+      if (!picked1) return;
+      s1 = picked1;
+      if (meta.cardCount === 2) {
+        const picked2 = cands2.find(
+          (s) => s.template.id === previewSlot2Id && s.template.id !== s1.template.id
+        );
+        if (!picked2) return;
+        s2 = picked2;
+      }
     }
 
     const actuallyBoosted = useBoost && boostTokensLeft > 0;
@@ -515,12 +484,20 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
       setBoostTokensLeft((prev) => Math.max(0, prev - 1));
     }
 
+    setInspectedSlot(null);
     setPreMomentSnapshot({
       counts: ctrl.getSkaterCounts(activeMoment.period === 4),
       momentum: ctrl.momentum,
     });
     setMomentOutcomeRevealed(false);
-    const res = ctrl.resolveKeyMoment(activeMoment, s1, actuallyBoosted, s2, actuallyBoosted);
+    const res = ctrl.resolveKeyMoment(
+      activeMoment,
+      s1,
+      actuallyBoosted,
+      s2,
+      actuallyBoosted,
+      playChoiceToUse
+    );
     setActiveResolution(res);
     setTickVersion((v) => v + 1);
     setStage(useAiAuto ? 'MOMENT_PLAYBACK' : 'MOMENT_CLASH');
@@ -601,14 +578,10 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
         ctrl.simulateBackgroundTick(p, sec, 36);
         while (mIdx < pending.length && pending[mIdx] <= sec) {
           const m = ctrl.createDynamicMomentAt(p, pending[mIdx]);
-          const s1 = pickDefaultAiControlledUserSlot(ctrl.homeTeam, ctrl.awayTeam, m, 1);
-          const s2 =
-            KEY_MOMENT_SCENARIOS[m.kind].cardCount === 2
-              ? pickDefaultAiControlledUserSlot(ctrl.homeTeam, ctrl.awayTeam, m, 2, s1.template.id)
-              : undefined;
+          const pick = pickBestAiPlayForMoment(ctrl, m);
           const useB = remBoosts > 0 && p >= 3 && Math.abs(ctrl.homeStats.goals - ctrl.awayStats.goals) <= 1;
           if (useB) remBoosts -= 1;
-          ctrl.resolveKeyMoment(m, s1, useB, s2, useB);
+          ctrl.resolveKeyMoment(m, pick.slot1, useB, pick.slot2, useB, pick.playChoiceId);
           mIdx += 1;
         }
       }
@@ -630,27 +603,35 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
     finalizeMatch(ctrl.buildFinalResult());
   };
 
-  const handleRunShootoutAttempt = useCallback(() => {
-    const ctrl = controllerRef.current;
-    if (!ctrl || !shootout || shootout.animatingAttempt) return;
-    const isHomeTurn = shootout.turn === 'HOME';
-    const idx = (shootout.round - 1) % shootout.homeOrder.length;
-    const shooter = isHomeTurn ? shootout.homeOrder[idx] : shootout.awayOrder[idx];
-    const goalie = isHomeTurn ? ctrl.awayTeam.goalie : ctrl.homeTeam.goalie;
-    const res = ctrl.evaluateShootoutAttempt(shooter, goalie, isHomeTurn ? 'AWAY' : 'HOME');
-
-    setShootout({
-      ...shootout,
-      animatingAttempt: {
+  const handleRunShootoutAttempt = useCallback(
+    (tacticalChoice?: ShootoutTacticalChoice) => {
+      const ctrl = controllerRef.current;
+      if (!ctrl || !shootout || shootout.animatingAttempt) return;
+      const isHomeTurn = shootout.turn === 'HOME';
+      const idx = (shootout.round - 1) % shootout.homeOrder.length;
+      const shooter = isHomeTurn ? shootout.homeOrder[idx] : shootout.awayOrder[idx];
+      const goalie = isHomeTurn ? ctrl.awayTeam.goalie : ctrl.homeTeam.goalie;
+      const res = ctrl.evaluateShootoutAttempt(
         shooter,
         goalie,
-        isGoal: res.isGoal,
-        hitPost: res.hitPost,
-        side: isHomeTurn ? 'HOME' : 'AWAY',
-        summaryText: res.summaryText,
-      },
-    });
-  }, [shootout]);
+        isHomeTurn ? 'AWAY' : 'HOME',
+        tacticalChoice
+      );
+
+      setShootout({
+        ...shootout,
+        animatingAttempt: {
+          shooter,
+          goalie,
+          isGoal: res.isGoal,
+          hitPost: res.hitPost,
+          side: isHomeTurn ? 'HOME' : 'AWAY',
+          summaryText: res.summaryText,
+        },
+      });
+    },
+    [shootout]
+  );
 
   // Auto-run shootout rounds sequentially when AI Auto is locked
   useEffect(() => {
@@ -736,7 +717,7 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
     if (!ctrl) return;
     if (ctrl.useCoachTimeout('HOME', period, clockSec)) {
       audio.playWhistle('stoppage');
-      setLiveTicker('Oddechový čas! Všem lajnám přibylo +30 % energie.');
+      setLiveTicker('Oddechový čas! +28 % energie, +1 nabití karet a zrušení cooldownů.');
       setTickVersion((v) => v + 1);
     }
   };
@@ -807,6 +788,9 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
 
   const momentMeta = activeMoment ? KEY_MOMENT_SCENARIOS[activeMoment.kind] : null;
   const isDualMoment = momentMeta?.cardCount === 2;
+  const playChoices = activeMoment ? getPlayChoicesForMoment(activeMoment.kind) : null;
+  const activeChoiceMeta =
+    playChoices?.find((c) => c.id === selectedPlayChoice) ?? playChoices?.[0] ?? null;
 
   const candidatesLeg1 = useMemo(
     () => (activeMoment && liveCtrl ? getEligibleUserSlotsForMoment(liveCtrl.homeTeam, activeMoment, 1) : []),
@@ -817,26 +801,53 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
     [activeMoment, liveCtrl]
   );
 
+  const availLeg1 = useMemo(
+    () => (activeMoment && liveCtrl ? liveCtrl.getMomentCandidateAvailabilities(activeMoment, 1) : {}),
+    [activeMoment, liveCtrl]
+  );
+  const availLeg2 = useMemo(
+    () =>
+      activeMoment && liveCtrl && isDualMoment
+        ? liveCtrl.getMomentCandidateAvailabilities(activeMoment, 2)
+        : {},
+    [activeMoment, isDualMoment, liveCtrl]
+  );
+
+  // Explicitly null until user picks a card (NO AI pre-selection!)
   const selectedSlot1 = useMemo(
-    () => candidatesLeg1.find((s) => s.template.id === previewSlot1Id) ?? candidatesLeg1[0] ?? null,
+    () => (previewSlot1Id ? candidatesLeg1.find((s) => s.template.id === previewSlot1Id) ?? null : null),
     [candidatesLeg1, previewSlot1Id]
   );
   const selectedSlot2 = useMemo(() => {
-    if (!isDualMoment) return null;
+    if (!isDualMoment || !previewSlot2Id) return null;
     return (
       candidatesLeg2.find(
         (s) => s.template.id === previewSlot2Id && s.template.id !== selectedSlot1?.template.id
-      ) ??
-      candidatesLeg2.find((s) => s.template.id !== selectedSlot1?.template.id) ??
-      null
+      ) ?? null
     );
   }, [candidatesLeg2, isDualMoment, previewSlot2Id, selectedSlot1]);
+
+  const previewRinkFallbackSlot1 = useMemo(() => {
+    if (selectedSlot1) return selectedSlot1;
+    return candidatesLeg1.find((c) => availLeg1[c.template.id]?.selectable) ?? candidatesLeg1[0] ?? null;
+  }, [availLeg1, candidatesLeg1, selectedSlot1]);
+
+  const scoutingReport = useMemo(() => {
+    if (!activeMoment || !liveCtrl) return null;
+    return getOpponentScoutingForMoment(
+      liveCtrl.awayTeam,
+      activeMoment,
+      isDualMoment ? editingLeg : 1,
+      liveCtrl.playerStamina
+    );
+  }, [activeMoment, editingLeg, isDualMoment, liveCtrl]);
 
   const tacticsRisk = liveCtrl?.tactics.risk ?? 'BALANCED';
   const tacticsShooting = liveCtrl?.tactics.shooting ?? 'MIXED';
   const tacticsPhysical = liveCtrl?.tactics.physical ?? 'NORMAL';
   const tacticsRotation = liveCtrl?.tactics.rotation ?? 'BALANCED_LINES';
 
+  // Fixed bug: ALWAYS evaluate base preview with useBoost=false so bonuses aren't inflated before Boost click!
   const dualPreview = useMemo(() => {
     if (!activeMoment || !liveCtrl || !selectedSlot1 || !selectedSlot2) return null;
     return evaluateDualCardMoment(
@@ -845,17 +856,22 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
       liveCtrl.homeTeam,
       liveCtrl.awayTeam,
       activeMoment,
-      boostTokensLeft > 0,
+      false,
       liveCtrl.momentum,
       liveCtrl.lengthMode,
       liveCtrl.tactics,
       liveCtrl.playerStamina,
-      liveCtrl.playerStamina
+      liveCtrl.playerStamina,
+      selectedPlayChoice,
+      availLeg1[selectedSlot1.template.id]?.overloadPenalty ?? 0,
+      availLeg2[selectedSlot2.template.id]?.overloadPenalty ?? 0
     );
   }, [
     activeMoment,
-    boostTokensLeft,
+    availLeg1,
+    availLeg2,
     liveCtrl,
+    selectedPlayChoice,
     selectedSlot1,
     selectedSlot2,
     tacticsPhysical,
@@ -871,26 +887,51 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
       liveCtrl.homeTeam,
       liveCtrl.awayTeam,
       activeMoment,
-      boostTokensLeft > 0,
+      false,
       1,
       0,
       liveCtrl.momentum,
       liveCtrl.lengthMode,
       liveCtrl.tactics,
       liveCtrl.playerStamina,
-      liveCtrl.playerStamina
+      liveCtrl.playerStamina,
+      selectedPlayChoice,
+      availLeg1[selectedSlot1.template.id]?.overloadPenalty ?? 0
     );
   }, [
     activeMoment,
-    boostTokensLeft,
+    availLeg1,
     isDualMoment,
     liveCtrl,
+    selectedPlayChoice,
     selectedSlot1,
     tacticsPhysical,
     tacticsRisk,
     tacticsRotation,
     tacticsShooting,
   ]);
+
+  const renderMatchupBadge = (tier: MatchupTier) => {
+    if (tier === 'ADVANTAGE') {
+      return (
+        <span className="shrink-0 rounded-full border border-emerald-400/55 bg-emerald-500/20 px-2 py-0.5 font-mono-num text-[9.5px] font-extrabold text-emerald-300">
+          Výhoda
+        </span>
+      );
+    }
+    if (tier === 'TOUGH') {
+      return (
+        <span className="shrink-0 rounded-full border border-rose-400/55 bg-rose-500/20 px-2 py-0.5 font-mono-num text-[9.5px] font-extrabold text-rose-300">
+          Těžký duel
+        </span>
+      );
+    }
+    return (
+      <span className="shrink-0 rounded-full border border-amber-400/55 bg-amber-500/20 px-2 py-0.5 font-mono-num text-[9.5px] font-extrabold text-amber-300">
+        Vyrovnané
+      </span>
+    );
+  };
 
   const filteredEvents = useMemo(() => {
     if (!displayResult) return [];
@@ -1127,7 +1168,7 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
                         {p.momentsRange[0]}–{p.momentsRange[1]} / tř.
                       </p>
                       <p className="text-[9px] t-text-muted mt-0.5">
-                        {p.durationLabel} · {p.boostTokensPerMatch}⚡/zápas
+                        {p.durationLabel} · {p.baseCardCharges} nabití · {p.boostTokensPerMatch}⚡
                       </p>
                     </button>
                   );
@@ -1613,13 +1654,13 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
             </div>
 
             {/* ===============================================================
-                STAGE 2A: KEY MOMENT — 1-CARD OR 2-CARD COMBO SELECTION
+                STAGE 2A: KEY MOMENT — SCOUTING + 3 TACTICS + CARD HUD
                =============================================================== */}
             {stage === 'MOMENT_SELECT' &&
               activeMoment &&
               momentMeta &&
               liveCtrl &&
-              selectedSlot1 && (
+              previewRinkFallbackSlot1 && (
                 <div className="flex-1 overflow-y-auto p-3 space-y-2.5 min-h-0">
                   <div className="rounded-xl border border-amber-400/45 bg-slate-900/90 px-3 py-2 space-y-1">
                     <div className="flex items-center justify-between gap-2 text-[9.5px]">
@@ -1663,10 +1704,10 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
                       liveCtrl.awayTeam.lines[activeMoment.aiLineNumber - 1] ??
                       liveCtrl.awayTeam.lines[0]
                     }
-                    activeUserSlot={selectedSlot1}
+                    activeUserSlot={previewRinkFallbackSlot1}
                     secondaryUserSlot={selectedSlot2 ?? undefined}
                     activeOpponentSlot={
-                      dualPreview?.leg1.opponentSlot ?? singlePreview?.opponentSlot ?? liveCtrl.awayTeam.goalie
+                      scoutingReport?.opponentSlot ?? liveCtrl.awayTeam.goalie
                     }
                     isPowerPlay={activeMoment.isPowerPlay}
                     strengthLabel={`${activeMoment.strengthBadge} · ${activeMoment.userLineNumber}.L`}
@@ -1678,8 +1719,82 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
                     faceoffSide={activeMoment.faceoffSide}
                   />
 
+                  {/* Opponent Scouting Banner (no exact win % spoiler!) */}
+                  {scoutingReport && (
+                    <div className="rounded-xl border border-sky-400/35 bg-sky-950/35 px-2.5 py-2 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2 text-[10px]">
+                        <span className="font-heading font-bold text-white truncate">
+                          Scouting soupeře: #{scoutingReport.opponentSlot.template.number}{' '}
+                          {scoutingReport.opponentSlot.template.lastName}{' '}
+                          <span className="font-mono-num text-[9px] text-slate-300">
+                            ({ROLE_SHORT_CS[scoutingReport.opponentSlot.template.role]} · STA{' '}
+                            {scoutingReport.oppStamina}%)
+                          </span>
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5 flex-wrap text-[9.5px] font-mono-num">
+                        <span className="rounded-md bg-rose-500/20 border border-rose-400/45 px-1.5 py-0.5 text-rose-200 font-bold">
+                          Silný: {scoutingReport.strongestStat.code} {scoutingReport.strongestStat.val}
+                        </span>
+                        <span className="rounded-md bg-emerald-500/20 border border-emerald-400/45 px-1.5 py-0.5 text-emerald-200 font-bold">
+                          Slabina: {scoutingReport.weakestStat.code} {scoutingReport.weakestStat.val}
+                        </span>
+                        <span className="text-[9px] text-sky-200 truncate">
+                          Tip: {scoutingReport.weakestStat.exploitChoiceLabel}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* 3 Tactical Execution Choice Selector */}
+                  {playChoices && activeChoiceMeta && (
+                    <div className="space-y-1">
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {playChoices.map((ch) => {
+                          const active = ch.id === selectedPlayChoice;
+                          const codes =
+                            isDualMoment && editingLeg === 2 && ch.slot2StatCodes
+                              ? ch.slot2StatCodes
+                              : ch.userStatCodes;
+                          return (
+                            <button
+                              key={ch.id}
+                              type="button"
+                              onClick={() => {
+                                audio.playConfirm();
+                                setSelectedPlayChoice(ch.id);
+                              }}
+                              className={`p-1.5 rounded-xl border text-left transition ${
+                                active
+                                  ? 'border-amber-400 bg-amber-500/18 shadow-sm'
+                                  : 'border-[var(--border-color)] t-panel-inset hover:border-[var(--border-strong)]'
+                              }`}
+                            >
+                              <p
+                                className={`font-heading text-[10px] font-extrabold leading-tight truncate ${
+                                  active ? 'text-amber-300' : 't-text'
+                                }`}
+                              >
+                                {ch.label}
+                              </p>
+                              <p className="font-mono-num text-[9px] font-bold t-accent-text mt-0.5">
+                                {codes.join(' + ')}
+                              </p>
+                              <p className="text-[8px] t-text-muted leading-tight mt-0.5 line-clamp-1">
+                                {ch.shortBadge}
+                              </p>
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <p className="text-[9.5px] t-text-muted px-0.5 leading-snug">
+                        {activeChoiceMeta.description}
+                      </p>
+                    </div>
+                  )}
+
                   {/* Dual-Card Slot Toggle Bar */}
-                  {isDualMoment && selectedSlot2 && dualPreview && (
+                  {isDualMoment && (
                     <div className="space-y-1.5">
                       <div className="grid grid-cols-2 gap-1.5">
                         <button
@@ -1694,14 +1809,23 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
                           }`}
                         >
                           <span className="block font-mono-num text-[9px] text-amber-300 font-bold">
-                            {momentMeta.slot1Label ?? '1. karta'} ({momentMeta.userStatCodes.join('+')})
+                            {momentMeta.slot1Label ?? '1. karta'} (
+                            {(activeChoiceMeta?.userStatCodes ?? momentMeta.userStatCodes).join('+')})
                           </span>
                           <span className="block font-heading text-xs font-bold t-text truncate">
-                            #{selectedSlot1.template.number} {selectedSlot1.template.lastName}
+                            {selectedSlot1
+                              ? `#${selectedSlot1.template.number} ${selectedSlot1.template.lastName}`
+                              : 'Vyber 1. kartu ↓'}
                           </span>
-                          <span className="font-mono-num text-[9.5px] text-emerald-400 font-bold">
-                            {dualPreview.leg1.winProbabilityPct} %
-                          </span>
+                          {dualPreview && (
+                            <div className="mt-1 flex items-center justify-between gap-1">
+                              <span className="font-mono-num text-[9px] t-text-sec">
+                                {dualPreview.leg1.stat1Code} {dualPreview.leg1.stat1Val} ·{' '}
+                                {dualPreview.leg1.stat2Code} {dualPreview.leg1.stat2Val}
+                              </span>
+                              {renderMatchupBadge(dualPreview.leg1.matchupTier)}
+                            </div>
+                          )}
                         </button>
 
                         <button
@@ -1716,108 +1840,275 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
                           }`}
                         >
                           <span className="block font-mono-num text-[9px] text-amber-300 font-bold">
-                            {momentMeta.slot2Label ?? '2. karta'} ({(momentMeta.slot2StatCodes ?? momentMeta.userStatCodes).join('+')})
+                            {momentMeta.slot2Label ?? '2. karta'} (
+                            {(
+                              activeChoiceMeta?.slot2StatCodes ??
+                              momentMeta.slot2StatCodes ??
+                              momentMeta.userStatCodes
+                            ).join('+')}
+                            )
                           </span>
                           <span className="block font-heading text-xs font-bold t-text truncate">
-                            #{selectedSlot2.template.number} {selectedSlot2.template.lastName}
+                            {selectedSlot2
+                              ? `#${selectedSlot2.template.number} ${selectedSlot2.template.lastName}`
+                              : 'Vyber 2. kartu ↓'}
                           </span>
-                          <span className="font-mono-num text-[9.5px] text-emerald-400 font-bold">
-                            {dualPreview.leg2.winProbabilityPct} %
-                          </span>
+                          {dualPreview && (
+                            <div className="mt-1 flex items-center justify-between gap-1">
+                              <span className="font-mono-num text-[9px] t-text-sec">
+                                {dualPreview.leg2.stat1Code} {dualPreview.leg2.stat1Val} ·{' '}
+                                {dualPreview.leg2.stat2Code} {dualPreview.leg2.stat2Val}
+                              </span>
+                              {renderMatchupBadge(dualPreview.leg2.matchupTier)}
+                            </div>
+                          )}
                         </button>
                       </div>
 
                       <div className="flex items-center justify-between rounded-lg bg-amber-500/12 border border-amber-400/35 px-2.5 py-1 text-[10px]">
-                        <span className="inline-flex items-center gap-1 font-bold text-amber-300">
-                          <Link2 className="w-3 h-3" />
-                          {dualPreview.comboSynergyBonus > 0
+                        <span className="inline-flex items-center gap-1 font-bold text-amber-300 truncate">
+                          <Link2 className="w-3 h-3 shrink-0" />
+                          {dualPreview && dualPreview.comboSynergyBonus > 0
                             ? `Kombo synergie: ${dualPreview.comboSynergyLabel}`
-                            : 'Vyber 2 karty ze stejného klubu/země pro bonus'}
-                        </span>
-                        <span className="font-mono-num font-extrabold text-emerald-400">
-                          Šance {dualPreview.combinedWinProbPct} %
+                            : 'Vyber 2 karty ze stejného klubu/země/rolí pro bonus'}
                         </span>
                       </div>
                     </div>
                   )}
 
-                  {/* Selectable Cards Strip */}
-                  <div className="flex gap-2 overflow-x-auto pb-1 pt-0.5 px-0.5">
-                    {(editingLeg === 2 && isDualMoment ? candidatesLeg2 : candidatesLeg1).map((cand) => {
-                      const isPicked1 = cand.template.id === selectedSlot1.template.id;
-                      const isPicked2 = isDualMoment && cand.template.id === selectedSlot2?.template.id;
-                      const activePick = editingLeg === 2 && isDualMoment ? isPicked2 : isPicked1;
-                      const candSta = liveCtrl.getPlayerStamina('HOME', cand);
-                      const staColor =
-                        candSta > 65 ? '#10B981' : candSta > 42 ? '#F59E0B' : '#EF4444';
+                  {/* Selectable Cards Strip (104px wide) with Always-Visible Key Attributes, Limits & 3D Inspector */}
+                  <div className="flex gap-2 overflow-x-auto pb-1.5 pt-1 px-0.5">
+                    {(editingLeg === 2 && isDualMoment ? candidatesLeg2 : candidatesLeg1).map(
+                      (cand) => {
+                        const legNow: 1 | 2 = editingLeg === 2 && isDualMoment ? 2 : 1;
+                        const availMap = legNow === 2 ? availLeg2 : availLeg1;
+                        const avail = availMap[cand.template.id] ?? {
+                          status: 'READY' as const,
+                          selectable: true,
+                          chargesLeft: 3,
+                          maxCharges: 3,
+                          cooldownLeft: 0,
+                          overloadPenalty: 0,
+                        };
+                        const isPicked1 = selectedSlot1?.template.id === cand.template.id;
+                        const isPicked2 =
+                          isDualMoment && selectedSlot2?.template.id === cand.template.id;
+                        const activePick = legNow === 2 ? isPicked2 : isPicked1;
+                        const candSta = liveCtrl.getPlayerStamina('HOME', cand);
+                        const staColor =
+                          candSta > 65 ? '#10B981' : candSta > 42 ? '#F59E0B' : '#EF4444';
 
-                      return (
-                        <button
-                          key={cand.template.id}
-                          type="button"
-                          onClick={() => {
-                            if (isDualMoment) {
-                              if (editingLeg === 1) {
-                                if (cand.template.id === selectedSlot2?.template.id) {
-                                  setPreviewSlot2Id(selectedSlot1.template.id);
-                                }
-                                setPreviewSlot1Id(cand.template.id);
-                              } else {
-                                if (cand.template.id === selectedSlot1.template.id) {
-                                  setPreviewSlot1Id(selectedSlot2?.template.id ?? null);
-                                }
-                                setPreviewSlot2Id(cand.template.id);
-                              }
-                            } else {
-                              setPreviewSlot1Id(cand.template.id);
-                            }
-                          }}
-                          className={`relative w-[78px] shrink-0 flex flex-col items-center gap-0.5 rounded-xl p-1 border transition ${
-                            activePick
-                              ? 'border-amber-400 bg-amber-500/18 -translate-y-0.5 shadow-lg'
-                              : isPicked1 || isPicked2
-                              ? 'border-emerald-400/60 bg-emerald-500/10'
-                              : 'border-[var(--border-color)] bg-[var(--surface-2)] opacity-90'
-                          }`}
-                        >
-                          <div className="w-full">
-                            <HockeyCard
-                              template={cand.template}
-                              instance={cand.instance}
-                              chemistryBonus={cand.chemistryBonus}
-                              size="slot"
-                            />
-                          </div>
-                          <div className="w-full px-0.5 space-y-0.5">
-                            <div className="flex items-center justify-between font-mono-num text-[8px] font-bold">
-                              <span className="t-text-sec">
+                        const candEval = evaluateKeyMomentCardOption(
+                          cand,
+                          liveCtrl.homeTeam,
+                          liveCtrl.awayTeam,
+                          activeMoment,
+                          false,
+                          legNow,
+                          0,
+                          liveCtrl.momentum,
+                          liveCtrl.lengthMode,
+                          liveCtrl.tactics,
+                          liveCtrl.playerStamina,
+                          liveCtrl.playerStamina,
+                          selectedPlayChoice,
+                          avail.overloadPenalty
+                        );
+
+                        const activeSubKeys =
+                          legNow === 2 && activeChoiceMeta?.user2SubKeys
+                            ? activeChoiceMeta.user2SubKeys
+                            : activeChoiceMeta?.userSubKeys ?? [];
+                        const abilityMatches =
+                          Boolean(cand.template.ability) &&
+                          getAbilityTargetSubStats(cand.template).some((k) =>
+                            (activeSubKeys as string[]).includes(k)
+                          );
+
+                        const statColor = (v: number) =>
+                          v >= 85
+                            ? 'text-amber-300 bg-amber-500/20 border-amber-400/50'
+                            : v >= 80
+                            ? 'text-emerald-300 bg-emerald-500/18 border-emerald-400/45'
+                            : v >= 75
+                            ? 'text-sky-200 bg-sky-500/15 border-sky-400/35'
+                            : 'text-rose-300 bg-rose-500/15 border-rose-400/35';
+
+                        const isGoalieCard = cand.template.position === 'G';
+
+                        return (
+                          <div
+                            key={cand.template.id}
+                            className={`relative w-[104px] shrink-0 flex flex-col gap-1 rounded-xl p-1.5 border transition-all duration-200 ${
+                              activePick
+                                ? 'border-amber-400 bg-amber-500/18 -translate-y-1 shadow-[0_8px_20px_rgba(251,191,36,0.28)]'
+                                : isPicked1 || isPicked2
+                                ? 'border-emerald-400/60 bg-emerald-500/10'
+                                : !avail.selectable
+                                ? 'border-[var(--border-color)] bg-[var(--surface-2)] opacity-60'
+                                : 'border-[var(--border-color)] bg-[var(--surface-2)] hover:border-[var(--border-strong)]'
+                            }`}
+                          >
+                            {/* Top micro-header: Slot · Role + Charge pips */}
+                            <div className="flex items-center justify-between gap-1 text-[8px] font-mono-num font-bold leading-none px-0.5">
+                              <span className="t-text-sec truncate">
                                 {isPicked1 && isDualMoment ? '1.' : isPicked2 ? '2.' : ''}
-                                {cand.assignedSlot}
+                                {cand.assignedSlot} · {ROLE_SHORT_CS[cand.template.role]}
                               </span>
-                              <span style={{ color: staColor }}>{candSta}%</span>
+                              {isGoalieCard ? (
+                                <span className="text-sky-300">G</span>
+                              ) : (
+                                <span className="flex items-center gap-[2px] shrink-0" title={`Zbývá ${avail.chargesLeft}/${avail.maxCharges} nabití`}>
+                                  {Array.from({ length: Math.min(5, avail.maxCharges) }).map((_, idx) => (
+                                    <span
+                                      key={idx}
+                                      className={`w-[5px] h-[5px] rounded-full ${
+                                        idx < avail.chargesLeft
+                                          ? 'bg-amber-400'
+                                          : 'bg-slate-600/70'
+                                      }`}
+                                    />
+                                  ))}
+                                </span>
+                              )}
                             </div>
-                            <div className="h-[3px] w-full rounded-full bg-black/40 overflow-hidden">
-                              <div
-                                className="h-full rounded-full transition-all"
-                                style={{ width: `${candSta}%`, backgroundColor: staColor }}
+
+                            {/* Clickable Card Body */}
+                            <button
+                              type="button"
+                              disabled={!avail.selectable}
+                              onClick={() => {
+                                if (!avail.selectable) return;
+                                audio.playConfirm();
+                                if (isDualMoment) {
+                                  if (legNow === 1) {
+                                    if (cand.template.id === selectedSlot2?.template.id) {
+                                      setPreviewSlot2Id(selectedSlot1?.template.id ?? null);
+                                    }
+                                    setPreviewSlot1Id(cand.template.id);
+                                    if (!previewSlot2Id) setEditingLeg(2);
+                                  } else {
+                                    if (cand.template.id === selectedSlot1?.template.id) {
+                                      setPreviewSlot1Id(selectedSlot2?.template.id ?? null);
+                                    }
+                                    setPreviewSlot2Id(cand.template.id);
+                                  }
+                                } else {
+                                  setPreviewSlot1Id(cand.template.id);
+                                }
+                              }}
+                              className="relative w-full text-left disabled:cursor-not-allowed"
+                            >
+                              <HockeyCard
+                                template={cand.template}
+                                instance={cand.instance}
+                                chemistryBonus={cand.chemistryBonus}
+                                size="slot"
                               />
+
+                              {/* Matching Special Ability Pulse Badge */}
+                              {abilityMatches && avail.selectable && (
+                                <span
+                                  className="absolute top-1 right-1 z-20 w-4 h-4 rounded-full bg-amber-400 text-slate-950 flex items-center justify-center text-[9px] font-black shadow animate-ability-pulse"
+                                  title={`Schopnost sedí na tento tah: ${cand.template.ability?.name}`}
+                                >
+                                  ★
+                                </span>
+                              )}
+
+                              {/* Emergency Overload Badge */}
+                              {avail.status === 'EMERGENCY_OVERLOAD' && (
+                                <span className="absolute bottom-1 inset-x-1 z-20 rounded bg-amber-500/95 text-slate-950 px-1 py-[1px] text-center font-mono-num text-[7.5px] font-extrabold leading-tight">
+                                  ⚠ Přetížení −6
+                                </span>
+                              )}
+
+                              {/* Cooldown Lock Overlay */}
+                              {avail.status === 'COOLDOWN_LOCKED' && (
+                                <div className="absolute inset-0 z-20 rounded-[10px] bg-sky-950/75 backdrop-blur-[1.5px] flex flex-col items-center justify-center text-center p-1">
+                                  <span className="text-sm">❄️</span>
+                                  <span className="font-mono-num text-[8.5px] font-extrabold text-sky-200 mt-0.5">
+                                    Střídá
+                                  </span>
+                                </div>
+                              )}
+
+                              {/* Exhausted Lock Overlay */}
+                              {avail.status === 'EXHAUSTED_LOCKED' && (
+                                <div className="absolute inset-0 z-20 rounded-[10px] bg-slate-950/80 backdrop-blur-[1.5px] flex flex-col items-center justify-center text-center p-1">
+                                  <span className="font-mono-num text-[9px] font-extrabold text-rose-300">
+                                    0/{avail.maxCharges}
+                                  </span>
+                                  <span className="font-mono-num text-[8px] font-bold text-slate-300 mt-0.5">
+                                    Vyčerpán
+                                  </span>
+                                </div>
+                              )}
+                            </button>
+
+                            {/* Quick Full-Size 3D Card Inspector Button (↻) */}
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                audio.playCardFlip();
+                                setInspectorFlipped(true);
+                                setInspectedSlot(cand);
+                              }}
+                              className="absolute top-[22px] left-[8px] z-30 w-5 h-5 rounded-full bg-slate-950/85 border border-white/30 text-white text-[10px] font-bold flex items-center justify-center hover:bg-slate-800 shadow"
+                              title="Otočit a zobrazit všech 24/18 atributů"
+                              aria-label="Inspekce karty"
+                            >
+                              ↻
+                            </button>
+
+                            {/* Always-Visible 2 Key Attributes Dock */}
+                            <div className="grid grid-cols-2 gap-1 pt-0.5">
+                              <span
+                                className={`rounded border px-1 py-[2px] font-mono-num text-[8px] font-extrabold text-center leading-none ${statColor(
+                                  candEval.stat1Val
+                                )}`}
+                              >
+                                {candEval.stat1Code} {candEval.stat1Val}
+                              </span>
+                              <span
+                                className={`rounded border px-1 py-[2px] font-mono-num text-[8px] font-extrabold text-center leading-none ${statColor(
+                                  candEval.stat2Val
+                                )}`}
+                              >
+                                {candEval.stat2Code} {candEval.stat2Val}
+                              </span>
+                            </div>
+
+                            {/* Stamina bar */}
+                            <div className="w-full px-0.5 space-y-0.5">
+                              <div className="h-[3px] w-full rounded-full bg-black/40 overflow-hidden">
+                                <div
+                                  className="h-full rounded-full transition-all"
+                                  style={{ width: `${candSta}%`, backgroundColor: staColor }}
+                                />
+                              </div>
+                              <div className="flex items-center justify-between font-mono-num text-[7.5px] font-bold">
+                                <span className="t-text-muted">STA</span>
+                                <span style={{ color: staColor }}>{candSta}%</span>
+                              </div>
                             </div>
                           </div>
-                        </button>
-                      );
-                    })}
+                        );
+                      }
+                    )}
                   </div>
 
-                  {/* Single Card Breakdown */}
-                  {!isDualMoment && singlePreview && (
-                    <div className="t-panel-inset px-2.5 py-1.5 flex items-center justify-between text-[10.5px]">
+                  {/* Single Card Breakdown (Qualitative Matchup Badge, NO exact % spoiler) */}
+                  {!isDualMoment && selectedSlot1 && singlePreview && (
+                    <div className="t-panel-inset px-2.5 py-2 flex items-center justify-between gap-2 text-[10.5px]">
                       <div className="min-w-0">
                         <p className="font-heading font-bold t-text text-xs truncate">
                           #{selectedSlot1.template.number} {selectedSlot1.template.fullName}
                         </p>
-                        <p className="font-mono-num text-[9.5px] t-text-muted">
-                          {singlePreview.stat1Code} {singlePreview.stat1Val} · {singlePreview.stat2Code}{' '}
-                          {singlePreview.stat2Val} ·{' '}
+                        <p className="font-mono-num text-[9.5px] t-text-muted mt-0.5">
+                          {singlePreview.stat1Code} {singlePreview.stat1Val} ·{' '}
+                          {singlePreview.stat2Code} {singlePreview.stat2Val} · STA{' '}
                           <span
                             className={
                               singlePreview.playerStamina > 65
@@ -1827,53 +2118,77 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
                                 : 'text-rose-400 font-bold'
                             }
                           >
-                            STA {singlePreview.playerStamina}%
-                            {singlePreview.fatigueDelta < 0
-                              ? ` (${singlePreview.fatigueDelta})`
-                              : ''}
+                            {singlePreview.playerStamina}%
                           </span>
+                          {singlePreview.fatigueDelta < 0 ? ` (${singlePreview.fatigueDelta})` : ''}
+                          {singlePreview.chemistryBoost > 0 ? ` · Chem +${singlePreview.chemistryBoost}` : ''}
                           {singlePreview.tacticalBonus !== 0
-                            ? ` · Takt. ${singlePreview.tacticalBonus > 0 ? `+${singlePreview.tacticalBonus}` : singlePreview.tacticalBonus}`
+                            ? ` · Takt ${singlePreview.tacticalBonus > 0 ? `+${singlePreview.tacticalBonus}` : singlePreview.tacticalBonus}`
                             : ''}
-                          {singlePreview.abilityName ? ` · ★ ${singlePreview.abilityName}` : ''}
+                          {singlePreview.overloadPenalty < 0 ? ` · Přetížení ${singlePreview.overloadPenalty}` : ''}
+                          {singlePreview.mismatchPenalty < 0 ? ` · Obehrán ${singlePreview.mismatchPenalty}` : ''}
+                          {selectedSlot1.template.position !== 'G'
+                            ? ` · ⚡ ${availLeg1[selectedSlot1.template.id]?.chargesLeft ?? 0}→${Math.max(
+                                0,
+                                (availLeg1[selectedSlot1.template.id]?.chargesLeft ?? 0) - 1
+                              )}`
+                            : ''}
                         </p>
                       </div>
-                      <span className="font-mono-num text-sm font-extrabold text-amber-400 shrink-0">
-                        {singlePreview.winProbabilityPct} %
-                      </span>
+                      {renderMatchupBadge(singlePreview.matchupTier)}
                     </div>
                   )}
 
-                  {/* Always-Available Card Play Buttons */}
+                  {/* Hint when no card selected yet */}
+                  {((!isDualMoment && !selectedSlot1) ||
+                    (isDualMoment && (!selectedSlot1 || !selectedSlot2))) && (
+                    <div className="rounded-xl border border-dashed border-amber-400/45 bg-amber-500/8 px-3 py-2 text-center text-[10.5px] font-semibold text-amber-200">
+                      {isDualMoment
+                        ? !selectedSlot1
+                          ? 'Vyber 1. kartu z pětky výše.'
+                          : 'Nyní vyber 2. kartu do komba.'
+                        : 'Zvol kartu z pětky výše podle klíčových atributů a scoutingu.'}
+                    </div>
+                  )}
+
+                  {/* Play Buttons */}
                   <div className="space-y-1.5 pt-0.5">
                     {boostTokensLeft > 0 && (
                       <button
                         type="button"
+                        disabled={
+                          !selectedSlot1 || (isDualMoment && !selectedSlot2)
+                        }
                         onClick={() => handlePlayMoment(true, false)}
-                        className="w-full t-btn-primary py-2.5 px-3 rounded-xl text-xs font-extrabold inline-flex items-center justify-center gap-1.5 shadow-lg"
+                        className="w-full t-btn-primary py-2.5 px-3 rounded-xl text-xs font-extrabold inline-flex items-center justify-center gap-1.5 shadow-lg disabled:opacity-45 disabled:cursor-not-allowed"
                       >
                         <Sparkles className="w-3.5 h-3.5" />
                         {isDualMoment
-                          ? `Odehrát kombo s Boostem (${boostTokensLeft}⚡)`
-                          : `Odehrát s Boostem (${boostTokensLeft}⚡)`}
+                          ? `Odehrát kombo s Boostem (+3 + schopnost · ${boostTokensLeft}⚡)`
+                          : `Odehrát s Boostem (+3 + schopnost · ${boostTokensLeft}⚡)`}
                       </button>
                     )}
 
                     <div className="grid grid-cols-[1fr_auto] gap-1.5">
                       <button
                         type="button"
+                        disabled={
+                          !selectedSlot1 || (isDualMoment && !selectedSlot2)
+                        }
                         onClick={() => handlePlayMoment(false, false)}
-                        className={`py-2 px-3 rounded-xl text-[11px] font-bold inline-flex items-center justify-center gap-1.5 ${
+                        className={`py-2 px-3 rounded-xl text-[11px] font-bold inline-flex items-center justify-center gap-1.5 disabled:opacity-45 disabled:cursor-not-allowed ${
                           boostTokensLeft === 0 ? 't-btn-primary' : 't-btn-ghost'
                         }`}
                       >
-                        {isDualMoment ? 'Odehrát 2 karty (bez Boostu)' : 'Odehrát kartu (bez Boostu)'}
+                        {isDualMoment
+                          ? 'Odehrát 2 karty (bez Boostu)'
+                          : 'Odehrát kartu (bez Boostu)'}
                       </button>
                       <button
                         type="button"
                         onClick={() => handlePlayMoment(false, true)}
                         className="t-btn-ghost px-2.5 py-2 rounded-xl text-[10.5px] font-semibold inline-flex items-center gap-1"
-                        title="Nechat AI automaticky vybrat nejvhodnější kartu"
+                        title="Nechat AI automaticky vybrat kartu i taktiku"
                       >
                         <Shield className="w-3.5 h-3.5" /> AI
                       </button>
@@ -1883,7 +2198,7 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
               )}
 
             {/* ===============================================================
-                STAGE 2B: 1v1 OR 2v2 DUAL-CARD CLASH OVERLAY
+                STAGE 2B: 1v1 OR 2v2 DUAL-CARD 4-STAGE CLASH OVERLAY
                =============================================================== */}
             {stage === 'MOMENT_CLASH' && activeMoment && activeResolution && (
               <div className="flex-1 overflow-y-auto p-3 flex flex-col justify-center">
@@ -1891,19 +2206,14 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
                   evaluation={activeResolution.evalResult}
                   secondaryEvaluation={activeResolution.secondaryEvalResult}
                   scenarioTitle={KEY_MOMENT_SCENARIOS[activeMoment.kind].title}
+                  playChoiceLabel={activeResolution.playChoiceLabel}
+                  userWonDuel={activeResolution.userWonDuel}
+                  legsWon={activeResolution.legsWon}
+                  specialEffectLabel={activeResolution.specialEffectLabel}
                   usedCardToken={activeResolution.usedCardToken}
                   usedSecondaryToken={activeResolution.usedSecondaryToken}
                   comboSynergyBonus={activeResolution.comboSynergyBonus}
                   comboSynergyLabel={activeResolution.comboSynergyLabel}
-                  combinedWinProbPct={
-                    activeResolution.secondaryEvalResult
-                      ? Math.round(
-                          (activeResolution.evalResult.winProbabilityPct +
-                            activeResolution.secondaryEvalResult.winProbabilityPct) /
-                            2
-                        )
-                      : activeResolution.evalResult.winProbabilityPct
-                  }
                   onClashComplete={() => setStage('MOMENT_PLAYBACK')}
                 />
               </div>
@@ -2103,20 +2413,34 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
                       ? liveCtrl.awayTeam.goalie
                       : shootout.awayOrder[idx];
 
-                    const uUni = isUserShooting
-                      ? getEffectiveSkaterSubAttributes(userCardSlot.template, userCardSlot.instance, {
-                          isClutchMoment: true,
-                        }).unik
-                      : getEffectiveGoalieSubAttributes(userCardSlot.template, userCardSlot.instance, {
-                          isClutchMoment: true,
-                        }).uni;
-                    const oUni = isUserShooting
+                    const goalieScouting = isUserShooting
                       ? getEffectiveGoalieSubAttributes(oppCardSlot.template, oppCardSlot.instance, {
                           isClutchMoment: true,
-                        }).uni
-                      : getEffectiveSkaterSubAttributes(oppCardSlot.template, oppCardSlot.instance, {
-                          isClutchMoment: true,
-                        }).unik;
+                        })
+                      : null;
+                    const goalieStats = goalieScouting
+                      ? [
+                          { code: 'HPK', val: Math.round(goalieScouting.hpk), label: 'proti blafáku' },
+                          { code: 'LAP', val: Math.round(goalieScouting.lap), label: 'vršek' },
+                          { code: 'BET', val: Math.round(goalieScouting.bet), label: 'spodek' },
+                        ].sort((a, b) => a.val - b.val)
+                      : null;
+
+                    const shooterActions: Array<{
+                      id: ShootoutTacticalChoice;
+                      label: string;
+                      sub: string;
+                    }> = isUserShooting
+                      ? [
+                          { id: 'DEKE', label: 'Blafák', sub: 'KLI + ÚNI vs. HPK' },
+                          { id: 'HIGH_SHOT', label: 'Švih pod víko', sub: 'ZÁP + ÚNI vs. LAP' },
+                          { id: 'FIVE_HOLE', label: 'Mezi betony', sub: 'CLU + ZÁP vs. BET' },
+                        ]
+                      : [
+                          { id: 'GOALIE_POKE', label: 'Vypíchnout holí', sub: 'HPK proti blafáku' },
+                          { id: 'GOALIE_ANGLE', label: 'Vykrýt úhel', sub: 'ÚHL + LAP proti střele' },
+                          { id: 'GOALIE_BUTTERFLY', label: 'Rozklek', sub: 'BET + ZÁK spodek' },
+                        ];
 
                     return (
                       <div className="space-y-3">
@@ -2132,8 +2456,8 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
                                 size="grid"
                               />
                             </div>
-                            <span className="font-mono-num text-[10px] font-bold t-accent-text">
-                              ÚNI {Math.round(uUni)}
+                            <span className="font-mono-num text-[9.5px] font-bold t-accent-text">
+                              #{userCardSlot.template.number} {userCardSlot.template.lastName}
                             </span>
                           </div>
                           <span className="font-heading text-xs font-black t-text-muted">VS</span>
@@ -2148,21 +2472,40 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
                                 size="grid"
                               />
                             </div>
-                            <span className="font-mono-num text-[10px] font-bold text-rose-300">
-                              ÚNI {Math.round(oUni)}
+                            <span className="font-mono-num text-[9.5px] font-bold text-rose-300">
+                              #{oppCardSlot.template.number} {oppCardSlot.template.lastName}
                             </span>
                           </div>
                         </div>
-                        <button
-                          type="button"
-                          onClick={handleRunShootoutAttempt}
-                          className="w-full t-btn-primary py-2.5 text-xs font-extrabold inline-flex items-center justify-center gap-1.5"
-                        >
-                          <Play className="w-3.5 h-3.5" />
-                          {isUserShooting
-                            ? `Jet nájezd (#${userCardSlot.template.number} ${userCardSlot.template.lastName})`
-                            : `Čelit nájezdu (#${oppCardSlot.template.number} ${oppCardSlot.template.lastName})`}
-                        </button>
+
+                        {goalieStats && (
+                          <div className="rounded-xl border border-sky-400/35 bg-sky-950/35 px-2.5 py-1.5 flex items-center justify-center gap-2 flex-wrap text-[9.5px] font-mono-num">
+                            <span className="rounded bg-emerald-500/20 border border-emerald-400/45 px-1.5 py-0.5 text-emerald-200 font-bold">
+                              Slabina: {goalieStats[0].code} {goalieStats[0].val} ({goalieStats[0].label})
+                            </span>
+                            <span className="rounded bg-rose-500/20 border border-rose-400/45 px-1.5 py-0.5 text-rose-200 font-bold">
+                              Silný: {goalieStats[2].code} {goalieStats[2].val}
+                            </span>
+                          </div>
+                        )}
+
+                        <div className="grid grid-cols-3 gap-1.5">
+                          {shooterActions.map((act) => (
+                            <button
+                              key={act.id}
+                              type="button"
+                              onClick={() => handleRunShootoutAttempt(act.id)}
+                              className="p-2 rounded-xl border border-[var(--accent)]/50 bg-[var(--accent)]/12 hover:bg-[var(--accent)]/22 transition text-center space-y-0.5"
+                            >
+                              <p className="font-heading text-[10.5px] font-extrabold t-text leading-tight">
+                                {act.label}
+                              </p>
+                              <p className="font-mono-num text-[8px] t-accent-text leading-tight">
+                                {act.sub}
+                              </p>
+                            </button>
+                          ))}
+                        </div>
                       </div>
                     );
                   })()
@@ -2678,6 +3021,37 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
           </div>
         )}
       </div>
+      {inspectedSlot && (
+        <div
+          className="fixed inset-0 z-[80] flex flex-col items-center justify-center gap-3 bg-slate-950/90 backdrop-blur-md p-4 animate-subtle-pop"
+          onClick={() => setInspectedSlot(null)}
+        >
+          <p className="text-[11px] font-mono-num font-bold text-slate-300">
+            Ťukni na kartu pro otočení (všech 24 / 18 atributů)
+          </p>
+          <div onClick={(e) => e.stopPropagation()}>
+            <HockeyCard
+              template={inspectedSlot.template}
+              instance={inspectedSlot.instance}
+              chemistryBonus={inspectedSlot.chemistryBonus}
+              size="hero"
+              isFlipped={inspectorFlipped}
+              interactiveTilt
+              onClick={() => {
+                audio.playCardFlip();
+                setInspectorFlipped((v) => !v);
+              }}
+            />
+          </div>
+          <button
+            type="button"
+            onClick={() => setInspectedSlot(null)}
+            className="t-btn-ghost px-5 py-2 text-xs font-bold"
+          >
+            Zavřít inspekci
+          </button>
+        </div>
+      )}
       {rulesOpen && (
         <GameRulesModal
           initialSection="MATCH"

@@ -236,6 +236,30 @@ export const MATCH_MECHANICS_RULES: RuleEntry[] = [
     ],
   },
   {
+    title: 'Akční nabití karet a Cooldown (❄️ Střídá)',
+    badge: 'LIMITY',
+    description:
+      'Aby nešlo celý zápas točit jedinou hvězdu v lajně, má každý hráč v poli omezený počet plných nasazení podle délky zápasu a po odehrání momentu si musí odpočinout:',
+    bullets: [
+      'Základní počet nabití na zápas: Rychlý (2), Standardní (3), Plný přenos (4).',
+      'Bonusové nabití: +1 při výdrži VÝD ≥ 85 a +1 u PRO ★ karty (strop 3 / 4 / 5 dle režimu). Brankáři nejsou nabitími ani cooldownem omezeni.',
+      'Cooldown (❄️ Střídá): odehraná karta v poli je v dalším 1 klíčovém momentu své formace zamčená. Konec třetiny všechny cooldowny nuluje (nabití zůstávají).',
+      'Nouzové Přetížení (−6): pokud by ve formaci nebyl dostatek dostupných karet (včetně 2-karetních komb), hra automaticky odemkne vyčerpanou kartu s postihem −6 a extra ztrátou staminy.',
+    ],
+  },
+  {
+    title: 'Scouting soupeře a 3 taktické volby provedení',
+    badge: 'TAKTIKA',
+    description:
+      'V každém klíčovém momentu vidíš předem pouze scouting protihráče (jeho nejsilnější a nejslabší atribut v souboji) — přesná procenta šance zůstávají skrytá až do samotného střetu!',
+    bullets: [
+      'Vždy si vybíráš kartu ručně (nic není předvybrané) a současně volíš 1 ze 3 způsobů provedení akce, které mění testované páry sub-atributů:',
+      'Technické řešení (např. Klička na osu / Vypíchnout holí): v útoku s elitními kličkami (KLI 80+) může vynutit 2 min přesilovku; v obraně šetří staminu, ale u nízké disciplíny (DIS) riskuje 2 min podražení!',
+      'Silové řešení (např. Tvrdá dělovka / Tvrdě tělem): maximální razance nebo drtivý hit (−8 % staminy soupeři); pomalý obránce ale může propadnout proti mrštnému hráči.',
+      'Chytré / bezpečné řešení (např. Clona & Teč / Obětavý blok): stabilnější vyhodnocení a nižší rozptyl, v obraně stojí extra staminu.',
+    ],
+  },
+  {
     title: 'Výpočet každého souboje (Logistická rovnice)',
     badge: 'ENGINE',
     description:
@@ -277,7 +301,7 @@ export const MATCH_MECHANICS_RULES: RuleEntry[] = [
     description:
       'Během živého zápasu můžeš kdykoli otevřít Střídačku a reagovat na vývoj:',
     bullets: [
-      'Oddechový čas (1× za zápas): zastaví tlak soupeře, zruší zakázané uvolnění, doplní +28 % staminy všem hráčům v poli (+18 % brankáři) a zvedne Momentum o +22.',
+      'Oddechový čas (1× za zápas): zastaví tlak soupeře, zruší zakázané uvolnění, doplní +28 % staminy všem hráčům v poli (+18 % brankáři), vrátí +1 akční nabití všem kartám, zruší cooldowny a zvedne Momentum o +22.',
       'Hra bez brankáře (6v5): můžeš odvolat brankáře do pole pro extra útočníka — hrozí však gól do prázdné branky (EMPTY_NET). V prodloužení 3v3 se gólman automaticky vrací.',
       'Střídání brankářů: kdykoli přepneš mezi 1. brankářem a náhradníkem (+10 Momentum). AI soupeře střídá gólmana automaticky, pokud inkasuje 4+ góly v prvních dvou třetinách.',
       'Změna taktiky za běhu: upravíš riziko, styl střelby, fyzický důraz i vytížení lajn.',
@@ -356,12 +380,10 @@ export const REWARDS_RULES: RuleEntry[] = [
     title: 'Samostatné nájezdy (Shootout)',
     badge: '1 NA 0',
     description:
-      'Rozhodující disciplína porovnává schopnosti exekutora a brankáře v přímém souboji 1 na 0:',
+      'Rozhodující disciplína porovnává schopnosti exekutora a brankáře v přímém souboji 1 na 0. V živém zápase si před každým nájezdem sám volíš 1 ze 3 taktických provedení:',
     bullets: [
-      'Střelec si automaticky volí styl podle svého vyššího atributu: blafák (KLI ≥ ZÁP) nebo prudkou střelu (ZÁP > KLI).',
-      'Útočný vzorec: 46 % ÚNI + 24 % silnější zakončení + 15 % slabší zakončení + 15 % CLU.',
-      'Proti blafáku brankář využívá: 48 % ÚNI + 27 % HPK + 13 % ZÁK + 12 % CLU.',
-      'Proti střele brankář využívá: 45 % ÚNI + 25 % ÚHL + 18 % průměr (LAP/BET) + 12 % CLU.',
+      'Jako střelec volíš: Blafák (KLI + ÚNI vs. HPK), Švih pod víko (ZÁP + ÚNI vs. LAP/ÚHL), nebo Mezi betony (CLU + ZÁP vs. BET/HLO).',
+      'Jako brankář volíš: Vypíchnout holí (HPK), Vykrýt úhel (ÚHL + LAP), nebo Trpělivý rozklek (BET + ZÁK).',
       'Součástí nájezdů je i šance na trefení tyčky (POST).',
       'Pořadí prvních 5 exekutorů si určuješ v Sestavě (Speciální → 3v3 & SN).',
     ],
@@ -437,9 +459,10 @@ export const GLOSSARY_ITEMS: GlossaryItem[] = [
 
 export const PRO_TIPS: string[] = [
   'Na centra (C) vždy stavěj hráče s nejvyšším VHA (85+ navíc přidává týmovou synergii Mistr buly +1 celé trojici).',
+  'Šetři akční nabití svých hvězd (2–4 na zápas podle délky) na přesilovky, 2-karetní kombo momenty a vyrovnanou 3. třetinu — a čti slabiny soupeře ve scoutingu!',
   'Oba Boost žetony si schovávej na vyrovnanou 3. třetinu, přesilovku nebo 2-karetní kombo momenty — právě tam nejčastěji rozhodují zápas.',
   'V kombo momentech páruj hráče ze stejného klubu (+2), národa (+1) nebo doplňkových rolí (PLM+SNP, OFD+PWF) — až +4 zdarma do obou duelů.',
-  'Po dlouhé šňůře bez přerušení nebo před klíčovým momentem 3. třetiny použij Oddechový čas (1× za zápas) — vrátí +28 % staminy a +22 Momentum.',
+  'Po dlouhé šňůře bez přerušení nebo před klíčovým momentem 3. třetiny použij Oddechový čas (1× za zápas) — vrátí +28 % staminy, +1 akční nabití všem kartám, zruší cooldowny a přidá +22 Momentum.',
   'Nechat unaveného hráče (<45 % energie) při tvrdé taktice výrazně zvyšuje riziko zranění po bodyčeku. Sleduj kondici a střídej 4 lajny!',
   'Vyplatí se šetřit na Authentic Patch Box (500 mincí): dává garanci 82+ OVR a 20% šanci na vrcholnou kartu Immortal ★.',
   'Zápas proti soupeři v „Plné síle PIL“ vynese +45 mincí navíc při výhře, a mód „Plný přenos“ přidá dalších +35 mincí i víc příležitostí pro sběr XP.',

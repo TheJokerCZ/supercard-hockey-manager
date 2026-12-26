@@ -343,6 +343,8 @@ export interface MatchLengthPreset {
   momentsRange: [number, number];
   otMoments: number;
   boostTokensPerMatch: number;
+  baseCardCharges: number;
+  maxCardChargesCap: number;
   comboChance: number;
   durationLabel: string;
 }
@@ -351,34 +353,383 @@ export const MATCH_LENGTH_PRESETS: Record<MatchLengthMode, MatchLengthPreset> = 
   QUICK: {
     mode: 'QUICK',
     label: 'Rychlý (Sprint)',
-    subtitle: '2–3 momenty / tř. · 2 Boosty / zápas',
+    subtitle: '2–3 momenty / tř. · 2 nabití/kartu · 2 Boosty',
     momentsRange: [2, 3],
     otMoments: 1,
     boostTokensPerMatch: 2,
+    baseCardCharges: 2,
+    maxCardChargesCap: 3,
     comboChance: 0.25,
     durationLabel: '3–4 min',
   },
   STANDARD: {
     mode: 'STANDARD',
     label: 'Standardní (NHL)',
-    subtitle: '4–5 momentů / tř. · 2 Boosty / zápas',
+    subtitle: '4–5 momentů / tř. · 3 nabití/kartu · 2 Boosty',
     momentsRange: [4, 5],
     otMoments: 2,
     boostTokensPerMatch: 2,
+    baseCardCharges: 3,
+    maxCardChargesCap: 4,
     comboChance: 0.32,
     durationLabel: '5–8 min',
   },
   FULL: {
     mode: 'FULL',
     label: 'Plný přenos',
-    subtitle: '6–7 momentů / tř. · 2 Boosty / zápas',
+    subtitle: '6–7 momentů / tř. · 4 nabití/kartu · 2 Boosty',
     momentsRange: [6, 7],
     otMoments: 3,
     boostTokensPerMatch: 2,
+    baseCardCharges: 4,
+    maxCardChargesCap: 5,
     comboChance: 0.36,
     durationLabel: '9–12 min',
   },
 };
+
+export function getMaxCardChargesForSlot(
+  slot: MatchRosterSlot,
+  lengthMode: MatchLengthMode
+): number {
+  if (slot.template.position === 'G') return 99;
+  const preset = MATCH_LENGTH_PRESETS[lengthMode];
+  const vyd = getEffectiveSkaterSubAttributes(slot.template, slot.instance).vyd;
+  const bonus = (vyd >= 85 ? 1 : 0) + (slot.instance?.isPro ? 1 : 0);
+  return Math.min(preset.maxCardChargesCap, preset.baseCardCharges + bonus);
+}
+
+export type TacticalPlayChoiceId = 'SKILL' | 'POWER' | 'CRAFT';
+
+export type ShootoutTacticalChoice =
+  | 'DEKE'
+  | 'HIGH_SHOT'
+  | 'FIVE_HOLE'
+  | 'GOALIE_POKE'
+  | 'GOALIE_ANGLE'
+  | 'GOALIE_BUTTERFLY';
+
+export interface MomentPlayChoice {
+  id: TacticalPlayChoiceId;
+  label: string;
+  shortBadge: string;
+  description: string;
+  userStatCodes: [string, string];
+  oppStatCodes: [string, string];
+  userSubKeys: [SkaterSubStatKey | GoalieSubStatKey, SkaterSubStatKey | GoalieSubStatKey];
+  oppSubKeys: [SkaterSubStatKey | GoalieSubStatKey, SkaterSubStatKey | GoalieSubStatKey];
+  slot2StatCodes?: [string, string];
+  opp2StatCodes?: [string, string];
+  user2SubKeys?: [SkaterSubStatKey | GoalieSubStatKey, SkaterSubStatKey | GoalieSubStatKey];
+  opp2SubKeys?: [SkaterSubStatKey | GoalieSubStatKey, SkaterSubStatKey | GoalieSubStatKey];
+  betaShift?: number;
+  consistencyBonus?: number;
+  extraUserStaminaCost?: number;
+  extraOppStaminaCost?: number;
+}
+
+export function getPlayChoicesForMoment(
+  kind: KeyMomentKind
+): [MomentPlayChoice, MomentPlayChoice, MomentPlayChoice] {
+  switch (kind) {
+    case 'BREAKAWAY':
+    case 'PENALTY_SHOT_LIVE':
+      return [
+        {
+          id: 'SKILL',
+          label: 'Blafák do forhendu',
+          shortBadge: 'Klička 1 na 1',
+          description: 'Rozhýbat gólmana kličkou a zasunout puk kolem betonu.',
+          userStatCodes: ['KLI', 'ÚNI'],
+          oppStatCodes: ['HPK', 'ÚNI'],
+          userSubKeys: ['kli', 'unik'],
+          oppSubKeys: ['hpk', 'uni'],
+        },
+        {
+          id: 'POWER',
+          label: 'Švih pod víko',
+          shortBadge: 'Proti lapačce',
+          description: 'Rychlá, prudká střela zápěstím nad lapačku brankáře.',
+          userStatCodes: ['ZÁP', 'ÚNI'],
+          oppStatCodes: ['LAP', 'ÚHL'],
+          userSubKeys: ['zap', 'unik'],
+          oppSubKeys: ['lap', 'uhl'],
+          betaShift: 0.04,
+        },
+        {
+          id: 'CRAFT',
+          label: 'Střela mezi betony',
+          shortBadge: 'Klid v koncovce',
+          description: 'Chladnokrevná rána po ledě na slabé místo v postoji.',
+          userStatCodes: ['ZÁP', 'CLU'],
+          oppStatCodes: ['BET', 'HLO'],
+          userSubKeys: ['zap', 'clu'],
+          oppSubKeys: ['bet', 'hlo'],
+          consistencyBonus: 8,
+        },
+      ];
+
+    case 'WRIST_SLOT':
+    case 'ONE_TIMER':
+    case 'POINT_DEFLECTION':
+    case 'CREASE_REBOUND':
+    case 'FACEOFF_PLAY':
+      return [
+        {
+          id: 'SKILL',
+          label: kind === 'FACEOFF_PLAY' ? 'Buly & Rychlý švih' : 'Klička na osu',
+          shortBadge: '⚡ Šance vynutit PP',
+          description:
+            'Uvolnění do střeleckého úhlu; při neúspěchu s elitními kličkami může vynutit 2 min přesilovku.',
+          userStatCodes: kind === 'FACEOFF_PLAY' ? ['VHA', 'ZÁP'] : ['KLI', 'ZÁP'],
+          oppStatCodes: ['LAP', 'ÚHL'],
+          userSubKeys: kind === 'FACEOFF_PLAY' ? ['vha', 'zap'] : ['kli', 'zap'],
+          oppSubKeys: ['lap', 'uhl'],
+        },
+        {
+          id: 'POWER',
+          label: 'Tvrdá dělovka',
+          shortBadge: '💥 Průrazná rána',
+          description: 'Maximální razance střely z první proti bočnímu přesunu a vyrážečce.',
+          userStatCodes: ['NÁP', 'ZÁP'],
+          oppStatCodes: ['PŘES', 'VYR'],
+          userSubKeys: ['nap', 'zap'],
+          oppSubKeys: ['pres', 'vyr'],
+          betaShift: 0.05,
+          extraUserStaminaCost: 2.5,
+        },
+        {
+          id: 'CRAFT',
+          label: 'Clona & Teč',
+          shortBadge: '🎯 Unaví obranu',
+          description: 'Tlak do brankoviště, clonění a tečování; vyčerpává bránící stranu.',
+          userStatCodes: ['TEČ', 'SÍL'],
+          oppStatCodes: ['DRU', 'CLO'],
+          userSubKeys: ['tec', 'sil'],
+          oppSubKeys: ['dru', 'clo'],
+          consistencyBonus: 8,
+          extraOppStaminaCost: 5.5,
+        },
+      ];
+
+    case 'SHOT_BLOCK':
+    case 'BOARD_HIT':
+    case 'POKE_DEFENSE':
+      return [
+        {
+          id: 'SKILL',
+          label: 'Vypíchnout holí',
+          shortBadge: '⚠️ Riziko 2m (nízká DIS)',
+          description: 'Šetří energii, ale při neúspěchu u méně disciplinovaného hráče hrozí 2 min podražení.',
+          userStatCodes: ['VYP', 'AGI'],
+          oppStatCodes: ['KLI', 'ZRY'],
+          userSubKeys: ['vyp', 'agi'],
+          oppSubKeys: ['kli', 'zry'],
+          extraUserStaminaCost: -1.5,
+        },
+        {
+          id: 'POWER',
+          label: 'Tvrdě tělem',
+          shortBadge: '💥 -8 % STA soupeři',
+          description: 'Odstaví soupeře silou a výrazně mu ubere staminu; pomalý bek ale riskuje obehrání.',
+          userStatCodes: ['HIT', 'SÍL'],
+          oppStatCodes: ['ROV', 'ROZ'],
+          userSubKeys: ['hit', 'sil'],
+          oppSubKeys: ['rov', 'roz'],
+          extraOppStaminaCost: 8.0,
+        },
+        {
+          id: 'CRAFT',
+          label: 'Obětavý blok',
+          shortBadge: '🛡️ Jistota (-6 % STA)',
+          description: 'Spolehlivé padnutí do rány za cenu vyšší vlastní únavy.',
+          userStatCodes: ['BLK', 'POZ'],
+          oppStatCodes: ['NÁP', 'ZÁP'],
+          userSubKeys: ['blk', 'poz'],
+          oppSubKeys: ['nap', 'zap'],
+          betaShift: 0.09,
+          consistencyBonus: 8,
+          extraUserStaminaCost: 5.5,
+        },
+      ];
+
+    case 'GOALIE_PK_STAND':
+      return [
+        {
+          id: 'SKILL',
+          label: 'Lapačka & Hůl',
+          shortBadge: 'Přerušení hry',
+          description: 'Agresivní práce holí a chytání do lapačky s cílem přerušit tlak.',
+          userStatCodes: ['LAP', 'HPK'],
+          oppStatCodes: ['ZÁP', 'PAS'],
+          userSubKeys: ['lap', 'hpk'],
+          oppSubKeys: ['zap', 'pas'],
+        },
+        {
+          id: 'POWER',
+          label: 'Přesun & Akrobacie',
+          shortBadge: 'Proti křížnému pasu',
+          description: 'Bleskový přesun od tyče k tyči a akrobatický zákrok proti one-timeru.',
+          userStatCodes: ['PŘES', 'ZÁK'],
+          oppStatCodes: ['NÁP', 'VÝB'],
+          userSubKeys: ['pres', 'zak'],
+          oppSubKeys: ['nap', 'vyb'],
+          betaShift: 0.05,
+          extraUserStaminaCost: 2.5,
+        },
+        {
+          id: 'CRAFT',
+          label: 'Poziční rozklek',
+          shortBadge: 'Bez dorážky',
+          description: 'Klidné vykrytí úhlu a bezpečné utlumení střely bez vyražení.',
+          userStatCodes: ['ÚHL', 'TLU'],
+          oppStatCodes: ['TEČ', 'ZÁP'],
+          userSubKeys: ['uhl', 'tlu'],
+          oppSubKeys: ['tec', 'zap'],
+          consistencyBonus: 8,
+        },
+      ];
+
+    case 'COMBO_PASS_ONETIMER':
+    case 'COMBO_POINT_TIP':
+    case 'COMBO_2ON1_RUSH':
+    case 'COMBO_6V5_SIEGE':
+      return [
+        {
+          id: 'SKILL',
+          label: 'Křížná žabička',
+          shortBadge: '⚡ Šance vynutit PP',
+          description: 'Technické přečíslení s křížnou přihrávkou a rychlým švihem.',
+          userStatCodes: ['PAS', 'KLI'],
+          oppStatCodes: ['POZ', 'VYP'],
+          userSubKeys: ['pas', 'kli'],
+          oppSubKeys: ['poz', 'vyp'],
+          slot2StatCodes: ['ZÁP', 'VÝB'],
+          opp2StatCodes: ['PŘES', 'LAP'],
+          user2SubKeys: ['zap', 'vyb'],
+          opp2SubKeys: ['pres', 'lap'],
+        },
+        {
+          id: 'POWER',
+          label: 'Golfák z první',
+          shortBadge: '💥 Maximální razance',
+          description: 'Přímá kombinace do rány z první bez přípravy.',
+          userStatCodes: ['PAS', 'ROZ'],
+          oppStatCodes: ['BLK', 'POZ'],
+          userSubKeys: ['pas', 'roz'],
+          oppSubKeys: ['blk', 'poz'],
+          slot2StatCodes: ['NÁP', 'ÚNI'],
+          opp2StatCodes: ['PŘES', 'VYR'],
+          user2SubKeys: ['nap', 'unik'],
+          opp2SubKeys: ['pres', 'vyr'],
+          betaShift: 0.05,
+          extraUserStaminaCost: 2.5,
+        },
+        {
+          id: 'CRAFT',
+          label: 'Od modré & Teč',
+          shortBadge: '🎯 Clona před bránou',
+          description: 'Nahození od modré čáry na clonu a teč v předbrankovém prostoru.',
+          userStatCodes: ['NÁP', 'ROZ'],
+          oppStatCodes: ['BLK', 'POZ'],
+          userSubKeys: ['nap', 'roz'],
+          oppSubKeys: ['blk', 'poz'],
+          slot2StatCodes: ['TEČ', 'SÍL'],
+          opp2StatCodes: ['CLO', 'RTE'],
+          user2SubKeys: ['tec', 'sil'],
+          opp2SubKeys: ['clo', 'rte'],
+          consistencyBonus: 8,
+          extraOppStaminaCost: 5.0,
+        },
+      ];
+
+    case 'COMBO_DEFEND_2ON1':
+    case 'COMBO_PK_CREASE_CRISIS':
+      return [
+        {
+          id: 'SKILL',
+          label: 'Vypíchnout & Lapačka',
+          shortBadge: '⚠️ Riziko 2m (nízká DIS)',
+          description: 'Obránce zkouší přečíst přihrávku holí a gólman kryje prostor lapačkou.',
+          userStatCodes: ['POZ', 'VYP'],
+          oppStatCodes: ['PAS', 'RYC'],
+          userSubKeys: ['poz', 'vyp'],
+          oppSubKeys: ['pas', 'ryc'],
+          slot2StatCodes: ['PŘES', 'LAP'],
+          opp2StatCodes: ['NÁP', 'ZÁP'],
+          user2SubKeys: ['pres', 'lap'],
+          opp2SubKeys: ['nap', 'zap'],
+        },
+        {
+          id: 'POWER',
+          label: 'Tělem & Druhý zákrok',
+          shortBadge: '💥 -8 % STA soupeři',
+          description: 'Tvrdé vyčištění brankoviště s podporou gólmanova druhého zákroku.',
+          userStatCodes: ['HIT', 'SÍL'],
+          oppStatCodes: ['ROV', 'TEČ'],
+          userSubKeys: ['hit', 'sil'],
+          oppSubKeys: ['rov', 'tec'],
+          slot2StatCodes: ['DRU', 'TLK'],
+          opp2StatCodes: ['TEČ', 'SÍL'],
+          user2SubKeys: ['dru', 'tlk'],
+          opp2SubKeys: ['tec', 'sil'],
+          extraOppStaminaCost: 7.5,
+        },
+        {
+          id: 'CRAFT',
+          label: 'Blok osy & Rozklek',
+          shortBadge: '🛡️ Jistota (-5 % STA)',
+          description: 'Zablokování nebezpečné osy a spolehlivé utlumení střely.',
+          userStatCodes: ['BLK', 'POZ'],
+          oppStatCodes: ['NÁP', 'PAS'],
+          userSubKeys: ['blk', 'poz'],
+          oppSubKeys: ['nap', 'pas'],
+          slot2StatCodes: ['ÚHL', 'TLU'],
+          opp2StatCodes: ['ZÁP', 'TEČ'],
+          user2SubKeys: ['uhl', 'tlu'],
+          opp2SubKeys: ['zap', 'tec'],
+          betaShift: 0.08,
+          consistencyBonus: 8,
+          extraUserStaminaCost: 4.5,
+        },
+      ];
+  }
+}
+
+export type MatchupTier = 'ADVANTAGE' | 'EVEN' | 'TOUGH';
+
+export interface OpponentScoutingReport {
+  opponentSlot: MatchRosterSlot;
+  oppStamina: number;
+  strongestStat: { code: string; val: number };
+  weakestStat: {
+    code: string;
+    val: number;
+    exploitChoiceId: TacticalPlayChoiceId;
+    exploitChoiceLabel: string;
+  };
+}
+
+export function getQualitativeMatchupTier(scoreDiff: number): MatchupTier {
+  if (scoreDiff >= 3) return 'ADVANTAGE';
+  if (scoreDiff <= -3) return 'TOUGH';
+  return 'EVEN';
+}
+
+export type CardAvailabilityStatus =
+  | 'READY'
+  | 'COOLDOWN_LOCKED'
+  | 'EXHAUSTED_LOCKED'
+  | 'EMERGENCY_OVERLOAD';
+
+export interface CardMomentAvailability {
+  status: CardAvailabilityStatus;
+  selectable: boolean;
+  chargesLeft: number;
+  maxCharges: number;
+  cooldownLeft: number;
+  overloadPenalty: number;
+}
 
 export interface ActivePenalty {
   id: string;
@@ -421,6 +772,12 @@ export interface CardOptionEvaluation {
   chemistryBoost: number;
   spotlightCardBonus: number;
   tacticalBonus: number;
+  momentumBonus: number;
+  overloadPenalty: number;
+  mismatchPenalty: number;
+  playChoiceId: TacticalPlayChoiceId;
+  playChoiceLabel: string;
+  matchupTier: MatchupTier;
   finalUserScore: number;
   playerStamina: number;
   oppStamina: number;
@@ -551,6 +908,9 @@ export interface DualCardOptionEvaluation {
 
 export interface KeyMomentResolution {
   moment: ScheduledKeyMoment;
+  playChoiceId: TacticalPlayChoiceId;
+  playChoiceLabel: string;
+  specialEffectLabel?: string | null;
   usedCardToken: boolean;
   usedSecondaryToken?: boolean;
   evalResult: CardOptionEvaluation;
@@ -730,6 +1090,93 @@ function getDuelCalibration(
   }
 }
 
+export function getOpponentScoutingForMoment(
+  aiTeam: MatchTeamSetup,
+  moment: ScheduledKeyMoment,
+  leg: 1 | 2 = 1,
+  awayStaminaMap?: Record<string, number>
+): OpponentScoutingReport {
+  const aLine = aiTeam.lines[moment.aiLineNumber - 1] ?? aiTeam.lines[0];
+  const oppSlot = pickOpponentActorForLeg(aiTeam, aLine, moment, leg);
+  const oppEnergy = awayStaminaMap?.[`AWAY:${oppSlot.template.id}`] ?? aLine.energy;
+
+  const gEff =
+    oppSlot.template.position === 'G'
+      ? getEffectiveGoalieSubAttributes(oppSlot.template, oppSlot.instance, {
+          assignedSlot: 'G',
+          energy: oppEnergy,
+          isClutchMoment: moment.isClutch,
+        })
+      : null;
+  const skEff =
+    oppSlot.template.position !== 'G'
+      ? getEffectiveSkaterSubAttributes(oppSlot.template, oppSlot.instance, {
+          assignedSlot: oppSlot.assignedSlot,
+          chemistryBonus: oppSlot.chemistryBonus,
+          energy: oppEnergy,
+          isClutchMoment: moment.isClutch,
+        })
+      : null;
+
+  const choices = getPlayChoicesForMoment(moment.kind);
+  const seen = new Set<string>();
+  const statEntries: Array<{
+    key: string;
+    code: string;
+    val: number;
+    choiceId: TacticalPlayChoiceId;
+    choiceLabel: string;
+  }> = [];
+
+  for (const ch of choices) {
+    const oKeys = leg === 2 && ch.opp2SubKeys ? ch.opp2SubKeys : ch.oppSubKeys;
+    const oCodes = leg === 2 && ch.opp2StatCodes ? ch.opp2StatCodes : ch.oppStatCodes;
+    oKeys.forEach((k, idx) => {
+      if (seen.has(k)) return;
+      seen.add(k);
+      const val = Math.round(
+        gEff
+          ? gEff[k as GoalieSubStatKey] ?? oppSlot.ovr
+          : skEff
+          ? skEff[k as SkaterSubStatKey] ?? oppSlot.ovr
+          : oppSlot.ovr
+      );
+      statEntries.push({
+        key: k,
+        code: oCodes[idx] ?? k.toUpperCase(),
+        val,
+        choiceId: ch.id,
+        choiceLabel: ch.label,
+      });
+    });
+  }
+
+  let strongest = statEntries[0] ?? {
+    key: 'ovr',
+    code: 'OVR',
+    val: oppSlot.ovr,
+    choiceId: 'SKILL' as TacticalPlayChoiceId,
+    choiceLabel: choices[0].label,
+  };
+  let weakest = strongest;
+  for (const item of statEntries) {
+    if (item.val > strongest.val) strongest = item;
+    if (item.val < weakest.val) weakest = item;
+  }
+
+  return {
+    opponentSlot: oppSlot,
+    oppStamina: Math.round(oppEnergy),
+    strongestStat: { code: strongest.code, val: strongest.val },
+    weakestStat: {
+      code: weakest.code,
+      val: weakest.val,
+      exploitChoiceId: weakest.choiceId,
+      exploitChoiceLabel: weakest.choiceLabel,
+    },
+  };
+}
+
 export function evaluateKeyMomentCardOption(
   userSlot: MatchRosterSlot,
   userTeam: MatchTeamSetup,
@@ -742,9 +1189,14 @@ export function evaluateKeyMomentCardOption(
   lengthMode: MatchLengthMode = 'STANDARD',
   tactics: MatchTacticsState = DEFAULT_MATCH_TACTICS,
   homeStaminaMap?: Record<string, number>,
-  awayStaminaMap?: Record<string, number>
+  awayStaminaMap?: Record<string, number>,
+  playChoiceId: TacticalPlayChoiceId = 'SKILL',
+  overloadPenalty = 0
 ): CardOptionEvaluation {
   const meta = KEY_MOMENT_SCENARIOS[moment.kind];
+  const choices = getPlayChoicesForMoment(moment.kind);
+  const choice = choices.find((c) => c.id === playChoiceId) ?? choices[0];
+
   const uLine = userTeam.lines[moment.userLineNumber - 1] ?? userTeam.lines[0];
   const aLine = aiTeam.lines[moment.aiLineNumber - 1] ?? aiTeam.lines[0];
   const oppSlot = pickOpponentActorForLeg(aiTeam, aLine, moment, leg);
@@ -752,17 +1204,16 @@ export function evaluateKeyMomentCardOption(
   const userEnergy = homeStaminaMap?.[`HOME:${userSlot.template.id}`] ?? uLine.energy;
   const oppEnergy = awayStaminaMap?.[`AWAY:${oppSlot.template.id}`] ?? aLine.energy;
 
-  const statCodes = leg === 2 && meta.slot2StatCodes ? meta.slot2StatCodes : meta.userStatCodes;
-  const oppCodes = leg === 2 && meta.opp2StatCodes ? meta.opp2StatCodes : meta.oppStatCodes;
-  const uKeys = leg === 2 && meta.user2SubKeys ? meta.user2SubKeys : meta.userSubKeys;
-  const oKeys = leg === 2 && meta.opp2SubKeys ? meta.opp2SubKeys : meta.oppSubKeys;
+  const statCodes = leg === 2 && choice.slot2StatCodes ? choice.slot2StatCodes : choice.userStatCodes;
+  const oppCodes = leg === 2 && choice.opp2StatCodes ? choice.opp2StatCodes : choice.oppStatCodes;
+  const uKeys = leg === 2 && choice.user2SubKeys ? choice.user2SubKeys : choice.userSubKeys;
+  const oKeys = leg === 2 && choice.opp2SubKeys ? choice.opp2SubKeys : choice.oppSubKeys;
 
   let s1Val = userSlot.ovr;
   let s2Val = userSlot.ovr;
   let freshS1Val = userSlot.ovr;
   let freshS2Val = userSlot.ovr;
   let userSkEff: SkaterSubAttributes | null = null;
-  let userSkFresh: SkaterSubAttributes | null = null;
   if (userSlot.template.position === 'G') {
     const gEff: GoalieSubAttributes = getEffectiveGoalieSubAttributes(
       userSlot.template,
@@ -800,7 +1251,6 @@ export function evaluateKeyMomentCardOption(
       }
     );
     userSkEff = skEff;
-    userSkFresh = skFresh;
     s1Val = Math.round(skEff[(uKeys[0] as SkaterSubStatKey) ?? 'zap'] ?? userSlot.ovr);
     s2Val = Math.round(skEff[(uKeys[1] as SkaterSubStatKey) ?? 'kli'] ?? userSlot.ovr);
     freshS1Val = Math.round(skFresh[(uKeys[0] as SkaterSubStatKey) ?? 'zap'] ?? userSlot.ovr);
@@ -809,14 +1259,13 @@ export function evaluateKeyMomentCardOption(
 
   let o1Val = oppSlot.ovr;
   let o2Val = oppSlot.ovr;
-  let oppGoalieEff: GoalieSubAttributes | null = null;
+  let oppSkEff: SkaterSubAttributes | null = null;
   if (oppSlot.template.position === 'G') {
     const gEff = getEffectiveGoalieSubAttributes(oppSlot.template, oppSlot.instance, {
       assignedSlot: 'G',
       energy: oppEnergy,
       isClutchMoment: moment.isClutch,
     });
-    oppGoalieEff = gEff;
     o1Val = Math.round(gEff[(oKeys[0] as GoalieSubStatKey) ?? 'uhl'] ?? oppSlot.ovr);
     o2Val = Math.round(gEff[(oKeys[1] as GoalieSubStatKey) ?? 'lap'] ?? oppSlot.ovr);
   } else {
@@ -826,37 +1275,27 @@ export function evaluateKeyMomentCardOption(
       energy: oppEnergy,
       isClutchMoment: moment.isClutch,
     });
+    oppSkEff = skEff;
     o1Val = Math.round(skEff[(oKeys[0] as SkaterSubStatKey) ?? 'nap'] ?? oppSlot.ovr);
     o2Val = Math.round(skEff[(oKeys[1] as SkaterSubStatKey) ?? 'zap'] ?? oppSlot.ovr);
   }
 
-  let baseScore = Math.round(s1Val * 0.58 + s2Val * 0.42);
-  let freshBaseScore = Math.round(freshS1Val * 0.58 + freshS2Val * 0.42);
-  let opponentScore = Math.round(o1Val * 0.58 + o2Val * 0.42);
-
-  if (
-    leg === 1 &&
-    (moment.kind === 'BREAKAWAY' || moment.kind === 'PENALTY_SHOT_LIVE') &&
-    userSkEff &&
-    userSkFresh &&
-    oppGoalieEff
-  ) {
-    const oneOnZero = computeOneOnZeroScores(
-      userSkEff,
-      oppGoalieEff,
-      moment.kind === 'BREAKAWAY'
-    );
-    const oneOnZeroFresh = computeOneOnZeroScores(
-      userSkFresh,
-      oppGoalieEff,
-      moment.kind === 'BREAKAWAY'
-    );
-    baseScore = oneOnZero.sVal;
-    freshBaseScore = oneOnZeroFresh.sVal;
-    opponentScore = oneOnZero.gVal;
-  }
+  const baseScore = Math.round(s1Val * 0.58 + s2Val * 0.42);
+  const freshBaseScore = Math.round(freshS1Val * 0.58 + freshS2Val * 0.42);
+  const opponentScore = Math.round(o1Val * 0.58 + o2Val * 0.42);
 
   const fatigueDelta = baseScore - freshBaseScore;
+
+  // Heavy defender exposed by an agile skater on defensive POWER hit choice
+  const mismatchPenalty =
+    meta.context === 'USER_DEFENSE' &&
+    choice.id === 'POWER' &&
+    userSkEff !== null &&
+    oppSkEff !== null &&
+    oppSkEff.agi >= 84 &&
+    userSkEff.agi < 74
+      ? -3
+      : 0;
 
   let abilityBoost = 0;
   let abilityName: string | undefined;
@@ -871,7 +1310,7 @@ export function evaluateKeyMomentCardOption(
 
   const chemistryBoost = useCardToken ? Math.max(1, userSlot.chemistryBonus) : Math.max(0, userSlot.chemistryBonus);
   const spotlightCardBonus = useCardToken ? 3 : 0;
-  const momBonus = Math.round(Math.max(-2, Math.min(2, momentum / 35)));
+  const momentumBonus = Math.round(Math.max(-2, Math.min(2, momentum / 35)));
   const tacticalBonus = computeTacticalMomentBonus(moment, tactics);
 
   const finalUserScore =
@@ -880,13 +1319,17 @@ export function evaluateKeyMomentCardOption(
     chemistryBoost +
     spotlightCardBonus +
     synergyBonus +
-    momBonus +
-    tacticalBonus;
+    momentumBonus +
+    tacticalBonus +
+    overloadPenalty +
+    mismatchPenalty;
 
   const { k, beta0 } = getDuelCalibration(moment.kind, useCardToken, meta.cardCount === 2, lengthMode);
-  const logit = k * (finalUserScore - opponentScore) + beta0;
+  const adjustedBeta0 = beta0 + (choice.betaShift ?? 0);
+  const logit = k * (finalUserScore - opponentScore) + adjustedBeta0;
   const prob = 1 / (1 + Math.exp(-logit));
   const winProbabilityPct = Math.min(93, Math.max(12, Math.round(prob * 100)));
+  const matchupTier = getQualitativeMatchupTier(finalUserScore - opponentScore);
 
   return {
     slot: userSlot,
@@ -900,6 +1343,12 @@ export function evaluateKeyMomentCardOption(
     chemistryBoost,
     spotlightCardBonus,
     tacticalBonus,
+    momentumBonus,
+    overloadPenalty,
+    mismatchPenalty,
+    playChoiceId: choice.id,
+    playChoiceLabel: choice.label,
+    matchupTier,
     finalUserScore,
     playerStamina: Math.round(userEnergy),
     oppStamina: Math.round(oppEnergy),
@@ -925,7 +1374,10 @@ export function evaluateDualCardMoment(
   lengthMode: MatchLengthMode = 'STANDARD',
   tactics: MatchTacticsState = DEFAULT_MATCH_TACTICS,
   homeStaminaMap?: Record<string, number>,
-  awayStaminaMap?: Record<string, number>
+  awayStaminaMap?: Record<string, number>,
+  playChoiceId: TacticalPlayChoiceId = 'SKILL',
+  overloadPenalty1 = 0,
+  overloadPenalty2 = 0
 ): DualCardOptionEvaluation {
   const syn = computePairComboSynergy(slot1, slot2);
   const halfSyn = Math.ceil(syn.bonus / 2);
@@ -941,7 +1393,9 @@ export function evaluateDualCardMoment(
     lengthMode,
     tactics,
     homeStaminaMap,
-    awayStaminaMap
+    awayStaminaMap,
+    playChoiceId,
+    overloadPenalty1
   );
   const leg2 = evaluateKeyMomentCardOption(
     slot2,
@@ -955,7 +1409,9 @@ export function evaluateDualCardMoment(
     lengthMode,
     tactics,
     homeStaminaMap,
-    awayStaminaMap
+    awayStaminaMap,
+    playChoiceId,
+    overloadPenalty2
   );
   const p1 = leg1.winProbabilityPct / 100;
   const p2 = leg2.winProbabilityPct / 100;
@@ -977,18 +1433,26 @@ export function pickDefaultAiControlledUserSlot(
   leg: 1 | 2 = 1,
   excludeId?: string,
   homeStaminaMap?: Record<string, number>,
-  awayStaminaMap?: Record<string, number>
+  awayStaminaMap?: Record<string, number>,
+  playChoiceId: TacticalPlayChoiceId = 'SKILL',
+  availMap?: Record<string, CardMomentAvailability>
 ): MatchRosterSlot {
-  const candidates = getEligibleUserSlotsForMoment(userTeam, moment, leg).filter(
+  const allLeg = getEligibleUserSlotsForMoment(userTeam, moment, leg).filter(
     (s) => s.template.id !== excludeId
   );
-  const pool =
-    candidates.length > 0 ? candidates : getEligibleUserSlotsForMoment(userTeam, moment, leg);
+  const fallbackPool =
+    allLeg.length > 0 ? allLeg : getEligibleUserSlotsForMoment(userTeam, moment, leg);
+  const selectablePool = availMap
+    ? fallbackPool.filter((s) => availMap[s.template.id]?.selectable !== false)
+    : fallbackPool;
+  const pool = selectablePool.length > 0 ? selectablePool : fallbackPool;
+
   const meta = KEY_MOMENT_SCENARIOS[moment.kind];
   const rec = leg === 2 && meta.slot2RecommendedSlots ? meta.slot2RecommendedSlots : meta.recommendedSlots;
   let best = pool[0];
   let bestVal = -999;
   for (const c of pool) {
+    const overloadPenalty = availMap?.[c.template.id]?.overloadPenalty ?? 0;
     const ev = evaluateKeyMomentCardOption(
       c,
       userTeam,
@@ -1001,15 +1465,119 @@ export function pickDefaultAiControlledUserSlot(
       'STANDARD',
       DEFAULT_MATCH_TACTICS,
       homeStaminaMap,
-      awayStaminaMap
+      awayStaminaMap,
+      playChoiceId,
+      overloadPenalty
     );
-    const slotPref = rec.includes(c.assignedSlot) ? 3 : 0;
+    const slotPref = rec.includes(c.assignedSlot) ? 2 : 0;
     if (ev.finalUserScore + slotPref > bestVal) {
       bestVal = ev.finalUserScore + slotPref;
       best = c;
     }
   }
   return best;
+}
+
+export function pickBestAiPlayForMoment(
+  ctrl: LiveMatchController,
+  moment: ScheduledKeyMoment
+): {
+  slot1: MatchRosterSlot;
+  slot2?: MatchRosterSlot;
+  playChoiceId: TacticalPlayChoiceId;
+} {
+  const meta = KEY_MOMENT_SCENARIOS[moment.kind];
+  const choices = getPlayChoicesForMoment(moment.kind);
+  const avail1 = ctrl.getMomentCandidateAvailabilities(moment, 1);
+  const avail2 = meta.cardCount === 2 ? ctrl.getMomentCandidateAvailabilities(moment, 2) : undefined;
+
+  let bestScore = -9999;
+  let bestChoiceId: TacticalPlayChoiceId = choices[0].id;
+  let bestSlot1 = pickDefaultAiControlledUserSlot(
+    ctrl.homeTeam,
+    ctrl.awayTeam,
+    moment,
+    1,
+    undefined,
+    ctrl.playerStamina,
+    ctrl.playerStamina,
+    choices[0].id,
+    avail1
+  );
+  let bestSlot2: MatchRosterSlot | undefined;
+
+  for (const ch of choices) {
+    const s1 = pickDefaultAiControlledUserSlot(
+      ctrl.homeTeam,
+      ctrl.awayTeam,
+      moment,
+      1,
+      undefined,
+      ctrl.playerStamina,
+      ctrl.playerStamina,
+      ch.id,
+      avail1
+    );
+    if (meta.cardCount === 2) {
+      const s2 = pickDefaultAiControlledUserSlot(
+        ctrl.homeTeam,
+        ctrl.awayTeam,
+        moment,
+        2,
+        s1.template.id,
+        ctrl.playerStamina,
+        ctrl.playerStamina,
+        ch.id,
+        avail2
+      );
+      const dual = evaluateDualCardMoment(
+        s1,
+        s2,
+        ctrl.homeTeam,
+        ctrl.awayTeam,
+        moment,
+        false,
+        ctrl.momentum,
+        ctrl.lengthMode,
+        ctrl.tactics,
+        ctrl.playerStamina,
+        ctrl.playerStamina,
+        ch.id,
+        avail1[s1.template.id]?.overloadPenalty ?? 0,
+        avail2?.[s2.template.id]?.overloadPenalty ?? 0
+      );
+      if (dual.combinedWinProbPct > bestScore) {
+        bestScore = dual.combinedWinProbPct;
+        bestChoiceId = ch.id;
+        bestSlot1 = s1;
+        bestSlot2 = s2;
+      }
+    } else {
+      const ev = evaluateKeyMomentCardOption(
+        s1,
+        ctrl.homeTeam,
+        ctrl.awayTeam,
+        moment,
+        false,
+        1,
+        0,
+        ctrl.momentum,
+        ctrl.lengthMode,
+        ctrl.tactics,
+        ctrl.playerStamina,
+        ctrl.playerStamina,
+        ch.id,
+        avail1[s1.template.id]?.overloadPenalty ?? 0
+      );
+      if (ev.winProbabilityPct > bestScore) {
+        bestScore = ev.winProbabilityPct;
+        bestChoiceId = ch.id;
+        bestSlot1 = s1;
+      }
+    }
+  }
+
+  return { slot1: bestSlot1, slot2: bestSlot2, playChoiceId: bestChoiceId };
 }
 
 export class LiveMatchController {
@@ -1030,6 +1598,9 @@ export class LiveMatchController {
   public awayTimeoutLeft = true;
   public refereeStrictness: number;
   public playerStamina: Record<string, number> = {};
+  public cardChargesLeft: Record<string, number> = {};
+  public cardMaxCharges: Record<string, number> = {};
+  public cardCooldowns: Record<string, number> = {};
   private consecutiveIceSec: Record<string, number> = {};
   private homeUnitTickIndex = 0;
   private awayUnitTickIndex = 0;
@@ -1088,6 +1659,28 @@ export class LiveMatchController {
       this.syncLineEnergies(side);
     }
 
+    // Initialize tactical Action Charges & Cooldowns for all HOME cards
+    const initHomeSlot = (slot: MatchRosterSlot) => {
+      const id = slot.template.id;
+      if (this.cardMaxCharges[id] !== undefined) return;
+      const max = getMaxCardChargesForSlot(slot, this.lengthMode);
+      this.cardMaxCharges[id] = max;
+      this.cardChargesLeft[id] = max;
+      this.cardCooldowns[id] = 0;
+    };
+    initHomeSlot(this.homeTeam.starterGoalie);
+    initHomeSlot(this.homeTeam.backupGoalie);
+    for (const l of this.homeTeam.lines) {
+      initHomeSlot(l.lw);
+      initHomeSlot(l.c);
+      initHomeSlot(l.rw);
+      initHomeSlot(l.ld);
+      initHomeSlot(l.rd);
+    }
+    for (const u of [...this.homeTeam.ppUnits, ...this.homeTeam.pkUnits, ...this.homeTeam.otUnits]) {
+      for (const sk of u) initHomeSlot(sk);
+    }
+
     const env = rollMatchEnvironment();
     this.refereeStrictness = env.refereeStrictness;
     const intro = formatPreMatchIntro(
@@ -1128,6 +1721,140 @@ export class LiveMatchController {
         st.minStamina = start;
       }
     }
+  }
+
+  public getCardCharges(slot: MatchRosterSlot): { left: number; max: number } {
+    if (slot.template.position === 'G') return { left: 99, max: 99 };
+    const id = slot.template.id;
+    const max = this.cardMaxCharges[id] ?? getMaxCardChargesForSlot(slot, this.lengthMode);
+    const left = this.cardChargesLeft[id] ?? max;
+    return { left, max };
+  }
+
+  public getCardCooldown(slot: MatchRosterSlot): number {
+    if (slot.template.position === 'G') return 0;
+    return this.cardCooldowns[slot.template.id] ?? 0;
+  }
+
+  public getMomentCandidateAvailabilities(
+    moment: ScheduledKeyMoment,
+    leg: 1 | 2 = 1
+  ): Record<string, CardMomentAvailability> {
+    const meta = KEY_MOMENT_SCENARIOS[moment.kind];
+    const isDual = meta.cardCount === 2;
+    const cands1 = getEligibleUserSlotsForMoment(this.homeTeam, moment, 1);
+    const cands2 = isDual ? getEligibleUserSlotsForMoment(this.homeTeam, moment, 2) : [];
+
+    const buildPoolMap = (slots: MatchRosterSlot[]): Record<string, CardMomentAvailability> => {
+      const m: Record<string, CardMomentAvailability> = {};
+      for (const s of slots) {
+        const id = s.template.id;
+        if (s.template.position === 'G') {
+          m[id] = {
+            status: 'READY',
+            selectable: true,
+            chargesLeft: 99,
+            maxCharges: 99,
+            cooldownLeft: 0,
+            overloadPenalty: 0,
+          };
+          continue;
+        }
+        const { left, max } = this.getCardCharges(s);
+        const cd = this.getCardCooldown(s);
+        if (cd > 0) {
+          m[id] = {
+            status: 'COOLDOWN_LOCKED',
+            selectable: false,
+            chargesLeft: left,
+            maxCharges: max,
+            cooldownLeft: cd,
+            overloadPenalty: 0,
+          };
+        } else if (left > 0) {
+          m[id] = {
+            status: 'READY',
+            selectable: true,
+            chargesLeft: left,
+            maxCharges: max,
+            cooldownLeft: 0,
+            overloadPenalty: 0,
+          };
+        } else {
+          m[id] = {
+            status: 'EXHAUSTED_LOCKED',
+            selectable: false,
+            chargesLeft: 0,
+            maxCharges: max,
+            cooldownLeft: 0,
+            overloadPenalty: 0,
+          };
+        }
+      }
+      return m;
+    };
+
+    const unionMap = new Map<string, MatchRosterSlot>();
+    for (const s of [...cands1, ...cands2]) unionMap.set(s.template.id, s);
+    const allSlots = [...unionMap.values()];
+    const out = buildPoolMap(allSlots);
+
+    const unlockPoolIfShort = (slots: MatchRosterSlot[], minSelectable: number) => {
+      const need = Math.min(minSelectable, slots.length);
+      let selCount = slots.filter((s) => out[s.template.id]?.selectable).length;
+      if (selCount >= need) return;
+
+      // 1st priority: promote EXHAUSTED_LOCKED (highest stamina first) to EMERGENCY_OVERLOAD (-6)
+      const exhausted = slots
+        .filter((s) => out[s.template.id]?.status === 'EXHAUSTED_LOCKED')
+        .sort((a, b) => this.getPlayerStamina('HOME', b) - this.getPlayerStamina('HOME', a));
+      for (const s of exhausted) {
+        if (selCount >= need) break;
+        const cur = out[s.template.id];
+        out[s.template.id] = {
+          ...cur,
+          status: 'EMERGENCY_OVERLOAD',
+          selectable: true,
+          overloadPenalty: -6,
+        };
+        selCount += 1;
+      }
+
+      // 2nd priority: promote COOLDOWN_LOCKED (highest chargesLeft then stamina)
+      if (selCount < need) {
+        const cooled = slots
+          .filter((s) => out[s.template.id]?.status === 'COOLDOWN_LOCKED')
+          .sort(
+            (a, b) =>
+              (out[b.template.id]?.chargesLeft ?? 0) - (out[a.template.id]?.chargesLeft ?? 0) ||
+              this.getPlayerStamina('HOME', b) - this.getPlayerStamina('HOME', a)
+          );
+        for (const s of cooled) {
+          if (selCount >= need) break;
+          const cur = out[s.template.id];
+          const isExhausted = cur.chargesLeft <= 0;
+          out[s.template.id] = {
+            ...cur,
+            status: isExhausted ? 'EMERGENCY_OVERLOAD' : 'READY',
+            selectable: true,
+            overloadPenalty: isExhausted ? -6 : 0,
+          };
+          selCount += 1;
+        }
+      }
+    };
+
+    const requiredUnion = isDual ? 2 : 1;
+    unlockPoolIfShort(allSlots, requiredUnion);
+    if (leg === 1) unlockPoolIfShort(cands1, 1);
+    if (leg === 2 && cands2.length > 0) unlockPoolIfShort(cands2, 1);
+
+    const legSlots = leg === 2 ? cands2 : cands1;
+    const filtered: Record<string, CardMomentAvailability> = {};
+    for (const s of legSlots) {
+      filtered[s.template.id] = out[s.template.id];
+    }
+    return filtered;
   }
 
   public getPlayerStamina(side: 'HOME' | 'AWAY', slot: MatchRosterSlot): number {
@@ -1280,6 +2007,18 @@ export class LiveMatchController {
     this.icingLock[side] = false;
     this.shiftMomentum(side === 'HOME' ? 22 : -22);
 
+    if (side === 'HOME') {
+      for (const id of Object.keys(this.cardCooldowns)) {
+        this.cardCooldowns[id] = 0;
+      }
+      for (const id of Object.keys(this.cardChargesLeft)) {
+        const max = this.cardMaxCharges[id] ?? 3;
+        if (max < 99) {
+          this.cardChargesLeft[id] = Math.min(max, (this.cardChargesLeft[id] ?? 0) + 1);
+        }
+      }
+    }
+
     this.pushEvent({
       period,
       timeStr: formatClockAsc(clockSec),
@@ -1288,7 +2027,10 @@ export class LiveMatchController {
       kind: 'TIMEOUT',
       importance: 'IMPORTANT',
       headline: `Oddechový čas: ${team.name}`,
-      detail: 'Trenér uklidnil tým, zastavil tlak soupeře a doplnil +30 % energie všem formacím.',
+      detail:
+        side === 'HOME'
+          ? 'Trenér uklidnil tým, doplnil +28 % energie, vrátil +1 nabití karet a zrušil všechny cooldowny.'
+          : 'Trenér uklidnil tým, zastavil tlak soupeře a doplnil +28 % energie všem formacím.',
     });
     return true;
   }
@@ -2328,9 +3070,12 @@ export class LiveMatchController {
     primarySlot: MatchRosterSlot,
     usePrimaryBoost: boolean,
     secondarySlot?: MatchRosterSlot,
-    useSecondaryBoost = false
+    useSecondaryBoost = false,
+    playChoiceId: TacticalPlayChoiceId = 'SKILL'
   ): KeyMomentResolution {
     const meta = KEY_MOMENT_SCENARIOS[moment.kind];
+    const choices = getPlayChoicesForMoment(moment.kind);
+    const choice = choices.find((c) => c.id === playChoiceId) ?? choices[0];
     const isDual = meta.cardCount === 2 && Boolean(secondarySlot);
     const uLine = this.homeTeam.lines[moment.userLineNumber - 1] ?? this.homeTeam.lines[0];
     const aLine = this.awayTeam.lines[moment.aiLineNumber - 1] ?? this.awayTeam.lines[0];
@@ -2338,6 +3083,11 @@ export class LiveMatchController {
 
     const uSkatersOnIce = [uLine.lw, uLine.c, uLine.rw, uLine.ld, uLine.rd];
     const aSkatersOnIce = [aLine.lw, aLine.c, aLine.rw, aLine.ld, aLine.rd];
+
+    const availMap1 = this.getMomentCandidateAvailabilities(moment, 1);
+    const availMap2 = isDual ? this.getMomentCandidateAvailabilities(moment, 2) : undefined;
+    const overload1 = availMap1[primarySlot.template.id]?.overloadPenalty ?? 0;
+    const overload2 = secondarySlot ? availMap2?.[secondarySlot.template.id]?.overloadPenalty ?? 0 : 0;
 
     let evalResult: CardOptionEvaluation;
     let secondaryEvalResult: CardOptionEvaluation | undefined;
@@ -2348,6 +3098,16 @@ export class LiveMatchController {
     let hitPost = false;
     let isEmptyNetGoal = false;
     let duelBadge = '';
+    let specialEffectLabel: string | null = null;
+
+    const rollWithConsistency = (probPct: number): boolean => {
+      if ((choice.consistencyBonus ?? 0) > 0) {
+        const p = probPct / 100;
+        const tighter = p >= 0.5 ? p + (1 - p) * 0.06 : p * 0.96;
+        return Math.random() < tighter;
+      }
+      return Math.random() * 100 < probPct;
+    };
 
     if (isDual && secondarySlot) {
       const dual = evaluateDualCardMoment(
@@ -2361,15 +3121,18 @@ export class LiveMatchController {
         this.lengthMode,
         this.tactics,
         this.playerStamina,
-        this.playerStamina
+        this.playerStamina,
+        choice.id,
+        overload1,
+        overload2
       );
       evalResult = dual.leg1;
       secondaryEvalResult = dual.leg2;
       comboSynergyBonus = dual.comboSynergyBonus;
       comboSynergyLabel = dual.comboSynergyLabel;
 
-      const w1 = Math.random() * 100 < dual.leg1.winProbabilityPct;
-      const w2 = Math.random() * 100 < dual.leg2.winProbabilityPct;
+      const w1 = rollWithConsistency(dual.leg1.winProbabilityPct);
+      const w2 = rollWithConsistency(dual.leg2.winProbabilityPct);
       legsWon = ((w1 ? 1 : 0) + (w2 ? 1 : 0)) as 0 | 1 | 2;
 
       const p1St = this.ensureStatLine(primarySlot, 'HOME');
@@ -2382,7 +3145,6 @@ export class LiveMatchController {
       if (legsWon === 2) {
         userWonDuel = true;
       } else if (legsWon === 1) {
-        // Split duel -> tense tiebreaker weighted by clutch!
         userWonDuel = Math.random() < 0.54;
         if (!userWonDuel && meta.context === 'USER_ATTACK') {
           hitPost = Math.random() < 0.45;
@@ -2404,9 +3166,11 @@ export class LiveMatchController {
         this.lengthMode,
         this.tactics,
         this.playerStamina,
-        this.playerStamina
+        this.playerStamina,
+        choice.id,
+        overload1
       );
-      userWonDuel = Math.random() * 100 < evalResult.winProbabilityPct;
+      userWonDuel = rollWithConsistency(evalResult.winProbabilityPct);
       if (!userWonDuel && meta.context === 'USER_ATTACK') {
         if (moment.kind === 'BREAKAWAY' || moment.kind === 'PENALTY_SHOT_LIVE') {
           const isClose = evalResult.finalUserScore >= evalResult.opponentScore - 5;
@@ -2475,7 +3239,6 @@ export class LiveMatchController {
         this.ensureStatLine(oppTeam.goalie, side === 'HOME' ? 'AWAY' : 'HOME').goalsAgainst += 1;
       }
 
-      // Track game-winning goal candidate when a team takes the lead
       const leadDiff = stats.goals - oppStats.goals;
       const key = `${side}:${scorer.template.id}`;
       if (leadDiff === 1) {
@@ -2499,7 +3262,7 @@ export class LiveMatchController {
         scoringTeam.name,
         scorer.template.fullName,
         isEN ? 'PB' : moment.strengthBadge,
-        meta.title,
+        `${meta.title} · ${choice.label}`,
         a1?.template.lastName,
         a2?.template.lastName,
         isEN,
@@ -2566,7 +3329,6 @@ export class LiveMatchController {
           : 'WRIST';
         recordGoal('HOME', scorerSlot, passerSlot, null, gMethod, isEmptyNetGoal);
       } else if (this.homeTeam.isGoaliePulled && isDual && legsWon === 0) {
-        // Pulled-goalie gamble failed 0/2 -> opponent scores Empty Net Goal (ENG)!
         isEmptyNetGoal = true;
         recordGoal('AWAY', evalResult.opponentSlot, aLine.c, null, 'EMPTY_NET', true);
       } else if (hitPost) {
@@ -2581,7 +3343,7 @@ export class LiveMatchController {
           Math.random() < 0.4
         );
         headline = txt.headline;
-        detail = `${txt.detail} (${meta.title})`;
+        detail = `${txt.detail} (${choice.label})`;
         this.pushEvent({
           period: moment.period,
           timeStr: moment.timeStr,
@@ -2600,7 +3362,7 @@ export class LiveMatchController {
           this.ensureStatLine(this.awayTeam.goalie, 'AWAY').reboundSaves += 1;
         }
         headline = `Zákrok! ${this.awayTeam.goalie.template.fullName} vychytal ${scorerSlot.template.lastName}!`;
-        detail = `Klíčová šance (${meta.title}) skončila na brankáři soupeře.`;
+        detail = `Klíčová šance (${choice.label}) skončila na brankáři soupeře.`;
         this.shiftMomentum(-4);
         this.pushEvent({
           period: moment.period,
@@ -2614,17 +3376,61 @@ export class LiveMatchController {
           detail,
           duelBadge,
         });
+
+        // Tactical Attack SKILL: elite KLI can draw a 2-min power play!
+        if (
+          choice.id === 'SKILL' &&
+          moment.period <= 3 &&
+          this.activePenalties.length < 3 &&
+          scorerSlot.template.position !== 'G'
+        ) {
+          const scorerKli = getEffectiveSkaterSubAttributes(scorerSlot.template, scorerSlot.instance).kli;
+          if (
+            scorerKli >= 80 &&
+            evalResult.finalUserScore >= evalResult.opponentScore - 3 &&
+            Math.random() < 0.24
+          ) {
+            const foulDef = aLine.ld;
+            this.activePenalties.push({
+              id: `pen-${this.penCounter++}`,
+              side: 'AWAY',
+              player: foulDef,
+              remainingSec: 120,
+              totalSec: 120,
+              isMajor: false,
+              isDoubleMinor: false,
+              isCoincidental: false,
+              reason: 'hákování',
+            });
+            this.awayStats.penaltyMinutes += 2;
+            this.awayStats.periodPIM[pIdx] += 2;
+            this.homeStats.powerPlays += 1;
+            this.ensureStatLine(foulDef, 'AWAY').pim += 2;
+            this.shiftMomentum(8);
+            specialEffectLabel = '⚡ Vynucený faul soupeře! Přesilovka 2 min';
+            this.pushEvent({
+              period: moment.period,
+              timeStr: moment.timeStr,
+              cumTimeStr: moment.cumTimeStr,
+              teamSide: 'AWAY',
+              kind: 'PENALTY',
+              importance: 'PENALTY',
+              headline: `Vynucený faul! ${foulDef.template.fullName} (2 min — hákování)`,
+              detail: `${scorerSlot.template.lastName} rychlou kličkou donutil obránce faulovat. Přesilovka pro ${this.homeTeam.shortCode}!`,
+            });
+          }
+        }
       }
     } else {
       // USER_DEFENSE / USER_GOALIE — stopping an opponent scoring chance!
       if (userWonDuel) {
-        if (moment.kind === 'SHOT_BLOCK') {
+        if (choice.id === 'CRAFT' && moment.kind !== 'GOALIE_PK_STAND') {
           this.homeStats.blockedShots += 1;
           this.homeStats.periodBlocks[pIdx] += 1;
           this.ensureStatLine(primarySlot, 'HOME').blocks += 1;
           headline = `Obětavý blok! ${primarySlot.template.fullName} lehl do rány!`;
           detail = `Zastavil gólovou střelu ${evalResult.opponentSlot.template.lastName}.`;
-        } else if (moment.kind === 'BOARD_HIT') {
+        } else if (choice.id === 'POWER' && moment.kind !== 'GOALIE_PK_STAND') {
           this.homeStats.hits += 1;
           this.homeStats.periodHits[pIdx] += 1;
           this.ensureStatLine(primarySlot, 'HOME').hits += 1;
@@ -2641,7 +3447,7 @@ export class LiveMatchController {
           headline = isDual
             ? `Ubráněno (Kombo)! ${primarySlot.template.lastName} & ${this.homeTeam.goalie.template.lastName}!`
             : `Skvělý zákrok! ${this.homeTeam.goalie.template.fullName} podržel tým!`;
-          detail = `Soupeř (${evalResult.opponentSlot.template.lastName}) neprolomil naši defenzivu.`;
+          detail = `Soupeř (${evalResult.opponentSlot.template.lastName}) neprolomil naši defenzivu (${choice.label}).`;
         }
         this.shiftMomentum(8);
         this.pushEvent({
@@ -2650,9 +3456,9 @@ export class LiveMatchController {
           cumTimeStr: moment.cumTimeStr,
           teamSide: 'HOME',
           kind:
-            moment.kind === 'BOARD_HIT'
+            choice.id === 'POWER' && moment.kind !== 'GOALIE_PK_STAND'
               ? 'HIT'
-              : moment.kind === 'SHOT_BLOCK'
+              : choice.id === 'CRAFT' && moment.kind !== 'GOALIE_PK_STAND'
               ? 'BLOCK'
               : 'REBOUND_SAVE',
           importance: 'IMPORTANT',
@@ -2662,27 +3468,75 @@ export class LiveMatchController {
           duelBadge,
         });
       } else {
-        // User lost defensive duel -> OPPONENT SCORES (100 % of AI goals come from key moments!)
-        this.awayStats.shots += 1;
-        this.awayStats.periodShots[pIdx] += 1;
-        const aiScorer = secondaryEvalResult?.opponentSlot ?? evalResult.opponentSlot;
-        this.ensureStatLine(aiScorer, 'AWAY').shots += 1;
-        if (!this.homeTeam.isGoaliePulled) {
-          this.ensureStatLine(this.homeTeam.goalie, 'HOME').shotsAgainst += 1;
+        // Defense SKILL risk: low DIS can turn a failed poke-check into a 2-min tripping penalty (preventing goal!)
+        let savedByEmergencyFoul = false;
+        if (
+          meta.context === 'USER_DEFENSE' &&
+          choice.id === 'SKILL' &&
+          moment.period <= 3 &&
+          this.activePenalties.length < 3 &&
+          !this.homeTeam.isGoaliePulled &&
+          primarySlot.template.position !== 'G'
+        ) {
+          const dis = getEffectiveSkaterSubAttributes(primarySlot.template, primarySlot.instance).dis;
+          const foulProb = dis < 75 ? 0.3 : dis < 82 ? 0.16 : 0.06;
+          if (Math.random() < foulProb) {
+            savedByEmergencyFoul = true;
+            this.activePenalties.push({
+              id: `pen-${this.penCounter++}`,
+              side: 'HOME',
+              player: primarySlot,
+              remainingSec: 120,
+              totalSec: 120,
+              isMajor: false,
+              isDoubleMinor: false,
+              isCoincidental: false,
+              reason: 'podražení',
+            });
+            this.homeStats.penaltyMinutes += 2;
+            this.homeStats.periodPIM[pIdx] += 2;
+            this.awayStats.powerPlays += 1;
+            this.ensureStatLine(primarySlot, 'HOME').pim += 2;
+            this.shiftMomentum(-6);
+            headline = `Záchranný faul! ${primarySlot.template.fullName} zastavil šanci za 2 min!`;
+            detail = 'Při pokusu o vypíchnutí holí trefil brusle soupeře — následuje oslabení.';
+            specialEffectLabel = '⚠️ Záchranný faul — 2 min oslabení!';
+            this.pushEvent({
+              period: moment.period,
+              timeStr: moment.timeStr,
+              cumTimeStr: moment.cumTimeStr,
+              teamSide: 'HOME',
+              kind: 'PENALTY',
+              importance: 'PENALTY',
+              headline,
+              detail,
+              duelBadge,
+            });
+          }
         }
-        isEmptyNetGoal = this.homeTeam.isGoaliePulled;
-        recordGoal(
-          'AWAY',
-          aiScorer,
-          aLine.c.template.id !== aiScorer.template.id ? aLine.c : aLine.lw,
-          null,
-          isEmptyNetGoal ? 'EMPTY_NET' : isDual ? 'COMBO_PLAY' : 'WRIST',
-          isEmptyNetGoal
-        );
+
+        if (!savedByEmergencyFoul) {
+          this.awayStats.shots += 1;
+          this.awayStats.periodShots[pIdx] += 1;
+          const aiScorer = secondaryEvalResult?.opponentSlot ?? evalResult.opponentSlot;
+          this.ensureStatLine(aiScorer, 'AWAY').shots += 1;
+          if (!this.homeTeam.isGoaliePulled) {
+            this.ensureStatLine(this.homeTeam.goalie, 'HOME').shotsAgainst += 1;
+          }
+          isEmptyNetGoal = this.homeTeam.isGoaliePulled;
+          recordGoal(
+            'AWAY',
+            aiScorer,
+            aLine.c.template.id !== aiScorer.template.id ? aLine.c : aLine.lw,
+            null,
+            isEmptyNetGoal ? 'EMPTY_NET' : isDual ? 'COMBO_PLAY' : 'WRIST',
+            isEmptyNetGoal
+          );
+        }
       }
     }
 
-    // Effort burst Stamina drain for participating key-moment actors
+    // Effort burst Stamina drain + tactical extra drain (+ overload drain)
     const actorBurstDrain = moment.isShortHanded
       ? -5.5
       : moment.isPowerPlay
@@ -2690,17 +3544,59 @@ export class LiveMatchController {
       : meta.context === 'USER_DEFENSE' || moment.kind === 'BREAKAWAY'
       ? -5.0
       : -3.5;
-    this.adjustPlayerStamina('HOME', primarySlot, actorBurstDrain);
-    if (secondarySlot) this.adjustPlayerStamina('HOME', secondarySlot, actorBurstDrain);
-    this.adjustPlayerStamina('AWAY', evalResult.opponentSlot, -3.5);
+    const extraUserCost = choice.extraUserStaminaCost ?? 0;
+    const extraOppCost = choice.extraOppStaminaCost ?? 0;
+    this.adjustPlayerStamina(
+      'HOME',
+      primarySlot,
+      actorBurstDrain - extraUserCost - (overload1 < 0 ? 4 : 0)
+    );
+    if (secondarySlot) {
+      this.adjustPlayerStamina(
+        'HOME',
+        secondarySlot,
+        actorBurstDrain - extraUserCost - (overload2 < 0 ? 4 : 0)
+      );
+    }
+    this.adjustPlayerStamina('AWAY', evalResult.opponentSlot, -3.5 - extraOppCost);
     if (secondaryEvalResult) {
-      this.adjustPlayerStamina('AWAY', secondaryEvalResult.opponentSlot, -3.5);
+      this.adjustPlayerStamina('AWAY', secondaryEvalResult.opponentSlot, -3.5 - extraOppCost);
     }
     this.syncLineEnergies('HOME');
     this.syncLineEnergies('AWAY');
 
+    if (extraOppCost >= 5 && !specialEffectLabel) {
+      specialEffectLabel = `💥 Soupeř ztratil −${Math.round(3.5 + extraOppCost)} % staminy`;
+    }
+
+    // Update Tactical Card Action Charges & 1-Moment On-Ice Cooldown
+    const playedIds = new Set<string>();
+    if (primarySlot.template.position !== 'G') playedIds.add(primarySlot.template.id);
+    if (secondarySlot && secondarySlot.template.position !== 'G') {
+      playedIds.add(secondarySlot.template.id);
+    }
+    const candidateIds = new Set<string>();
+    for (const s of [
+      ...getEligibleUserSlotsForMoment(this.homeTeam, moment, 1),
+      ...(isDual ? getEligibleUserSlotsForMoment(this.homeTeam, moment, 2) : []),
+    ]) {
+      if (s.template.position !== 'G') candidateIds.add(s.template.id);
+    }
+    for (const id of candidateIds) {
+      if (!playedIds.has(id)) {
+        this.cardCooldowns[id] = Math.max(0, (this.cardCooldowns[id] ?? 0) - 1);
+      }
+    }
+    for (const id of playedIds) {
+      this.cardChargesLeft[id] = Math.max(0, (this.cardChargesLeft[id] ?? 0) - 1);
+      this.cardCooldowns[id] = 1;
+    }
+
     return {
       moment,
+      playChoiceId: choice.id,
+      playChoiceLabel: choice.label,
+      specialEffectLabel,
       usedCardToken: usePrimaryBoost,
       usedSecondaryToken: useSecondaryBoost,
       evalResult,
@@ -2746,6 +3642,9 @@ export class LiveMatchController {
     }
     this.icingLock.HOME = false;
     this.icingLock.AWAY = false;
+    for (const id of Object.keys(this.cardCooldowns)) {
+      this.cardCooldowns[id] = 0;
+    }
 
     this.pushEvent({
       period,
@@ -2782,7 +3681,8 @@ export class LiveMatchController {
   public evaluateShootoutAttempt(
     shooter: MatchRosterSlot,
     goalie: MatchRosterSlot,
-    goalieSide: 'HOME' | 'AWAY'
+    goalieSide: 'HOME' | 'AWAY',
+    tacticalChoice?: ShootoutTacticalChoice
   ): ShootoutAttemptResult {
     const sEff = getEffectiveSkaterSubAttributes(shooter.template, shooter.instance, {
       isClutchMoment: true,
@@ -2790,8 +3690,32 @@ export class LiveMatchController {
     const gEff = getEffectiveGoalieSubAttributes(goalie.template, goalie.instance, {
       isClutchMoment: true,
     });
-    const { sVal, gVal, finishStyle } = computeOneOnZeroScores(sEff, gEff, false);
-    const duel = resolveLogisticDuel(sVal, gVal, 0.082, -0.52, sEff.kon);
+
+    let { sVal, gVal, finishStyle } = computeOneOnZeroScores(sEff, gEff, false);
+    let konVal = sEff.kon;
+
+    if (tacticalChoice === 'DEKE') {
+      sVal = Math.round(0.48 * sEff.unik + 0.37 * sEff.kli + 0.15 * sEff.clu);
+      gVal = Math.round(0.46 * gEff.uni + 0.32 * gEff.hpk + 0.12 * gEff.zak + 0.1 * gEff.gclu);
+      finishStyle = 'DEKE';
+    } else if (tacticalChoice === 'HIGH_SHOT') {
+      sVal = Math.round(0.44 * sEff.unik + 0.41 * sEff.zap + 0.15 * sEff.clu);
+      gVal = Math.round(0.42 * gEff.uni + 0.28 * gEff.lap + 0.18 * gEff.uhl + 0.12 * gEff.gclu);
+      finishStyle = 'SHOT';
+    } else if (tacticalChoice === 'FIVE_HOLE') {
+      sVal = Math.round(0.42 * sEff.unik + 0.33 * sEff.zap + 0.25 * sEff.clu);
+      gVal = Math.round(0.42 * gEff.uni + 0.34 * gEff.bet + 0.14 * gEff.hlo + 0.1 * gEff.gclu);
+      finishStyle = 'SHOT';
+      konVal = Math.min(99, sEff.kon + 8);
+    } else if (tacticalChoice === 'GOALIE_POKE') {
+      gVal = Math.round(0.45 * gEff.uni + 0.38 * gEff.hpk + 0.17 * gEff.gclu);
+    } else if (tacticalChoice === 'GOALIE_ANGLE') {
+      gVal = Math.round(0.42 * gEff.uni + 0.34 * gEff.uhl + 0.24 * gEff.lap);
+    } else if (tacticalChoice === 'GOALIE_BUTTERFLY') {
+      gVal = Math.round(0.42 * gEff.uni + 0.34 * gEff.bet + 0.24 * gEff.zak);
+    }
+
+    const duel = resolveLogisticDuel(sVal, gVal, 0.082, -0.52, konVal);
 
     const gSt = this.ensureStatLine(goalie, goalieSide);
     gSt.shootoutShotsAgainst += 1;
@@ -2955,30 +3879,10 @@ export function runUnifiedAutoSimulation(
       ctrl.simulateBackgroundTick(period, sec, 36);
       while (mIdx < momentTimes.length && momentTimes[mIdx] <= sec) {
         const m = ctrl.createDynamicMomentAt(period, momentTimes[mIdx]);
-        const s1 = pickDefaultAiControlledUserSlot(
-          ctrl.homeTeam,
-          ctrl.awayTeam,
-          m,
-          1,
-          undefined,
-          ctrl.playerStamina,
-          ctrl.playerStamina
-        );
-        const s2 =
-          KEY_MOMENT_SCENARIOS[m.kind].cardCount === 2
-            ? pickDefaultAiControlledUserSlot(
-                ctrl.homeTeam,
-                ctrl.awayTeam,
-                m,
-                2,
-                s1.template.id,
-                ctrl.playerStamina,
-                ctrl.playerStamina
-              )
-            : undefined;
+        const pick = pickBestAiPlayForMoment(ctrl, m);
         const useBoost = boostLeft > 0;
         if (useBoost) boostLeft -= 1;
-        ctrl.resolveKeyMoment(m, s1, useBoost, s2, useBoost);
+        ctrl.resolveKeyMoment(m, pick.slot1, useBoost, pick.slot2, useBoost, pick.playChoiceId);
         mIdx += 1;
       }
       // AI pulls goalie late when trailing by 1–2 goals
@@ -3005,30 +3909,10 @@ export function runUnifiedAutoSimulation(
     for (const otSec of otTimes) {
       ctrl.simulateBackgroundTick(4, otSec, 30);
       const m = ctrl.createDynamicMomentAt(4, otSec);
-      const s1 = pickDefaultAiControlledUserSlot(
-        ctrl.homeTeam,
-        ctrl.awayTeam,
-        m,
-        1,
-        undefined,
-        ctrl.playerStamina,
-        ctrl.playerStamina
-      );
-      const s2 =
-        KEY_MOMENT_SCENARIOS[m.kind].cardCount === 2
-          ? pickDefaultAiControlledUserSlot(
-              ctrl.homeTeam,
-              ctrl.awayTeam,
-              m,
-              2,
-              s1.template.id,
-              ctrl.playerStamina,
-              ctrl.playerStamina
-            )
-          : undefined;
+      const pick = pickBestAiPlayForMoment(ctrl, m);
       const useBoost = boostLeft > 0;
       if (useBoost) boostLeft -= 1;
-      ctrl.resolveKeyMoment(m, s1, useBoost, s2, useBoost);
+      ctrl.resolveKeyMoment(m, pick.slot1, useBoost, pick.slot2, useBoost, pick.playChoiceId);
       if (ctrl.homeStats.goals !== ctrl.awayStats.goals) break;
     }
   }

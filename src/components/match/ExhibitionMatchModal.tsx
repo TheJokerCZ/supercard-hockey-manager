@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  BookOpen,
   Bot,
   ChevronDown,
   ChevronRight,
@@ -65,6 +66,7 @@ import { ClubCrest } from '../club/ClubCrest';
 import { HockeyCard } from '../card/HockeyCard';
 import { Match2DRinkCanvas } from './Match2DRinkCanvas';
 import { MatchCardClashOverlay } from './MatchCardClashOverlay';
+import { GameRulesModal } from '../rules/GameRulesModal';
 import { audio, useAudioPreferences } from '../../audio/audioEngine';
 
 interface ExhibitionMatchModalProps {
@@ -126,6 +128,7 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
 }) => {
   const { prefs: audioPrefs } = useAudioPreferences();
   const [audioMenuOpen, setAudioMenuOpen] = useState(false);
+  const [rulesOpen, setRulesOpen] = useState(false);
 
   const [selectedClubId, setSelectedClubId] = useState<string>(() => {
     const idx = Math.floor(Math.random() * CLUBS.length);
@@ -960,6 +963,18 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
             </div>
           </div>
           <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setAudioMenuOpen(false);
+                setRulesOpen(true);
+              }}
+              className="w-8 h-8 rounded-lg t-btn-ghost flex items-center justify-center t-text-sec hover:t-text"
+              aria-label="Pravidla zápasu a herního systému"
+              title="Pravidla zápasu a herního systému"
+            >
+              <BookOpen className="w-4 h-4" />
+            </button>
             <button
               type="button"
               onClick={() => setAudioMenuOpen((v) => !v)}
@@ -2663,6 +2678,12 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
           </div>
         )}
       </div>
+      {rulesOpen && (
+        <GameRulesModal
+          initialSection="MATCH"
+          onClose={() => setRulesOpen(false)}
+        />
+      )}
     </div>
   );
 };

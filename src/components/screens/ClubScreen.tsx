@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  BookOpen,
   RotateCcw,
   Volume2,
   Coins,
@@ -19,6 +20,7 @@ import { useDesignTheme } from '../../themes/ThemeContext';
 import { ALL_CREST_OPTIONS, ClubCrest } from '../club/ClubCrest';
 import { JERSEY_DESIGN_LIST, PlayerKitGraphic } from '../card/PlayerKitGraphic';
 import { CardDetailModal, InspectableCardItem } from '../card/CardDetailModal';
+import { GameRulesModal } from '../rules/GameRulesModal';
 import { CLUB_PALETTES } from './OnboardingScreen';
 import { GoalHornPicker } from '../audio/GoalHornPicker';
 import { AudioSettingsPanel } from '../audio/AudioSettingsPanel';
@@ -49,6 +51,7 @@ export const ClubScreen: React.FC<ClubScreenProps> = ({
   const [activeDivision, setActiveDivision] = useState<Division>('Atlantic');
   const { activeHornId } = useAudioPreferences();
   const [inspectIndex, setInspectIndex] = useState<number | null>(null);
+  const [rulesOpen, setRulesOpen] = useState(false);
 
   const divisionClubs = useMemo(() => {
     return CLUBS.filter((c) => c.division === activeDivision)
@@ -446,6 +449,29 @@ export const ClubScreen: React.FC<ClubScreenProps> = ({
         </div>
       ) : section === 'IDENTITY' ? (
         <>
+          <button
+            type="button"
+            onClick={() => setRulesOpen(true)}
+            className="w-full t-panel p-3.5 flex items-center justify-between gap-3 text-left hover:opacity-95 transition"
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="w-9 h-9 rounded-xl t-accent-pill flex items-center justify-center shrink-0">
+                <BookOpen className="w-4 h-4" />
+              </span>
+              <div className="min-w-0">
+                <p className="font-heading text-[13px] font-bold t-text leading-tight">
+                  Pravidla a herní systém
+                </p>
+                <p className="text-[10.5px] t-text-muted truncate mt-0.5">
+                  Atributy 24+18, chemie, zápasový engine, únavový model, odměny
+                </p>
+              </div>
+            </div>
+            <span className="text-[11px] font-semibold t-accent-text shrink-0">
+              Otevřít →
+            </span>
+          </button>
+
           <div className="t-panel p-3.5 space-y-2.5">
             <div className="flex items-center justify-between">
               <span className="inline-flex items-center gap-1.5 text-xs font-semibold t-text">
@@ -756,6 +782,8 @@ export const ClubScreen: React.FC<ClubScreenProps> = ({
           onClose={() => setInspectIndex(null)}
         />
       )}
+
+      {rulesOpen && <GameRulesModal onClose={() => setRulesOpen(false)} />}
     </div>
   );
 };

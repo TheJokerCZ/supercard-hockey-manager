@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BookOpen,
   Coins,
   Home,
   Layers,
@@ -14,6 +15,7 @@ import { useGameStore } from './store/useGameStore';
 import { ThemeProvider, useDesignTheme } from './themes/ThemeContext';
 import { ClubCrest } from './components/club/ClubCrest';
 import { DesignStudioModal } from './components/design/DesignStudioModal';
+import { GameRulesModal } from './components/rules/GameRulesModal';
 import { OnboardingScreen } from './components/screens/OnboardingScreen';
 import { HomeScreen } from './components/screens/HomeScreen';
 import { LineupScreen } from './components/screens/LineupScreen';
@@ -53,6 +55,7 @@ function AppInner() {
   } = useGameStore();
 
   const [tab, setTab] = useState<AppTab>('HOME');
+  const [rulesOpen, setRulesOpen] = useState(false);
   const mainRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
@@ -108,6 +111,18 @@ function AppInner() {
             </button>
 
             <div className="shrink-0 flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setRulesOpen(true);
+                }}
+                className="w-8 h-8 rounded-full t-panel-inset flex items-center justify-center t-text-sec hover:t-text hover:opacity-90 transition"
+                title="Pravidla a herní systém"
+                aria-label="Pravidla a herní systém"
+              >
+                <BookOpen className="w-3.5 h-3.5" />
+              </button>
+
               <button
                 type="button"
                 onClick={() => {
@@ -307,6 +322,7 @@ function AppInner() {
         ) : null}
 
         <DesignStudioModal sampleTemplate={power.starTemplate} />
+        {rulesOpen && <GameRulesModal onClose={() => setRulesOpen(false)} />}
       </div>
     </div>
   );

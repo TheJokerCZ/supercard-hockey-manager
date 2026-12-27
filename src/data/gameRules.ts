@@ -88,7 +88,7 @@ export const OVERVIEW_RULES: RuleEntry[] = [
       `${GAME_FACTS.clubCount} originálních klubů ve 4 divizích (Atlantic, Boreal, Continental, Pacific) a 2 konferencích (Eastern, Western).`,
       `${GAME_FACTS.playerCount} unikátních hráčských a brankářských karet napříč 5 sběratelskými sériemi.`,
       `${GAME_FACTS.jerseyPatternsCount} vzorů dresů, ${GAME_FACTS.clubCount} klubových znaků a ${GAME_FACTS.goalHornsCount} gólových sirén.`,
-      'Ukládání postupu probíhá automaticky do paměti prohlížeče (localStorage).',
+      'Ukládání postupu probíhá automaticky do zařízení i do cloudu (Firebase) — po propojení účtu (Google / e-mail) lze klub bezpečně přenést na jiné zařízení.',
     ],
   },
   {

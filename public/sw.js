@@ -1,4 +1,4 @@
-const CACHE_NAME = 'hockey-manager-v1';
+const CACHE_NAME = 'hockey-manager-v3';
 const IGNORED_HOSTS = [
   'firestore.googleapis.com',
   'identitytoolkit.googleapis.com',
@@ -21,6 +21,20 @@ self.addEventListener('activate', (event) => {
   );
 });
 
+self.addEventListener('message', (event) => {
+  if (event.data?.type === 'CLEAR_AND_UPDATE') {
+    event.waitUntil(
+      caches
+        .keys()
+        .then((keys) => Promise.all(keys.map((k) => caches.delete(k))))
+        .then(() => self.skipWaiting())
+        .then(() => {
+          event.ports?.[0]?.postMessage({ ok: true });
+        })
+    );
+  }
+});
+
 self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
@@ -34,6 +48,8 @@ self.addEventListener('fetch', (event) => {
 
   if (IGNORED_HOSTS.some((h) => url.hostname.includes(h))) return;
   if (url.origin !== self.location.origin) return;
+  if (url.pathname.startsWith('/__/')) return;
+  if (url.pathname.endsWith('/version.json')) return;
 
   if (req.mode === 'navigate') {
     event.respondWith(

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   CaptaincySetup,
   CrestArchetype,
@@ -10,6 +10,7 @@ import {
   MatchOutcomeType,
   MatchTacticsState,
   OwnedCardInstance,
+  PROFILE_SCHEMA_VERSION,
   PlayerCareerStats,
   PlayerTemplate,
   SavedMatchEvent,
@@ -31,14 +32,21 @@ import {
 } from '../data/events';
 import { resolveCrestArchetype } from '../components/club/ClubCrest';
 import { getEffectiveCardStats } from '../engine/cardMath';
+import {
+  PROFILE_STORAGE_KEY,
+  RecoverySnapshot,
+  appendLedgerEntry,
+  clearRecoverySnapshots,
+  loadRecoverySnapshots,
+  normalizeLedger,
+  saveRecoverySnapshot,
+} from '../services/safetyGuard';
 import type {
   MatchEventItem,
   MatchSimulationResult,
   PlayerMatchStatLine,
   TeamBoxScore,
 } from '../engine/matchEngine';
-
-const STORAGE_KEY = 'iceclash_profile_v1';
 
 function makeInstanceId(templateId: string): string {
   return `inst-${templateId}-${Math.random().toString(36).slice(2, 8)}-${Date.now().toString(36).slice(-4)}`;
@@ -516,6 +524,8 @@ function createStarterProfile(input: NewClubInput): UserClubProfile {
   const { specialTeams, captaincy } = buildAutoSpecialTeamsAndCaptaincy(collection, lines);
 
   return {
+    schemaVersion: PROFILE_SCHEMA_VERSION,
+    updatedAt: now,
     clubName: input.clubName.trim() || 'HC Polární Vlci',
     shortCode:
       input.shortCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 3) || 'PVL',
@@ -539,43 +549,82 @@ function createStarterProfile(input: NewClubInput): UserClubProfile {
     eventHistory: [],
     exhibitionHistory: [],
     testCup10: createEmptyTestCupProgress(),
+    economyLedger: appendLedgerEntry([], {
+      at: now,
+      kind: 'CLUB_CREATED',
+      deltaCoins: 600,
+      balanceAfter: 600,
+      cardsDelta: collection.length,
+      totalCardsAfter: collection.length,
+      label: 'Založení klubu a startovní balíček',
+    }),
+  };
+}
+
+export function normalizeProfile(raw: unknown): UserClubProfile | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const parsed = raw as Partial<UserClubProfile>;
+  if (!Array.isArray(parsed.collection) || !Array.isArray(parsed.lines) || parsed.lines.length !== 4) {
+    return null;
+  }
+
+  const collection = parsed.collection.map(normalizeInstance);
+  const lines = parsed.lines as [LineFormation, LineFormation, LineFormation, LineFormation];
+  const auto = buildAutoSpecialTeamsAndCaptaincy(collection, lines);
+
+  const legacyHistory = Array.isArray(parsed.matchHistory) ? parsed.matchHistory : [];
+  const exhibitionHistory = Array.isArray(parsed.exhibitionHistory)
+    ? parsed.exhibitionHistory.slice(0, 20)
+    : legacyHistory.slice(0, 20).map((m) => ({ ...m, category: m.category ?? 'EXHIBITION' }));
+  const eventHistory = Array.isArray(parsed.eventHistory) ? parsed.eventHistory.slice(0, 10) : [];
+
+  const updatedAt =
+    typeof parsed.updatedAt === 'number' && Number.isFinite(parsed.updatedAt) && parsed.updatedAt >= 0
+      ? Math.round(parsed.updatedAt)
+      : Date.now();
+
+  const ownerUid = typeof parsed.ownerUid === 'string' && parsed.ownerUid.trim() ? parsed.ownerUid.trim() : undefined;
+
+  return {
+    ...parsed,
+    schemaVersion: PROFILE_SCHEMA_VERSION,
+    updatedAt,
+    ...(ownerUid ? { ownerUid } : {}),
+    clubName: typeof parsed.clubName === 'string' && parsed.clubName.trim() ? parsed.clubName.trim().slice(0, 40) : 'HC Klub',
+    shortCode:
+      typeof parsed.shortCode === 'string' && parsed.shortCode.trim()
+        ? parsed.shortCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 3) || 'PIL'
+        : 'PIL',
+    primaryColor: typeof parsed.primaryColor === 'string' && parsed.primaryColor ? parsed.primaryColor : '#1D4ED8',
+    secondaryColor: typeof parsed.secondaryColor === 'string' && parsed.secondaryColor ? parsed.secondaryColor : '#E2E8F0',
+    goalHornId: typeof parsed.goalHornId === 'string' && parsed.goalHornId ? parsed.goalHornId : 'pil-kodiaks',
+    coins: Math.max(0, Math.round(Number(parsed.coins) || 0)),
+    wins: Math.max(0, Math.round(Number(parsed.wins) || 0)),
+    losses: Math.max(0, Math.round(Number(parsed.losses) || 0)),
+    packsOpened: Math.max(0, Math.round(Number(parsed.packsOpened) || 0)),
+    crest: resolveCrestArchetype(parsed.crest),
+    jerseyPattern: Math.min(32, Math.max(1, Number(parsed.jerseyPattern) || 1)),
+    collection,
+    lines,
+    starterGoalieId: parsed.starterGoalieId ?? null,
+    backupGoalieId: parsed.backupGoalieId ?? null,
+    specialTeams: parsed.specialTeams ?? auto.specialTeams,
+    captaincy: parsed.captaincy ?? auto.captaincy,
+    tactics: { ...DEFAULT_MATCH_TACTICS, ...(parsed.tactics ?? {}) },
+    matchHistory: legacyHistory.slice(0, 20),
+    eventHistory,
+    exhibitionHistory,
+    testCup10: normalizeTestCupProgress(parsed.testCup10),
+    economyLedger: normalizeLedger(parsed.economyLedger),
   };
 }
 
 function loadProfile(): UserClubProfile | null {
   if (typeof window === 'undefined') return null;
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(PROFILE_STORAGE_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as UserClubProfile;
-    if (!parsed || !Array.isArray(parsed.collection) || !Array.isArray(parsed.lines)) {
-      return null;
-    }
-
-    const collection = parsed.collection.map(normalizeInstance);
-    const lines = parsed.lines as [LineFormation, LineFormation, LineFormation, LineFormation];
-    const auto = buildAutoSpecialTeamsAndCaptaincy(collection, lines);
-
-    const legacyHistory = Array.isArray(parsed.matchHistory) ? parsed.matchHistory : [];
-    const exhibitionHistory = Array.isArray(parsed.exhibitionHistory)
-      ? parsed.exhibitionHistory.slice(0, 20)
-      : legacyHistory.slice(0, 20).map((m) => ({ ...m, category: m.category ?? 'EXHIBITION' }));
-    const eventHistory = Array.isArray(parsed.eventHistory) ? parsed.eventHistory.slice(0, 10) : [];
-
-    return {
-      ...parsed,
-      crest: resolveCrestArchetype(parsed.crest),
-      jerseyPattern: Math.min(32, Math.max(1, Number(parsed.jerseyPattern) || 1)),
-      collection,
-      lines,
-      specialTeams: parsed.specialTeams ?? auto.specialTeams,
-      captaincy: parsed.captaincy ?? auto.captaincy,
-      tactics: { ...DEFAULT_MATCH_TACTICS, ...(parsed.tactics ?? {}) },
-      matchHistory: legacyHistory.slice(0, 20),
-      eventHistory,
-      exhibitionHistory,
-      testCup10: normalizeTestCupProgress(parsed.testCup10),
-    };
+    return normalizeProfile(JSON.parse(raw));
   } catch {
     return null;
   }
@@ -587,16 +636,37 @@ export type SlotTarget =
 
 export function useGameStore() {
   const [profile, setProfile] = useState<UserClubProfile | null>(() => loadProfile());
+  const [storageWarning, setStorageWarning] = useState<string | null>(null);
+  const [snapshots, setSnapshots] = useState<RecoverySnapshot[]>(() => loadRecoverySnapshots());
+  const profileRef = useRef<UserClubProfile | null>(profile);
+  const lastAutoCheckpointRef = useRef(0);
+  profileRef.current = profile;
+
+  const captureSnapshot = useCallback((target: UserClubProfile | null, reason: string) => {
+    if (!target) return;
+    setSnapshots(saveRecoverySnapshot(target, reason));
+  }, []);
+
+  const maybeAutoCheckpoint = useCallback(() => {
+    const now = Date.now();
+    if (profileRef.current && now - lastAutoCheckpointRef.current > 5 * 60 * 1000) {
+      lastAutoCheckpointRef.current = now;
+      captureSnapshot(profileRef.current, 'Automatický bod obnovy');
+    }
+  }, [captureSnapshot]);
 
   useEffect(() => {
     try {
       if (profile) {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(profile));
+        localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(profile));
       } else {
-        localStorage.removeItem(STORAGE_KEY);
+        localStorage.removeItem(PROFILE_STORAGE_KEY);
       }
+      setStorageWarning(null);
     } catch {
-      // Ignore storage quota errors
+      setStorageWarning(
+        'Místní úložiště prohlížeče je plné nebo blokované — propoj účet v cloudu nebo stáhni zálohu (JSON).'
+      );
     }
   }, [profile]);
 
@@ -604,11 +674,15 @@ export function useGameStore() {
     setProfile(createStarterProfile(input));
   }, []);
 
-  const updateClubIdentity = useCallback((patch: Partial<NewClubInput>) => {
-    setProfile((prev) => {
+  const updateClubIdentity = useCallback(
+    (patch: Partial<NewClubInput>) => {
+      maybeAutoCheckpoint();
+      setProfile((prev) => {
       if (!prev) return prev;
       return {
         ...prev,
+        schemaVersion: PROFILE_SCHEMA_VERSION,
+        updatedAt: Date.now(),
         ...(patch.clubName !== undefined ? { clubName: patch.clubName } : {}),
         ...(patch.shortCode !== undefined
           ? {
@@ -624,10 +698,12 @@ export function useGameStore() {
         ...(patch.goalHornId !== undefined ? { goalHornId: patch.goalHornId } : {}),
       };
     });
-  }, []);
+  }, [maybeAutoCheckpoint]);
 
-  const assignCardToSlot = useCallback((target: SlotTarget, instanceId: string) => {
-    setProfile((prev) => {
+  const assignCardToSlot = useCallback(
+    (target: SlotTarget, instanceId: string) => {
+      maybeAutoCheckpoint();
+      setProfile((prev) => {
       if (!prev) return prev;
 
       const nextLines = prev.lines.map((line) => ({
@@ -655,24 +731,26 @@ export function useGameStore() {
 
       return {
         ...prev,
+        schemaVersion: PROFILE_SCHEMA_VERSION,
+        updatedAt: Date.now(),
         lines: nextLines,
         starterGoalieId: nextStarter,
         backupGoalieId: nextBackup,
       };
     });
-  }, []);
+  }, [maybeAutoCheckpoint]);
 
   const updateSpecialTeams = useCallback((specialTeams: SpecialTeamsSetup) => {
     setProfile((prev) => {
       if (!prev) return prev;
-      return { ...prev, specialTeams };
+      return { ...prev, schemaVersion: PROFILE_SCHEMA_VERSION, updatedAt: Date.now(), specialTeams };
     });
   }, []);
 
   const updateCaptaincy = useCallback((captaincy: CaptaincySetup) => {
     setProfile((prev) => {
       if (!prev) return prev;
-      return { ...prev, captaincy };
+      return { ...prev, schemaVersion: PROFILE_SCHEMA_VERSION, updatedAt: Date.now(), captaincy };
     });
   }, []);
 
@@ -681,6 +759,8 @@ export function useGameStore() {
       if (!prev) return prev;
       return {
         ...prev,
+        schemaVersion: PROFILE_SCHEMA_VERSION,
+        updatedAt: Date.now(),
         tactics: {
           ...DEFAULT_MATCH_TACTICS,
           ...(prev.tactics ?? {}),
@@ -696,6 +776,8 @@ export function useGameStore() {
       if (target.kind === 'GOALIE') {
         return {
           ...prev,
+          schemaVersion: PROFILE_SCHEMA_VERSION,
+          updatedAt: Date.now(),
           starterGoalieId: target.role === 'starter' ? null : prev.starterGoalieId,
           backupGoalieId: target.role === 'backup' ? null : prev.backupGoalieId,
         };
@@ -703,7 +785,7 @@ export function useGameStore() {
       const nextLines = prev.lines.map((line, idx) =>
         idx === target.lineNumber - 1 ? { ...line, [target.slot]: null } : line
       ) as [LineFormation, LineFormation, LineFormation, LineFormation];
-      return { ...prev, lines: nextLines };
+      return { ...prev, schemaVersion: PROFILE_SCHEMA_VERSION, updatedAt: Date.now(), lines: nextLines };
     });
   }, []);
 
@@ -719,6 +801,8 @@ export function useGameStore() {
       const { specialTeams, captaincy } = createEmptySpecialTeamsAndCaptaincy();
       return {
         ...prev,
+        schemaVersion: PROFILE_SCHEMA_VERSION,
+        updatedAt: Date.now(),
         lines,
         starterGoalieId: null,
         backupGoalieId: null,
@@ -729,6 +813,7 @@ export function useGameStore() {
   }, []);
 
   const autoOptimizeLineup = useCallback(() => {
+    maybeAutoCheckpoint();
     setProfile((prev) => {
       if (!prev) return prev;
       const scored = prev.collection
@@ -795,6 +880,8 @@ export function useGameStore() {
 
       return {
         ...prev,
+        schemaVersion: PROFILE_SCHEMA_VERSION,
+        updatedAt: Date.now(),
         lines,
         starterGoalieId: gs[0]?.inst.instanceId ?? null,
         backupGoalieId: gs[1]?.inst.instanceId ?? null,
@@ -802,38 +889,72 @@ export function useGameStore() {
         captaincy,
       };
     });
-  }, []);
+  }, [maybeAutoCheckpoint]);
 
-  const openPack = useCallback((templateIds: string[], cost: number): OwnedCardInstance[] => {
-    const now = Date.now();
-    const newInstances: OwnedCardInstance[] = templateIds.map((tid) => ({
-      instanceId: makeInstanceId(tid),
-      templateId: tid,
-      level: 1,
-      xp: 0,
-      isPro: false,
-      acquiredAt: now,
-      careerStats: createEmptyCareerStats(),
-      condition: { status: 'HEALTHY', gamesRemaining: 0 },
-    }));
+  const openPack = useCallback(
+    (templateIds: string[], cost: number, packName?: string): OwnedCardInstance[] => {
+      const current = profileRef.current;
+      if (current && current.coins >= cost) {
+        captureSnapshot(current, `Před balíčkem (${packName ?? 'Obchod'})`);
+      }
 
-    setProfile((prev) => {
-      if (!prev || prev.coins < cost) return prev;
-      return {
-        ...prev,
-        coins: prev.coins - cost,
-        packsOpened: prev.packsOpened + 1,
-        collection: [...newInstances, ...prev.collection],
-      };
-    });
+      const now = Date.now();
+      const newInstances: OwnedCardInstance[] = templateIds.map((tid) => ({
+        instanceId: makeInstanceId(tid),
+        templateId: tid,
+        level: 1,
+        xp: 0,
+        isPro: false,
+        acquiredAt: now,
+        careerStats: createEmptyCareerStats(),
+        condition: { status: 'HEALTHY', gamesRemaining: 0 },
+      }));
 
-    return newInstances;
-  }, []);
+      setProfile((prev) => {
+        if (!prev || prev.coins < cost) return prev;
+        const nextCoins = prev.coins - cost;
+        const nextCollection = [...newInstances, ...prev.collection];
+        return {
+          ...prev,
+          schemaVersion: PROFILE_SCHEMA_VERSION,
+          updatedAt: Date.now(),
+          coins: nextCoins,
+          packsOpened: prev.packsOpened + 1,
+          collection: nextCollection,
+          economyLedger: appendLedgerEntry(prev.economyLedger, {
+            kind: 'PACK_OPENED',
+            deltaCoins: -cost,
+            balanceAfter: nextCoins,
+            cardsDelta: newInstances.length,
+            totalCardsAfter: nextCollection.length,
+            label: `Balíček: ${packName ?? 'Karty'} (+${newInstances.length} karet)`,
+          }),
+        };
+      });
+
+      return newInstances;
+    },
+    [captureSnapshot]
+  );
 
   const addCoins = useCallback((amount: number) => {
     setProfile((prev) => {
       if (!prev) return prev;
-      return { ...prev, coins: Math.max(0, prev.coins + amount) };
+      const nextCoins = Math.max(0, prev.coins + amount);
+      return {
+        ...prev,
+        schemaVersion: PROFILE_SCHEMA_VERSION,
+        updatedAt: Date.now(),
+        coins: nextCoins,
+        economyLedger: appendLedgerEntry(prev.economyLedger, {
+          kind: 'DEV_GRANT',
+          deltaCoins: nextCoins - prev.coins,
+          balanceAfter: nextCoins,
+          cardsDelta: 0,
+          totalCardsAfter: prev.collection.length,
+          label: 'Testovací připsání mincí (Dev)',
+        }),
+      };
     });
   }, []);
 
@@ -842,20 +963,36 @@ export function useGameStore() {
       if (!prev) return prev;
       const cup = normalizeTestCupProgress(prev.testCup10);
       if (cup.starterBonusClaimed) return prev;
+      const bonus = TEST_CUP_10_CONFIG.starterBonusCoins;
+      const nextCoins = prev.coins + bonus;
       return {
         ...prev,
-        coins: prev.coins + TEST_CUP_10_CONFIG.starterBonusCoins,
+        schemaVersion: PROFILE_SCHEMA_VERSION,
+        updatedAt: Date.now(),
+        coins: nextCoins,
         testCup10: {
           ...cup,
           starterBonusClaimed: true,
           startedAt: cup.startedAt ?? Date.now(),
         },
+        economyLedger: appendLedgerEntry(prev.economyLedger, {
+          kind: 'STARTER_BONUS',
+          deltaCoins: bonus,
+          balanceAfter: nextCoins,
+          cardsDelta: 0,
+          totalCardsAfter: prev.collection.length,
+          label: 'Startovní bonus TEST CUP 10',
+        }),
       };
     });
   }, []);
 
-  const recordMatchResult = useCallback((payload: MatchCompletionPayload) => {
-    setProfile((prev) => {
+  const recordMatchResult = useCallback(
+    (payload: MatchCompletionPayload) => {
+      if (profileRef.current) {
+        captureSnapshot(profileRef.current, 'Před uložením výsledku zápasu');
+      }
+      setProfile((prev) => {
       if (!prev) return prev;
       const { won, result, category, eventId, roundNumber } = payload;
 
@@ -1054,26 +1191,161 @@ export function useGameStore() {
         nextExhibitionHistory = [historyEntry, ...nextExhibitionHistory].slice(0, 20);
       }
 
+      const totalCoinGain = effectiveCoinReward + starterBonusGrant;
+      const nextCoins = Math.max(0, prev.coins + totalCoinGain);
+      const matchLabel = `${
+        isTestCupEvent ? `TEST CUP K${roundNumber}` : 'Exhibice'
+      } vs. ${result.awayTeam.shortCode} (${result.homeStats.goals}:${result.awayStats.goals})${
+        starterBonusGrant > 0 ? ' + startovní bonus' : ''
+      }`;
+
       return {
         ...prev,
+        schemaVersion: PROFILE_SCHEMA_VERSION,
+        updatedAt: Date.now(),
         wins: prev.wins + (won ? 1 : 0),
         losses: prev.losses + (won ? 0 : 1),
-        coins: Math.max(0, prev.coins + effectiveCoinReward + starterBonusGrant),
+        coins: nextCoins,
         collection: nextCollection,
         matchHistory: [historyEntry, ...(prev.matchHistory ?? [])].slice(0, 20),
         eventHistory: nextEventHistory,
         exhibitionHistory: nextExhibitionHistory,
         testCup10: nextTestCup,
+        economyLedger: appendLedgerEntry(prev.economyLedger, {
+          kind: 'MATCH_REWARD',
+          deltaCoins: totalCoinGain,
+          balanceAfter: nextCoins,
+          cardsDelta: 0,
+          totalCardsAfter: nextCollection.length,
+          label: matchLabel,
+        }),
       };
+    });
+  }, [captureSnapshot]);
+
+  const replaceProfile = useCallback((next: UserClubProfile | null) => {
+    if (next === null) {
+      setProfile(null);
+      return;
+    }
+    const normalized = normalizeProfile(next);
+    if (normalized) {
+      setProfile(normalized);
+    }
+  }, []);
+
+  const stampOwnerUid = useCallback((uid: string) => {
+    setProfile((prev) => {
+      if (!prev || prev.ownerUid === uid) return prev;
+      return { ...prev, ownerUid: uid };
     });
   }, []);
 
+  const createManualSnapshot = useCallback(
+    (reason = 'Ruční záchranný bod'): boolean => {
+      if (!profileRef.current) return false;
+      captureSnapshot(profileRef.current, reason);
+      return true;
+    },
+    [captureSnapshot]
+  );
+
+  const restoreSnapshot = useCallback(
+    (snapshotId: string): UserClubProfile | null => {
+      const list = loadRecoverySnapshots();
+      const snap = list.find((s) => s.id === snapshotId);
+      if (!snap) return null;
+      const normalized = normalizeProfile(snap.profile);
+      if (!normalized) return null;
+
+      if (profileRef.current) {
+        captureSnapshot(profileRef.current, 'Před návratem k záchrannému bodu');
+      }
+
+      const restored: UserClubProfile = {
+        ...normalized,
+        schemaVersion: PROFILE_SCHEMA_VERSION,
+        updatedAt: Date.now(),
+        economyLedger: appendLedgerEntry(normalized.economyLedger, {
+          kind: 'SNAPSHOT_RESTORED',
+          deltaCoins: 0,
+          balanceAfter: normalized.coins,
+          cardsDelta: 0,
+          totalCardsAfter: normalized.collection.length,
+          label: `Návrat k bodu: ${snap.reason}`,
+        }),
+      };
+      setProfile(restored);
+      return restored;
+    },
+    [captureSnapshot]
+  );
+
+  const exportProfileJson = useCallback((): string | null => {
+    if (!profile) return null;
+    try {
+      return JSON.stringify(
+        {
+          ...profile,
+          schemaVersion: PROFILE_SCHEMA_VERSION,
+          exportedAt: new Date().toISOString(),
+        },
+        null,
+        2
+      );
+    } catch {
+      return null;
+    }
+  }, [profile]);
+
+  const importProfileJson = useCallback(
+    (jsonText: string): { ok: boolean; error?: string } => {
+      try {
+        const parsed = JSON.parse(jsonText) as unknown;
+        const normalized = normalizeProfile(parsed);
+        if (!normalized) {
+          return {
+            ok: false,
+            error: 'Soubor neobsahuje platný profil klubu (chybí sestava nebo kolekce karet).',
+          };
+        }
+        if (profileRef.current) {
+          captureSnapshot(profileRef.current, 'Před obnovou ze souboru JSON');
+        }
+        setProfile({
+          ...normalized,
+          schemaVersion: PROFILE_SCHEMA_VERSION,
+          updatedAt: Date.now(),
+          economyLedger: appendLedgerEntry(normalized.economyLedger, {
+            kind: 'JSON_IMPORT',
+            deltaCoins: 0,
+            balanceAfter: normalized.coins,
+            cardsDelta: 0,
+            totalCardsAfter: normalized.collection.length,
+            label: 'Obnoveno ze souboru JSON',
+          }),
+        });
+        return { ok: true };
+      } catch {
+        return {
+          ok: false,
+          error: 'Nepodařilo se přečíst JSON zálohu. Zkontroluj, že jde o platný soubor zálohy.',
+        };
+      }
+    },
+    [captureSnapshot]
+  );
+
   const resetClub = useCallback(() => {
+    clearRecoverySnapshots();
+    setSnapshots([]);
     setProfile(null);
   }, []);
 
   return {
     profile,
+    storageWarning,
+    snapshots,
     createClub,
     updateClubIdentity,
     assignCardToSlot,
@@ -1087,6 +1359,12 @@ export function useGameStore() {
     addCoins,
     claimTestCupStarterBonus,
     recordMatchResult,
+    replaceProfile,
+    stampOwnerUid,
+    createManualSnapshot,
+    restoreSnapshot,
+    exportProfileJson,
+    importProfileJson,
     resetClub,
   };
 }

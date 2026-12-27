@@ -1,11 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   BookOpen,
+  Cloud,
+  CloudOff,
   Coins,
   Download,
   Home,
   Layers,
   Library,
+  RefreshCw,
   Shield,
   ShoppingBag,
   Sparkles,
@@ -14,12 +18,18 @@ import { AppTab, RARITY_META } from './types/game';
 import { calculateTeamPowerAndTier } from './engine/cardMath';
 import { useGameStore } from './store/useGameStore';
 import { usePwaInstall } from './hooks/usePwaInstall';
+import { useAppUpdate } from './hooks/useAppUpdate';
+import { useCloudAccount } from './hooks/useCloudAccount';
 import { syncTestCupLeaderboard } from './services/leaderboardService';
 import { ThemeProvider, useDesignTheme } from './themes/ThemeContext';
 import { ClubCrest } from './components/club/ClubCrest';
 import { DesignStudioModal } from './components/design/DesignStudioModal';
 import { GameRulesModal } from './components/rules/GameRulesModal';
 import { InstallAppModal } from './components/pwa/InstallAppModal';
+import { UpdateBanner } from './components/pwa/UpdateBanner';
+import { AccountModal } from './components/account/AccountModal';
+import { CloudConflictModal } from './components/account/CloudConflictModal';
+import { SanityAlertModal } from './components/account/SanityAlertModal';
 import { OnboardingScreen } from './components/screens/OnboardingScreen';
 import { HomeScreen } from './components/screens/HomeScreen';
 import { LineupScreen } from './components/screens/LineupScreen';
@@ -43,6 +53,8 @@ function AppInner() {
   const { themeId, themeMeta, openStudio } = useDesignTheme();
   const {
     profile,
+    storageWarning,
+    snapshots,
     createClub,
     updateClubIdentity,
     assignCardToSlot,
@@ -56,13 +68,50 @@ function AppInner() {
     addCoins,
     claimTestCupStarterBonus,
     recordMatchResult,
+    replaceProfile,
+    stampOwnerUid,
+    createManualSnapshot,
+    restoreSnapshot,
+    exportProfileJson,
+    importProfileJson,
     resetClub,
   } = useGameStore();
 
   const pwaInstall = usePwaInstall();
+  const account = useCloudAccount({
+    profile,
+    replaceProfile,
+    stampOwnerUid,
+    resetClub,
+  });
+  const appUpdate = useAppUpdate({
+    beforeReload: async () => {
+      await account.syncNow();
+    },
+  });
   const [tab, setTab] = useState<AppTab>('HOME');
   const [rulesOpen, setRulesOpen] = useState(false);
+  const [accountModalOpen, setAccountModalOpen] = useState(false);
+  const [accountModalMode, setAccountModalMode] = useState<'LINK' | 'SIGNIN'>('LINK');
   const mainRef = useRef<HTMLElement>(null);
+
+  const openAccountModal = (mode: 'LINK' | 'SIGNIN' = 'LINK') => {
+    setAccountModalMode(mode);
+    setAccountModalOpen(true);
+  };
+
+  const handleRestoreSnapshot = (snapshotId: string) => {
+    account.allowIntentionalOverwrite();
+    restoreSnapshot(snapshotId);
+  };
+
+  const handleImportJson = (jsonText: string) => {
+    const res = importProfileJson(jsonText);
+    if (res.ok) {
+      account.allowIntentionalOverwrite();
+    }
+    return res;
+  };
 
   useEffect(() => {
     mainRef.current?.scrollTo({ top: 0 });
@@ -85,14 +134,62 @@ function AppInner() {
   if (!profile || !power) {
     return (
       <div data-theme={themeId} className="t-outer-bg min-h-dvh">
-        <OnboardingScreen onCreateClub={createClub} />
+        <UpdateBanner appUpdate={appUpdate} />
+        <OnboardingScreen
+          onCreateClub={createClub}
+          onOpenAccount={() => openAccountModal('SIGNIN')}
+          isCheckingCloud={!account.authReady}
+        />
         <DesignStudioModal />
+        {accountModalOpen && (
+          <AccountModal
+            account={account}
+            profile={null}
+            initialMode={accountModalMode}
+            onImportJson={handleImportJson}
+            onClose={() => setAccountModalOpen(false)}
+          />
+        )}
+        {account.pendingConflict && (
+          <CloudConflictModal
+            conflict={account.pendingConflict}
+            onResolve={account.resolveConflict}
+          />
+        )}
+        {account.sanityAlert && (
+          <SanityAlertModal
+            alert={account.sanityAlert}
+            onResolve={account.resolveSanityAlert}
+          />
+        )}
       </div>
     );
   }
 
   const tierMeta = RARITY_META[power.tier];
   const navMode = themeMeta.navPlacement;
+
+  const cloudBtnStyle =
+    account.syncStatus === 'ERROR'
+      ? 'text-rose-400'
+      : account.syncStatus === 'OFFLINE'
+      ? 'text-amber-300'
+      : account.syncStatus === 'SYNCING'
+      ? 'text-[#0a9cff]'
+      : account.isPermanentAccount
+      ? 'text-emerald-400'
+      : 'text-amber-300';
+
+  const cloudBtnTitle =
+    account.syncStatus === 'SYNCING'
+      ? 'Ukládám klub do cloudu…'
+      : account.syncStatus === 'ERROR'
+      ? 'Chyba cloudové synchronizace'
+      : account.syncStatus === 'OFFLINE'
+      ? 'Offline režim — klikni pro správu účtu'
+      : account.isPermanentAccount
+      ? 'Účet propojen a zálohován v cloudu'
+      : 'Hraješ jako host — klikni pro propojení účtu';
 
   return (
     <div
@@ -126,6 +223,22 @@ function AppInner() {
             </button>
 
             <div className="shrink-0 flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => openAccountModal('LINK')}
+                className={`w-8 h-8 rounded-full t-panel-inset flex items-center justify-center hover:opacity-90 transition ${cloudBtnStyle}`}
+                title={cloudBtnTitle}
+                aria-label={cloudBtnTitle}
+              >
+                {account.syncStatus === 'SYNCING' ? (
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                ) : account.syncStatus === 'OFFLINE' || account.syncStatus === 'ERROR' ? (
+                  <CloudOff className="w-3.5 h-3.5" />
+                ) : (
+                  <Cloud className="w-3.5 h-3.5" />
+                )}
+              </button>
+
               {!pwaInstall.isStandalone && (
                 <button
                   type="button"
@@ -210,6 +323,23 @@ function AppInner() {
           )}
         </header>
 
+        <UpdateBanner appUpdate={appUpdate} />
+
+        {/* Storage Quota Warning Strip */}
+        {storageWarning && (
+          <div className="shrink-0 px-3 py-1.5 bg-amber-500/15 border-b border-amber-500/35 flex items-center gap-2 text-[10.5px] text-amber-200">
+            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate flex-1">{storageWarning}</span>
+            <button
+              type="button"
+              onClick={() => openAccountModal('LINK')}
+              className="font-bold underline shrink-0"
+            >
+              Záloha
+            </button>
+          </div>
+        )}
+
         {/* Scrollable Screen Body */}
         <main
           ref={mainRef}
@@ -240,16 +370,24 @@ function AppInner() {
           )}
           {tab === 'CARDS' && <CardsScreen profile={profile} />}
           {tab === 'SHOP' && (
-            <ShopScreen profile={profile} onOpenPack={openPack} onAddCoins={addCoins} />
+            <ShopScreen
+              profile={profile}
+              isAdmin={account.isAdmin}
+              onOpenPack={openPack}
+              onAddCoins={addCoins}
+            />
           )}
           {tab === 'CLUB' && (
             <ClubScreen
               profile={profile}
               pwaInstall={pwaInstall}
+              appUpdate={appUpdate}
+              account={account}
+              onOpenAccount={() => openAccountModal('LINK')}
               onUpdateIdentity={updateClubIdentity}
               onAddCoins={addCoins}
               onResetClub={() => {
-                resetClub();
+                void account.resetClubWithCloud();
                 setTab('HOME');
               }}
             />
@@ -357,6 +495,31 @@ function AppInner() {
             isIos={pwaInstall.isIos}
             isStandalone={pwaInstall.isStandalone}
             onClose={pwaInstall.closeModal}
+          />
+        )}
+        {accountModalOpen && (
+          <AccountModal
+            account={account}
+            profile={profile}
+            initialMode={accountModalMode}
+            snapshots={snapshots}
+            onCreateSnapshot={() => createManualSnapshot()}
+            onRestoreSnapshot={handleRestoreSnapshot}
+            onExportJson={exportProfileJson}
+            onImportJson={handleImportJson}
+            onClose={() => setAccountModalOpen(false)}
+          />
+        )}
+        {account.pendingConflict && (
+          <CloudConflictModal
+            conflict={account.pendingConflict}
+            onResolve={account.resolveConflict}
+          />
+        )}
+        {account.sanityAlert && (
+          <SanityAlertModal
+            alert={account.sanityAlert}
+            onResolve={account.resolveSanityAlert}
           />
         )}
       </div>

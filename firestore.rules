@@ -33,6 +33,31 @@ rules_version = '2';
 //   - points: int (required, 0..30, must equal regWins*3 + otWins*2 + otLosses) - Total points
 //   - updatedAt: timestamp (required, must equal request.time / serverTimestamp()) - Last sync time
 //
+// Collection: users
+// Document ID: {uid} (Firebase Auth UID of the owning player)
+// Access Policy:
+//   - get: Authenticated owner only (request.auth.uid == uid)
+//   - list: Denied (prevents enumerating users)
+//   - create, update: Authenticated owner only (request.auth.uid == uid), strict top-level
+//                     schema & required profile fields validation
+//   - delete: Authenticated owner only (request.auth.uid == uid; supports "Reset klubu")
+//
+// Fields (ALL required, NO extraneous top-level fields allowed):
+//   - schemaVersion: int (required, 1..100) - Cloud save schema version
+//   - updatedAtMs: int (required, >= 0) - Client-side save timestamp in ms
+//   - updatedAt: timestamp (required, must equal request.time / serverTimestamp()) - Server sync time
+//   - clubName: string (required, length 1..40) - Player's club display name
+//   - shortCode: string (required, length 1..3) - 1-3 character club code
+//   - profile: map (required; full UserClubProfile object, additional profile keys allowed)
+//       Required keys inside profile:
+//         - clubName: string (required, length 1..40)
+//         - shortCode: string (required, length 1..3)
+//         - coins: int (required, >= 0)
+//         - wins: int (required, >= 0)
+//         - losses: int (required, >= 0)
+//         - collection: list (required, size <= 1000)
+//         - lines: list (required, size == 4)
+//
 // ===============================================================
 
 service cloud.firestore {
@@ -139,6 +164,54 @@ service cloud.firestore {
       return request.resource.data.gamesPlayed >= resource.data.gamesPlayed;
     }
 
+    function userSaveFields() {
+      return [
+        'schemaVersion',
+        'updatedAtMs',
+        'updatedAt',
+        'clubName',
+        'shortCode',
+        'profile'
+      ];
+    }
+
+    function userSaveProfileRequiredFields() {
+      return [
+        'clubName',
+        'shortCode',
+        'coins',
+        'wins',
+        'losses',
+        'collection',
+        'lines'
+      ];
+    }
+
+    // Validate required fields and basic types/bounds inside users/{uid}.profile
+    function isValidUserSaveProfile(profile) {
+      return profile is map &&
+        profile.keys().hasAll(userSaveProfileRequiredFields()) &&
+        isStringInRange(profile.clubName, 1, 40) &&
+        isStringInRange(profile.shortCode, 1, 3) &&
+        profile.coins is int && profile.coins >= 0 &&
+        profile.wins is int && profile.wins >= 0 &&
+        profile.losses is int && profile.losses >= 0 &&
+        profile.collection is list && profile.collection.size() <= 1000 &&
+        profile.lines is list && profile.lines.size() == 4;
+    }
+
+    // Strict top-level schema and required profile validator for private cloud saves
+    function isValidUserSaveDoc(data) {
+      return hasOnlyAllowedFields(userSaveFields()) &&
+        hasRequiredFields(userSaveFields()) &&
+        isIntInRange(data.schemaVersion, 1, 100) &&
+        data.updatedAtMs is int && data.updatedAtMs >= 0 &&
+        data.updatedAt is timestamp && data.updatedAt == request.time &&
+        isStringInRange(data.clubName, 1, 40) &&
+        isStringInRange(data.shortCode, 1, 3) &&
+        isValidUserSaveProfile(data.profile);
+    }
+
     // ===============================================================
     // Collection Rules
     // ===============================================================
@@ -155,6 +228,14 @@ service cloud.firestore {
         hasMonotonicGamesPlayed();
 
       allow delete: if false;
+    }
+
+    // Private owner-only cloud saves
+    match /users/{uid} {
+      allow get: if isOwner(uid);
+      allow list: if false;
+      allow create, update: if isOwner(uid) && isValidUserSaveDoc(request.resource.data);
+      allow delete: if isOwner(uid);
     }
 
     // Default deny for all other collections and paths

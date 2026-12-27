@@ -505,7 +505,32 @@ export interface LineFormation {
   rd?: string | null;
 }
 
+export const PROFILE_SCHEMA_VERSION = 2;
+
+export type EconomyLedgerKind =
+  | 'CLUB_CREATED'
+  | 'PACK_OPENED'
+  | 'MATCH_REWARD'
+  | 'STARTER_BONUS'
+  | 'DEV_GRANT'
+  | 'SNAPSHOT_RESTORED'
+  | 'JSON_IMPORT';
+
+export interface EconomyLedgerEntry {
+  id: string;
+  at: number;
+  kind: EconomyLedgerKind;
+  deltaCoins: number;
+  balanceAfter: number;
+  cardsDelta: number;
+  totalCardsAfter: number;
+  label: string;
+}
+
 export interface UserClubProfile {
+  schemaVersion?: number;
+  updatedAt?: number;
+  ownerUid?: string;
   clubName: string;
   shortCode: string;
   primaryColor: string;
@@ -528,6 +553,7 @@ export interface UserClubProfile {
   eventHistory?: MatchHistoryEntry[];
   exhibitionHistory?: MatchHistoryEntry[];
   testCup10?: TestCupProgress;
+  economyLedger?: EconomyLedgerEntry[];
 }
 
 export type AppTab = 'HOME' | 'LINEUP' | 'CARDS' | 'SHOP' | 'CLUB';

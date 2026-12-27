@@ -1,8 +1,15 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   BookOpen,
+  CheckCircle2,
+  Cloud,
+  CloudOff,
   Coins,
+  Loader2,
+  RefreshCw,
   RotateCcw,
+  ShieldCheck,
   Smartphone,
   Sparkles,
   Square,
@@ -30,10 +37,15 @@ import { AudioSettingsPanel } from '../audio/AudioSettingsPanel';
 import { audio, useAudioPreferences } from '../../audio/audioEngine';
 import { NewClubInput } from '../../store/useGameStore';
 import type { PwaInstallState } from '../../hooks/usePwaInstall';
+import type { CloudAccountState } from '../../hooks/useCloudAccount';
+import type { AppUpdateState } from '../../hooks/useAppUpdate';
 
 interface ClubScreenProps {
   profile: UserClubProfile;
   pwaInstall?: PwaInstallState;
+  appUpdate?: AppUpdateState;
+  account?: CloudAccountState;
+  onOpenAccount?: () => void;
   onUpdateIdentity: (patch: Partial<NewClubInput>) => void;
   onAddCoins: (amount: number) => void;
   onResetClub: () => void;
@@ -47,6 +59,9 @@ const DIVISIONS: Division[] = ['Atlantic', 'Boreal', 'Continental', 'Pacific'];
 export const ClubScreen: React.FC<ClubScreenProps> = ({
   profile,
   pwaInstall,
+  appUpdate,
+  account,
+  onOpenAccount,
   onUpdateIdentity,
   onAddCoins,
   onResetClub,
@@ -509,6 +524,68 @@ export const ClubScreen: React.FC<ClubScreenProps> = ({
         </div>
       ) : section === 'IDENTITY' ? (
         <>
+          {account && onOpenAccount && (
+            <button
+              type="button"
+              onClick={onOpenAccount}
+              className="w-full t-panel p-3.5 flex items-center justify-between gap-3 text-left hover:opacity-95 transition"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span
+                  className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border ${
+                    account.syncStatus === 'ERROR'
+                      ? 'bg-rose-500/15 border-rose-500/35 text-rose-400'
+                      : account.syncStatus === 'OFFLINE'
+                      ? 'bg-amber-500/15 border-amber-500/35 text-amber-300'
+                      : account.isPermanentAccount
+                      ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-400'
+                      : 'bg-[#0a9cff]/15 border-[#0a9cff]/35 text-[#0a9cff]'
+                  }`}
+                >
+                  {account.syncStatus === 'ERROR' ? (
+                    <AlertTriangle className="w-4 h-4" />
+                  ) : account.syncStatus === 'OFFLINE' ? (
+                    <CloudOff className="w-4 h-4" />
+                  ) : account.isPermanentAccount ? (
+                    <ShieldCheck className="w-4 h-4" />
+                  ) : (
+                    <Cloud className="w-4 h-4" />
+                  )}
+                </span>
+                <div className="min-w-0">
+                  <p className="font-heading text-[13px] font-bold t-text leading-tight truncate">
+                    {account.isPermanentAccount
+                      ? `Účet propojen${account.user?.email ? ` · ${account.user.email}` : ''}`
+                      : 'Host — propoj účet pro zálohu'}
+                  </p>
+                  <p className="text-[10.5px] t-text-muted truncate mt-0.5">
+                    {account.syncStatus === 'SYNCING'
+                      ? 'Ukládám postup do cloudu…'
+                      : account.syncStatus === 'ERROR'
+                      ? account.syncError ?? 'Chyba synchronizace'
+                      : account.syncStatus === 'OFFLINE'
+                      ? 'Offline — změny se odešlou po připojení'
+                      : account.isPermanentAccount
+                      ? account.lastSyncedAt
+                        ? `Zálohováno ${new Date(account.lastSyncedAt).toLocaleTimeString('cs-CZ', {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}`
+                        : 'Automatická cloudová synchronizace'
+                      : 'Data jsou vázána na tento prohlížeč — propoj Google nebo e-mail'}
+                  </p>
+                </div>
+              </div>
+              <span
+                className={`text-[11px] font-semibold shrink-0 ${
+                  account.isPermanentAccount ? 'text-emerald-400' : 'text-[#0a9cff]'
+                }`}
+              >
+                {account.isPermanentAccount ? 'Spravovat →' : 'Propojit →'}
+              </span>
+            </button>
+          )}
+
           {pwaInstall && (
             <button
               type="button"
@@ -534,6 +611,76 @@ export const ClubScreen: React.FC<ClubScreenProps> = ({
               </div>
               <span className="text-[11px] font-semibold text-[#0a9cff] shrink-0">
                 {pwaInstall.isStandalone ? 'OK' : 'Instalovat →'}
+              </span>
+            </button>
+          )}
+
+          {appUpdate && (
+            <button
+              type="button"
+              disabled={appUpdate.isUpdating || appUpdate.checking}
+              onClick={() => {
+                if (appUpdate.updateAvailable) {
+                  void appUpdate.applyUpdate();
+                } else {
+                  void appUpdate.checkNow(true);
+                }
+              }}
+              className={`w-full t-panel p-3.5 flex items-center justify-between gap-3 text-left hover:opacity-95 transition disabled:opacity-75 ${
+                appUpdate.updateAvailable ? 'ring-1 ring-[#0a9cff]/55' : ''
+              }`}
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span
+                  className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border ${
+                    appUpdate.updateAvailable
+                      ? 'bg-[#0a9cff]/20 border-[#0a9cff]/45 text-[#38bdf8]'
+                      : 'bg-emerald-500/15 border-emerald-500/35 text-emerald-400'
+                  }`}
+                >
+                  {appUpdate.isUpdating || appUpdate.checking ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : appUpdate.updateAvailable ? (
+                    <RefreshCw className="w-4 h-4" />
+                  ) : (
+                    <CheckCircle2 className="w-4 h-4" />
+                  )}
+                </span>
+                <div className="min-w-0">
+                  <p className="font-heading text-[13px] font-bold t-text leading-tight truncate">
+                    {appUpdate.isUpdating
+                      ? 'Aktualizuji aplikaci…'
+                      : appUpdate.updateAvailable
+                      ? 'Dostupná nová verze hry'
+                      : 'Aktualizace aplikace'}
+                  </p>
+                  <p className="text-[10.5px] t-text-muted truncate mt-0.5 font-mono-num">
+                    {appUpdate.updateAvailable
+                      ? 'Klepni pro aktualizaci (progres zůstane uložený)'
+                      : appUpdate.checking
+                      ? 'Kontroluji novou verzi…'
+                      : appUpdate.lastCheckResult === 'OFFLINE'
+                      ? `v${appUpdate.currentVersion} · ${appUpdate.currentBuildId.slice(0, 8)} · offline`
+                      : appUpdate.lastCheckResult === 'DEV'
+                      ? `v${appUpdate.currentVersion} · vývojový režim`
+                      : appUpdate.lastCheckResult === 'UP_TO_DATE'
+                      ? `v${appUpdate.currentVersion} · ${appUpdate.currentBuildId.slice(0, 8)} · aktuální`
+                      : `Verze v${appUpdate.currentVersion} · build ${appUpdate.currentBuildId.slice(0, 8)}`}
+                  </p>
+                </div>
+              </div>
+              <span
+                className={`text-[11px] font-semibold shrink-0 ${
+                  appUpdate.updateAvailable ? 'text-[#38bdf8]' : 't-accent-text'
+                }`}
+              >
+                {appUpdate.isUpdating
+                  ? '…'
+                  : appUpdate.updateAvailable
+                  ? 'Aktualizovat →'
+                  : appUpdate.checking
+                  ? '…'
+                  : 'Zkontrolovat →'}
               </span>
             </button>
           )}
@@ -733,19 +880,24 @@ export const ClubScreen: React.FC<ClubScreenProps> = ({
 
           <AudioSettingsPanel />
 
-          <div className="grid grid-cols-2 gap-2">
+          <div className={account?.isAdmin ? 'grid grid-cols-2 gap-2' : 'grid grid-cols-1'}>
+            {account?.isAdmin && (
+              <button
+                onClick={() => {
+                  audio.playCoinReward();
+                  onAddCoins(500);
+                }}
+                className="t-badge-warn rounded-lg flex items-center justify-center gap-1.5 py-2 text-xs font-semibold"
+              >
+                <Coins className="w-3.5 h-3.5" /> +500 (Dev)
+              </button>
+            )}
             <button
               onClick={() => {
-                audio.playCoinReward();
-                onAddCoins(500);
-              }}
-              className="t-badge-warn rounded-lg flex items-center justify-center gap-1.5 py-2 text-xs font-semibold"
-            >
-              <Coins className="w-3.5 h-3.5" /> +500 (Dev)
-            </button>
-            <button
-              onClick={() => {
-                if (window.confirm('Opravdu chceš resetovat klub a začít znovu?')) {
+                const msg = account?.user
+                  ? 'Opravdu chceš resetovat klub i jeho cloudovou zálohu a začít znovu?'
+                  : 'Opravdu chceš resetovat klub a začít znovu?';
+                if (window.confirm(msg)) {
                   onResetClub();
                 }
               }}

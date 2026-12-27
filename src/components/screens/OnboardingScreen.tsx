@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Star } from 'lucide-react';
+import { Loader2, LogIn, Star } from 'lucide-react';
 import { CrestArchetype } from '../../types/game';
 import { ALL_CREST_OPTIONS, ClubCrest } from '../club/ClubCrest';
 import { JERSEY_DESIGN_LIST, PlayerKitGraphic } from '../card/PlayerKitGraphic';
@@ -23,9 +23,15 @@ export const CLUB_PALETTES: Array<{ id: string; label: string; primary: string; 
 
 interface OnboardingScreenProps {
   onCreateClub: (input: NewClubInput) => void;
+  onOpenAccount?: () => void;
+  isCheckingCloud?: boolean;
 }
 
-export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({ onCreateClub }) => {
+export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
+  onCreateClub,
+  onOpenAccount,
+  isCheckingCloud = false,
+}) => {
   const [clubName, setClubName] = useState('HC Polární Vlci');
   const [shortCode, setShortCode] = useState('PVL');
   const [palette, setPalette] = useState(CLUB_PALETTES[0]);
@@ -46,6 +52,18 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({ onCreateClub
       goalHornId,
     });
   };
+
+  if (isCheckingCloud) {
+    return (
+      <div className="min-h-dvh w-full flex flex-col items-center justify-center p-4">
+        <div className="t-modal w-full max-w-[340px] p-6 text-center space-y-3">
+          <Loader2 className="w-7 h-7 animate-spin text-[#0a9cff] mx-auto" />
+          <h2 className="font-heading text-base font-bold t-text">Načítám klub z cloudu…</h2>
+          <p className="text-xs t-text-muted">Kontroluji přihlášený účet a uložený postup.</p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-dvh w-full flex flex-col items-center justify-center p-0 sm:p-4">
@@ -235,13 +253,23 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({ onCreateClub
           </div>
         </div>
 
-        <div className="t-nav p-4 pb-safe">
+        <div className="t-nav p-4 pb-safe space-y-2">
           <button type="submit" className="w-full nhl-cta-pill py-3.5 text-sm">
             Založit klub a otevřít startovní balíček
           </button>
-          <p className="mt-1.5 text-center text-[10.5px] t-text-muted">
+          <p className="text-center text-[10.5px] t-text-muted">
             20 startovních karet (12 F · 6 D · 2 G) a 600 mincí
           </p>
+          {onOpenAccount && (
+            <button
+              type="button"
+              onClick={onOpenAccount}
+              className="w-full pt-1 flex items-center justify-center gap-1.5 text-[11.5px] font-semibold t-accent-text hover:underline"
+            >
+              <LogIn className="w-3.5 h-3.5" />
+              Už máš účet? Přihlásit se a obnovit klub
+            </button>
+          )}
         </div>
       </form>
     </div>

@@ -14,7 +14,8 @@ import { audio, useAudioPreferences } from '../../audio/audioEngine';
 
 interface ShopScreenProps {
   profile: UserClubProfile;
-  onOpenPack: (templateIds: string[], cost: number) => OwnedCardInstance[];
+  isAdmin?: boolean;
+  onOpenPack: (templateIds: string[], cost: number, packName?: string) => OwnedCardInstance[];
   onAddCoins: (amount: number) => void;
 }
 
@@ -149,6 +150,7 @@ function drawFromPack(pack: PackDef): PlayerTemplate[] {
 
 export const ShopScreen: React.FC<ShopScreenProps> = ({
   profile,
+  isAdmin = false,
   onOpenPack,
   onAddCoins,
 }) => {
@@ -168,7 +170,7 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
     }
     audio.playFoilTear();
     const templates = drawFromPack(pack);
-    const created = onOpenPack(templates.map((t) => t.id), pack.cost);
+    const created = onOpenPack(templates.map((t) => t.id), pack.cost, pack.name);
     const items = created
       .map((inst) => {
         const tpl = getPlayerById(inst.templateId);
@@ -245,15 +247,17 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
           >
             {packAudioOn ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
           </button>
-          <button
-            onClick={() => {
-              audio.playCoinReward();
-              onAddCoins(500);
-            }}
-            className="rounded-lg t-badge-warn px-2.5 py-1 text-[10.5px] font-semibold font-mono-num"
-          >
-            +500 (Dev)
-          </button>
+          {isAdmin && (
+            <button
+              onClick={() => {
+                audio.playCoinReward();
+                onAddCoins(500);
+              }}
+              className="rounded-lg t-badge-warn px-2.5 py-1 text-[10.5px] font-semibold font-mono-num"
+            >
+              +500 (Dev)
+            </button>
+          )}
         </div>
       </div>
 

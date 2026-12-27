@@ -391,13 +391,13 @@ export const REWARDS_RULES: RuleEntry[] = [
   {
     title: 'Odměny v mincích po zápase',
     badge: 'MINCE',
-    description: 'Po skončení zápasu se automaticky připíše odměna podle výsledku, obtížnosti a délky:',
-    formula: 'Odměna = Výsledek + Bonus PIL + Bonus délky + (Tvé góly × 5)',
+    description: 'Mince se získávají v turnaji TEST CUP 10. Exhibiční zápasy slouží jen k tréninku a testování sestavy (bez odměny mincí, ale stále dávají XP a statistiky):',
+    formula: 'TEST CUP 10: Výhra +60 · PP/SN +50 · Remíza/PPP +40 · Prohra +20',
     bullets: [
-      'Výsledek: Výhra +135 mincí · Prohra +50 mincí.',
-      'Obtížnost „Plná síla PIL“ (pouze při výhře): +45 mincí navíc.',
-      'Délka zápasu: Rychlý (+0) · Standardní (+15) · Plný přenos (+35).',
-      'Každý vstřelený gól tvého týmu: +5 mincí.',
+      'Startovní bonus do turnaje TEST CUP 10: +250 mincí.',
+      'Výhra v základní hrací době (3 b.): +60 mincí · Výhra v PP/SN (2 b.): +50 mincí.',
+      'Prohra v PP/SN (1 b.): +40 mincí · Prohra v základní hrací době (0 b.): +20 mincí.',
+      'Exhibiční test: 0 mincí (pouze XP pro karty a záznam do testovací historie).',
     ],
   },
   {

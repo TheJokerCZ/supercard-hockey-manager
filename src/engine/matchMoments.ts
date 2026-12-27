@@ -758,6 +758,11 @@ export interface ScheduledKeyMoment {
   strengthBadge: StrengthBadge;
   isClutch: boolean;
   faceoffSide: 'LEFT' | 'RIGHT';
+  playSide: 'LEFT' | 'RIGHT';
+  homeSkatersCount: number;
+  awaySkatersCount: number;
+  unavailableHomeIds: string[];
+  unavailableAwayIds: string[];
 }
 
 export interface CardOptionEvaluation {
@@ -972,38 +977,261 @@ export function computePairComboSynergy(
   return { bonus: capped, label: tags.length > 0 ? tags.join(' · ') : null };
 }
 
+const GOALIE_STAT_KEYS = new Set<string>([
+  'lap',
+  'vyr',
+  'bet',
+  'uhl',
+  'pres',
+  'hlo',
+  'tlu',
+  'sme',
+  'dru',
+  'clo',
+  'rte',
+  'tlk',
+  'uni',
+  'hpk',
+  'zak',
+  'hul',
+  'gclu',
+  'odl',
+]);
+
+export function getActiveSkatersOnIce(
+  team: MatchTeamSetup,
+  lineNumber: 1 | 2 | 3 | 4,
+  opts: {
+    period: 1 | 2 | 3 | 4;
+    isPowerPlay: boolean;
+    isShortHanded: boolean;
+    skatersCount: number;
+    isGoaliePulled: boolean;
+    unavailableIds?: Set<string>;
+  }
+): MatchRosterSlot[] {
+  const unavailable = opts.unavailableIds ?? new Set<string>();
+  const line = team.lines[lineNumber - 1] ?? team.lines[0];
+  const baseLine = [line.lw, line.c, line.rw, line.ld, line.rd];
+  const targetCount = Math.max(3, Math.min(6, opts.skatersCount));
+
+  let initialUnit: MatchRosterSlot[];
+  if (opts.period === 4 && !opts.isPowerPlay && team.otUnits[0]?.length >= 3) {
+    const otPicked = team.otUnits[(lineNumber - 1) % 2]?.length >= 3
+      ? team.otUnits[(lineNumber - 1) % 2]
+      : team.otUnits[0];
+    initialUnit = otPicked.slice(0, targetCount);
+  } else if (opts.isPowerPlay && team.ppUnits[0]?.length >= 4) {
+    const ppPicked =
+      lineNumber === 1
+        ? team.ppUnits[0]
+        : team.ppUnits[1]?.length >= 4
+        ? team.ppUnits[1]
+        : team.ppUnits[0];
+    initialUnit = ppPicked.slice(0, Math.min(5, targetCount));
+  } else if (opts.isShortHanded && team.pkUnits[0]?.length >= 3) {
+    const pkPicked =
+      team.pkUnits[lineNumber % 2]?.length >= 3
+        ? team.pkUnits[lineNumber % 2]
+        : team.pkUnits[0];
+    initialUnit = pkPicked.slice(0, Math.max(3, Math.min(4, targetCount)));
+  } else {
+    initialUnit = baseLine;
+  }
+
+  const seen = new Set<string>();
+  const result: MatchRosterSlot[] = [];
+  for (const s of initialUnit) {
+    if (!s || seen.has(s.template.id) || unavailable.has(s.template.id)) continue;
+    seen.add(s.template.id);
+    result.push(s);
+  }
+
+  if (opts.isGoaliePulled || result.length < targetCount) {
+    const missingDef =
+      !opts.isGoaliePulled &&
+      result.filter((s) => s.template.position === 'D').length <
+        (targetCount >= 5 ? 2 : 1);
+    const poolMap = new Map<string, MatchRosterSlot>();
+    for (const l of team.lines) {
+      for (const sk of [l.lw, l.c, l.rw, l.ld, l.rd]) {
+        if (!seen.has(sk.template.id) && !unavailable.has(sk.template.id) && !poolMap.has(sk.template.id)) {
+          poolMap.set(sk.template.id, sk);
+        }
+      }
+    }
+    const candidates = [...poolMap.values()].sort((a, b) => {
+      if (opts.isGoaliePulled) {
+        const af = a.template.position === 'F' ? 1 : 0;
+        const bf = b.template.position === 'F' ? 1 : 0;
+        if (af !== bf) return bf - af;
+      } else if (missingDef) {
+        const ad = a.template.position === 'D' ? 1 : 0;
+        const bd = b.template.position === 'D' ? 1 : 0;
+        if (ad !== bd) return bd - ad;
+      }
+      return b.ovr - a.ovr;
+    });
+    for (const c of candidates) {
+      if (result.length >= targetCount) break;
+      seen.add(c.template.id);
+      result.push(c);
+    }
+  }
+
+  if (result.length === 0) return baseLine;
+  return result;
+}
+
+function getRawRoleFilteredSlots(
+  onIce: MatchRosterSlot[],
+  moment: ScheduledKeyMoment,
+  leg: 1 | 2
+): { filtered: MatchRosterSlot[]; fallbackPos: 'F' | 'D' | null } {
+  const side = moment.playSide ?? moment.faceoffSide;
+  let allowedSlots: SlotCode[] = ['LW', 'C', 'RW', 'LD', 'RD'];
+  let fallbackPos: 'F' | 'D' | null = null;
+  let allowAllForwards = false;
+  let allowAllDef = false;
+
+  switch (moment.kind) {
+    case 'ONE_TIMER':
+      allowedSlots = side === 'RIGHT' ? ['RW', 'RD', 'C'] : ['LW', 'LD', 'C'];
+      break;
+    case 'COMBO_PASS_ONETIMER':
+      allowedSlots =
+        leg === 1
+          ? side === 'RIGHT'
+            ? ['LW', 'LD', 'C']
+            : ['RW', 'RD', 'C']
+          : side === 'RIGHT'
+          ? ['RW', 'RD', 'C']
+          : ['LW', 'LD', 'C'];
+      break;
+    case 'WRIST_SLOT':
+    case 'CREASE_REBOUND':
+    case 'BREAKAWAY':
+    case 'PENALTY_SHOT_LIVE':
+      allowedSlots = ['C', 'LW', 'RW'];
+      fallbackPos = 'F';
+      break;
+    case 'POINT_DEFLECTION':
+      allowedSlots = ['LD', 'RD', 'C'];
+      break;
+    case 'COMBO_POINT_TIP':
+      if (leg === 1) {
+        allowedSlots = ['LD', 'RD'];
+        fallbackPos = 'D';
+        allowAllDef = true;
+      } else {
+        allowedSlots = ['C', 'LW', 'RW'];
+        fallbackPos = 'F';
+      }
+      break;
+    case 'COMBO_2ON1_RUSH':
+      allowedSlots =
+        leg === 1
+          ? side === 'RIGHT'
+            ? ['LW', 'C']
+            : ['RW', 'C']
+          : side === 'RIGHT'
+          ? ['RW', 'C']
+          : ['LW', 'C'];
+      fallbackPos = 'F';
+      break;
+    case 'FACEOFF_PLAY':
+      allowedSlots = side === 'RIGHT' ? ['C', 'RW', 'RD'] : ['C', 'LW', 'LD'];
+      break;
+    case 'SHOT_BLOCK':
+      allowedSlots = side === 'RIGHT' ? ['RD', 'C', 'RW'] : ['LD', 'C', 'LW'];
+      break;
+    case 'BOARD_HIT':
+      allowedSlots = side === 'RIGHT' ? ['RD', 'RW', 'C'] : ['LD', 'LW', 'C'];
+      break;
+    case 'POKE_DEFENSE':
+    case 'COMBO_DEFEND_2ON1':
+      allowedSlots = ['LD', 'RD', 'C'];
+      fallbackPos = 'D';
+      break;
+    case 'COMBO_PK_CREASE_CRISIS':
+      allowedSlots = ['LD', 'RD'];
+      fallbackPos = 'D';
+      break;
+    case 'COMBO_6V5_SIEGE':
+      if (leg === 1) {
+        allowedSlots = ['C', 'LD', 'RD'];
+      } else {
+        allowedSlots = ['LW', 'RW', 'C'];
+        fallbackPos = 'F';
+        allowAllForwards = true;
+      }
+      break;
+    default:
+      break;
+  }
+
+  let filtered = onIce.filter(
+    (s) =>
+      allowedSlots.includes(s.assignedSlot) ||
+      (allowAllForwards && s.template.position === 'F') ||
+      (allowAllDef && s.template.position === 'D')
+  );
+  if (filtered.length === 0 && fallbackPos) {
+    filtered = onIce.filter((s) => s.template.position === fallbackPos);
+  }
+  if (filtered.length === 0) {
+    filtered = onIce;
+  }
+  return { filtered, fallbackPos };
+}
+
 export function getEligibleUserSlotsForMoment(
   userTeam: MatchTeamSetup,
   moment: ScheduledKeyMoment,
   leg: 1 | 2 = 1
 ): MatchRosterSlot[] {
-  const line = userTeam.lines[moment.userLineNumber - 1] ?? userTeam.lines[0];
-  const baseSkaters = [line.lw, line.c, line.rw, line.ld, line.rd];
-
   if (moment.kind === 'GOALIE_PK_STAND') {
-    return [userTeam.goalie, line.ld, line.rd, line.c];
+    return [userTeam.goalie];
   }
   if (
     leg === 2 &&
     (moment.kind === 'COMBO_DEFEND_2ON1' || moment.kind === 'COMBO_PK_CREASE_CRISIS')
   ) {
-    return [userTeam.goalie, line.ld, line.rd];
+    return [userTeam.goalie];
   }
-  if (
-    moment.isPowerPlay &&
-    userTeam.ppUnits[0].length >= 5 &&
-    (moment.userLineNumber === 1 || moment.userLineNumber === 2)
-  ) {
-    return userTeam.ppUnits[moment.userLineNumber - 1];
+
+  const onIce = getActiveSkatersOnIce(userTeam, moment.userLineNumber, {
+    period: moment.period,
+    isPowerPlay: moment.isPowerPlay,
+    isShortHanded: moment.isShortHanded,
+    skatersCount:
+      moment.homeSkatersCount ??
+      (moment.period === 4
+        ? 3
+        : moment.isShortHanded
+        ? 4
+        : userTeam.isGoaliePulled
+        ? 6
+        : 5),
+    isGoaliePulled: userTeam.isGoaliePulled,
+    unavailableIds: new Set(moment.unavailableHomeIds ?? []),
+  });
+
+  const { filtered } = getRawRoleFilteredSlots(onIce, moment, leg);
+  const isSkaterCombo =
+    moment.kind === 'COMBO_PASS_ONETIMER' ||
+    moment.kind === 'COMBO_POINT_TIP' ||
+    moment.kind === 'COMBO_2ON1_RUSH' ||
+    moment.kind === 'COMBO_6V5_SIEGE';
+
+  if (isSkaterCombo && leg === 2 && filtered.length === 1) {
+    const leg1Pool = getRawRoleFilteredSlots(onIce, moment, 1).filtered;
+    if (leg1Pool.length === 1 && leg1Pool[0].template.id === filtered[0].template.id) {
+      return onIce;
+    }
   }
-  if (
-    moment.isShortHanded &&
-    userTeam.pkUnits[0].length >= 4 &&
-    leg === 1
-  ) {
-    return userTeam.pkUnits[moment.userLineNumber % 2];
-  }
-  return baseSkaters;
+
+  return filtered;
 }
 
 function pickOpponentActorForLeg(
@@ -1013,31 +1241,73 @@ function pickOpponentActorForLeg(
   leg: 1 | 2
 ): MatchRosterSlot {
   const meta = KEY_MOMENT_SCENARIOS[moment.kind];
+  const oppOnIce = getActiveSkatersOnIce(aiTeam, moment.aiLineNumber, {
+    period: moment.period,
+    isPowerPlay: moment.isShortHanded,
+    isShortHanded: moment.isPowerPlay,
+    skatersCount:
+      moment.awaySkatersCount ??
+      (moment.period === 4 ? 3 : aiTeam.isGoaliePulled ? 6 : 5),
+    isGoaliePulled: aiTeam.isGoaliePulled,
+    unavailableIds: new Set(moment.unavailableAwayIds ?? []),
+  });
+  const pool = oppOnIce.length > 0 ? oppOnIce : [aiLine.lw, aiLine.c, aiLine.rw, aiLine.ld, aiLine.rd];
+
   if (meta.context === 'USER_ATTACK') {
-    if (moment.kind === 'COMBO_PASS_ONETIMER' && leg === 1) return aiLine.ld;
-    if (moment.kind === 'COMBO_POINT_TIP' && leg === 1) return aiLine.rd;
-    if (moment.kind === 'COMBO_2ON1_RUSH' && leg === 1) return aiLine.ld;
-    if (moment.kind === 'COMBO_6V5_SIEGE' && leg === 1) return aiLine.rd;
+    if (aiTeam.isGoaliePulled) {
+      const defPool = pool.filter((s) => s.template.position === 'D');
+      const search = defPool.length > 0 ? defPool : pool;
+      return search.reduce((best, curr) => {
+        const bS = getEffectiveSkaterSubAttributes(best.template, best.instance);
+        const cS = getEffectiveSkaterSubAttributes(curr.template, curr.instance);
+        const bVal = moment.kind === 'BREAKAWAY' ? bS.ryc + bS.poz : bS.blk + bS.poz;
+        const cVal = moment.kind === 'BREAKAWAY' ? cS.ryc + cS.poz : cS.blk + cS.poz;
+        return cVal > bVal ? curr : best;
+      }, search[0]);
+    }
+    if (moment.kind === 'COMBO_PASS_ONETIMER' && leg === 1) {
+      return pool.find((s) => s.assignedSlot === 'LD') ?? pool.find((s) => s.template.position === 'D') ?? pool[0];
+    }
+    if (moment.kind === 'COMBO_POINT_TIP' && leg === 1) {
+      return pool.find((s) => s.assignedSlot === 'RD') ?? pool.find((s) => s.template.position === 'D') ?? pool[0];
+    }
+    if (moment.kind === 'COMBO_2ON1_RUSH' && leg === 1) {
+      return pool.find((s) => s.assignedSlot === 'LD') ?? pool.find((s) => s.template.position === 'D') ?? pool[0];
+    }
+    if (moment.kind === 'COMBO_6V5_SIEGE' && leg === 1) {
+      return pool.find((s) => s.assignedSlot === 'RD') ?? pool.find((s) => s.template.position === 'D') ?? pool[0];
+    }
     return aiTeam.goalie;
   }
+
   if (moment.kind === 'BOARD_HIT') {
-    return aiLine.ld.ovr >= aiLine.rd.ovr ? aiLine.ld : aiLine.rd;
+    const side = moment.playSide ?? moment.faceoffSide;
+    const fwds = pool.filter((s) => s.template.position === 'F');
+    const search = fwds.length > 0 ? fwds : pool;
+    const targetWing: SlotCode = side === 'RIGHT' ? 'RW' : 'LW';
+    const wingMatch = search.find((s) => s.assignedSlot === targetWing);
+    if (wingMatch) return wingMatch;
+    return search.reduce((best, curr) => {
+      const bS = getEffectiveSkaterSubAttributes(best.template, best.instance);
+      const cS = getEffectiveSkaterSubAttributes(curr.template, curr.instance);
+      return cS.rov + cS.roz > bS.rov + bS.roz ? curr : best;
+    }, search[0]);
   }
-  const skaters = [aiLine.lw, aiLine.c, aiLine.rw, aiLine.ld, aiLine.rd];
+
   if (leg === 1 && meta.cardCount === 2) {
-    return skaters.reduce((best, curr) => {
+    return pool.reduce((best, curr) => {
       const bS = getEffectiveSkaterSubAttributes(best.template, best.instance);
       const cS = getEffectiveSkaterSubAttributes(curr.template, curr.instance);
       return cS.pas + cS.ryc > bS.pas + bS.ryc ? curr : best;
-    }, skaters[0]);
+    }, pool[0]);
   }
-  return skaters.reduce((best, curr) => {
+  return pool.reduce((best, curr) => {
     const bS = getEffectiveSkaterSubAttributes(best.template, best.instance);
     const cS = getEffectiveSkaterSubAttributes(curr.template, curr.instance);
     const bVal = moment.kind === 'POKE_DEFENSE' ? bS.kli + bS.zry : bS.nap + bS.zap;
     const cVal = moment.kind === 'POKE_DEFENSE' ? cS.kli + cS.zry : cS.nap + cS.zap;
     return cVal > bVal ? curr : best;
-  }, skaters[0]);
+  }, pool[0]);
 }
 
 function getDuelCalibration(
@@ -1129,8 +1399,14 @@ export function getOpponentScoutingForMoment(
   }> = [];
 
   for (const ch of choices) {
-    const oKeys = leg === 2 && ch.opp2SubKeys ? ch.opp2SubKeys : ch.oppSubKeys;
-    const oCodes = leg === 2 && ch.opp2StatCodes ? ch.opp2StatCodes : ch.oppStatCodes;
+    const rawOKeys = leg === 2 && ch.opp2SubKeys ? ch.opp2SubKeys : ch.oppSubKeys;
+    const rawOCodes = leg === 2 && ch.opp2StatCodes ? ch.opp2StatCodes : ch.oppStatCodes;
+    const needsSkaterFallback =
+      oppSlot.template.position !== 'G' && rawOKeys.some((k) => GOALIE_STAT_KEYS.has(k));
+    const oKeys: Array<SkaterSubStatKey | GoalieSubStatKey> = needsSkaterFallback
+      ? ['blk', 'poz']
+      : rawOKeys;
+    const oCodes: [string, string] = needsSkaterFallback ? ['BLK', 'POZ'] : rawOCodes;
     oKeys.forEach((k, idx) => {
       if (seen.has(k)) return;
       seen.add(k);
@@ -1205,9 +1481,15 @@ export function evaluateKeyMomentCardOption(
   const oppEnergy = awayStaminaMap?.[`AWAY:${oppSlot.template.id}`] ?? aLine.energy;
 
   const statCodes = leg === 2 && choice.slot2StatCodes ? choice.slot2StatCodes : choice.userStatCodes;
-  const oppCodes = leg === 2 && choice.opp2StatCodes ? choice.opp2StatCodes : choice.oppStatCodes;
+  const rawOppCodes = leg === 2 && choice.opp2StatCodes ? choice.opp2StatCodes : choice.oppStatCodes;
   const uKeys = leg === 2 && choice.user2SubKeys ? choice.user2SubKeys : choice.userSubKeys;
-  const oKeys = leg === 2 && choice.opp2SubKeys ? choice.opp2SubKeys : choice.oppSubKeys;
+  const rawOKeys = leg === 2 && choice.opp2SubKeys ? choice.opp2SubKeys : choice.oppSubKeys;
+  const oppNeedsSkaterFallback =
+    oppSlot.template.position !== 'G' && rawOKeys.some((k) => GOALIE_STAT_KEYS.has(k));
+  const oppCodes: [string, string] = oppNeedsSkaterFallback ? ['BLK', 'POZ'] : rawOppCodes;
+  const oKeys: Array<SkaterSubStatKey | GoalieSubStatKey> = oppNeedsSkaterFallback
+    ? ['blk', 'poz']
+    : rawOKeys;
 
   let s1Val = userSlot.ovr;
   let s2Val = userSlot.ovr;
@@ -2113,6 +2395,24 @@ export class LiveMatchController {
     return out.sort((a, b) => a - b);
   }
 
+  public getUnavailablePlayerIds(side: 'HOME' | 'AWAY'): Set<string> {
+    const out = new Set<string>();
+    for (const p of this.activePenalties) {
+      if (p.side === side && p.remainingSec > 0) {
+        out.add(p.player.template.id);
+      }
+    }
+    for (const st of Object.values(this.playerStats)) {
+      if (
+        st.teamSide === side &&
+        (st.injuryOccurred?.status === 'INJURED' || st.injuryOccurred?.status === 'SUSPENDED')
+      ) {
+        out.add(st.playerId);
+      }
+    }
+    return out;
+  }
+
   public createDynamicMomentAt(
     period: 1 | 2 | 3 | 4,
     clockSec: number,
@@ -2171,8 +2471,12 @@ export class LiveMatchController {
       kind = forceKind;
     } else if (this.homeTeam.isGoaliePulled) {
       kind = 'COMBO_6V5_SIEGE';
-    } else if (this.awayTeam.isGoaliePulled && Math.random() < 0.55) {
-      kind = 'COMBO_6V5_SIEGE';
+    } else if (this.awayTeam.isGoaliePulled) {
+      if (Math.random() < 0.55) {
+        kind = Math.random() < 0.55 ? 'BREAKAWAY' : 'WRIST_SLOT';
+      } else {
+        kind = Math.random() < 0.5 ? 'GOALIE_PK_STAND' : 'SHOT_BLOCK';
+      }
     } else {
       // Tactical risk influences Attack vs Defense share!
       let attackProb = 0.55 + this.momentum * 0.0018;
@@ -2220,7 +2524,7 @@ export class LiveMatchController {
       }
     }
 
-    const meta = KEY_MOMENT_SCENARIOS[kind];
+    const playSide: 'LEFT' | 'RIGHT' = Math.random() < 0.5 ? 'RIGHT' : 'LEFT';
     return {
       id: `km-p${period}-${Math.round(clockSec)}-${this.eventCounter}`,
       period,
@@ -2230,12 +2534,17 @@ export class LiveMatchController {
       userLineNumber,
       aiLineNumber,
       kind,
-      isPowerPlay: meta.context === 'USER_ATTACK' && counts.homeHasPP,
-      isShortHanded: meta.context === 'USER_ATTACK' && counts.awayHasPP,
+      isPowerPlay: counts.homeHasPP,
+      isShortHanded: counts.awayHasPP,
       isEmptyNetRisk: this.homeTeam.isGoaliePulled || this.awayTeam.isGoaliePulled,
       strengthBadge: counts.strengthForHome,
       isClutch,
-      faceoffSide: Math.random() < 0.5 ? 'RIGHT' : 'LEFT',
+      faceoffSide: playSide,
+      playSide,
+      homeSkatersCount: counts.homeSkaters,
+      awaySkatersCount: counts.awaySkaters,
+      unavailableHomeIds: [...this.getUnavailablePlayerIds('HOME')],
+      unavailableAwayIds: [...this.getUnavailablePlayerIds('AWAY')],
     };
   }
 
@@ -2358,7 +2667,8 @@ export class LiveMatchController {
       side: 'HOME' | 'AWAY'
     ): { onIce: MatchRosterSlot[]; avgSta: number; isPK: boolean } => {
       const sit = getSituationForSide(side);
-      const onIce = sit.isPP
+      const unavailable = this.getUnavailablePlayerIds(side);
+      const rawOnIce = sit.isPP
         ? pickSpecialTeamUnit(team.ppUnits, side, Math.min(5, sit.mySk))
         : sit.isPK
         ? pickSpecialTeamUnit(team.pkUnits, side, sit.is3v5 ? 3 : 4)
@@ -2366,7 +2676,24 @@ export class LiveMatchController {
         ? pickSpecialTeamUnit(team.otUnits, side, 3)
         : [evenLine.lw, evenLine.c, evenLine.rw, evenLine.ld, evenLine.rd];
 
-      const onIceIds = new Set(onIce.map((sk) => sk.template.id));
+      const onIceIds = new Set<string>();
+      const onIce: MatchRosterSlot[] = [];
+      for (const sk of rawOnIce) {
+        if (!sk || onIceIds.has(sk.template.id) || unavailable.has(sk.template.id)) continue;
+        onIceIds.add(sk.template.id);
+        onIce.push(sk);
+      }
+      const targetIceCount = Math.max(3, Math.min(6, sit.mySk));
+      if (onIce.length < targetIceCount) {
+        const replacements = collectRosterSkaters(team)
+          .filter((sk) => !onIceIds.has(sk.template.id) && !unavailable.has(sk.template.id))
+          .sort((a, b) => b.ovr - a.ovr);
+        for (const r of replacements) {
+          if (onIce.length >= targetIceCount) break;
+          onIceIds.add(r.template.id);
+          onIce.push(r);
+        }
+      }
       const situationMult = sit.is3v5
         ? 2.15
         : sit.isPK
@@ -2485,11 +2812,23 @@ export class LiveMatchController {
     }
 
     // 4. Faceoff (real VHA + SÍL + individual Stamina!)
-    const hC = getEffectiveSkaterSubAttributes(hLine.c.template, hLine.c.instance, {
-      energy: this.getPlayerStamina('HOME', hLine.c),
+    const pickFaceoffCenter = (ice: MatchRosterSlot[], fallback: MatchRosterSlot): MatchRosterSlot => {
+      if (ice.length === 0) return fallback;
+      const center = ice.find((s) => s.assignedSlot === 'C');
+      if (center) return center;
+      return ice.reduce((best, cur) => {
+        const bV = getEffectiveSkaterSubAttributes(best.template, best.instance).vha;
+        const cV = getEffectiveSkaterSubAttributes(cur.template, cur.instance).vha;
+        return cV > bV ? cur : best;
+      }, ice[0]);
+    };
+    const hCenter = pickFaceoffCenter(hIceState.onIce, hLine.c);
+    const aCenter = pickFaceoffCenter(aIceState.onIce, aLine.c);
+    const hC = getEffectiveSkaterSubAttributes(hCenter.template, hCenter.instance, {
+      energy: this.getPlayerStamina('HOME', hCenter),
     });
-    const aC = getEffectiveSkaterSubAttributes(aLine.c.template, aLine.c.instance, {
-      energy: this.getPlayerStamina('AWAY', aLine.c),
+    const aC = getEffectiveSkaterSubAttributes(aCenter.template, aCenter.instance, {
+      energy: this.getPlayerStamina('AWAY', aCenter),
     });
     const fo = resolveLogisticDuel(
       0.85 * hC.vha + 0.15 * hC.sil + 1.5,
@@ -2500,17 +2839,17 @@ export class LiveMatchController {
     );
     this.homeStats.faceoffsTotal += 1;
     this.awayStats.faceoffsTotal += 1;
-    this.ensureStatLine(hLine.c, 'HOME').faceoffsTaken += 1;
-    this.ensureStatLine(aLine.c, 'AWAY').faceoffsTaken += 1;
+    this.ensureStatLine(hCenter, 'HOME').faceoffsTaken += 1;
+    this.ensureStatLine(aCenter, 'AWAY').faceoffsTaken += 1;
     if (fo.success) {
       this.homeStats.faceoffsWon += 1;
       this.homeStats.periodFaceoffsWon[pIdx] += 1;
-      this.ensureStatLine(hLine.c, 'HOME').faceoffsWon += 1;
+      this.ensureStatLine(hCenter, 'HOME').faceoffsWon += 1;
       this.shiftMomentum(2);
     } else {
       this.awayStats.faceoffsWon += 1;
       this.awayStats.periodFaceoffsWon[pIdx] += 1;
-      this.ensureStatLine(aLine.c, 'AWAY').faceoffsWon += 1;
+      this.ensureStatLine(aCenter, 'AWAY').faceoffsWon += 1;
       this.shiftMomentum(-2);
     }
 
@@ -2829,9 +3168,13 @@ export class LiveMatchController {
     if (attSide === 'HOME') this.homeStats.timeInAttackSec += Math.round(elapsedDeltaSec * 0.65);
     else this.awayStats.timeInAttackSec += Math.round(elapsedDeltaSec * 0.65);
 
-    const shooters = [attLine.lw, attLine.c, attLine.rw, attLine.ld, attLine.rd];
+    const attIce = attSide === 'HOME' ? hIceState.onIce : aIceState.onIce;
+    const defIce = defSide === 'HOME' ? hIceState.onIce : aIceState.onIce;
+    const shooters = attIce.length > 0 ? attIce : [attLine.lw, attLine.c, attLine.rw, attLine.ld, attLine.rd];
     const shooter = shooters[Math.floor(Math.random() * shooters.length)];
-    const defender = [defLine.ld, defLine.rd, defLine.c][Math.floor(Math.random() * 3)];
+    const defCands = defIce.filter((s) => s.template.position === 'D' || s.assignedSlot === 'C');
+    const defendersPool = defCands.length > 0 ? defCands : defIce.length > 0 ? defIce : [defLine.ld, defLine.rd, defLine.c];
+    const defender = defendersPool[Math.floor(Math.random() * defendersPool.length)];
 
     // Tactical shooting cadence boosts shot attempts
     const shotBoost =
@@ -3081,8 +3424,22 @@ export class LiveMatchController {
     const aLine = this.awayTeam.lines[moment.aiLineNumber - 1] ?? this.awayTeam.lines[0];
     const pIdx = moment.period <= 3 ? moment.period - 1 : 3;
 
-    const uSkatersOnIce = [uLine.lw, uLine.c, uLine.rw, uLine.ld, uLine.rd];
-    const aSkatersOnIce = [aLine.lw, aLine.c, aLine.rw, aLine.ld, aLine.rd];
+    const uSkatersOnIce = getActiveSkatersOnIce(this.homeTeam, moment.userLineNumber, {
+      period: moment.period,
+      isPowerPlay: moment.isPowerPlay,
+      isShortHanded: moment.isShortHanded,
+      skatersCount: moment.homeSkatersCount ?? (moment.period === 4 ? 3 : 5),
+      isGoaliePulled: this.homeTeam.isGoaliePulled,
+      unavailableIds: new Set(moment.unavailableHomeIds ?? []),
+    });
+    const aSkatersOnIce = getActiveSkatersOnIce(this.awayTeam, moment.aiLineNumber, {
+      period: moment.period,
+      isPowerPlay: moment.isShortHanded,
+      isShortHanded: moment.isPowerPlay,
+      skatersCount: moment.awaySkatersCount ?? (moment.period === 4 ? 3 : 5),
+      isGoaliePulled: this.awayTeam.isGoaliePulled,
+      unavailableIds: new Set(moment.unavailableAwayIds ?? []),
+    });
 
     const availMap1 = this.getMomentCandidateAvailabilities(moment, 1);
     const availMap2 = isDual ? this.getMomentCandidateAvailabilities(moment, 2) : undefined;
@@ -3356,6 +3713,25 @@ export class LiveMatchController {
           detail,
           duelBadge,
         });
+      } else if (this.awayTeam.isGoaliePulled) {
+        this.awayStats.blockedShots += 1;
+        this.awayStats.periodBlocks[pIdx] += 1;
+        this.ensureStatLine(evalResult.opponentSlot, 'AWAY').blocks += 1;
+        headline = `Zblokováno před prázdnou! ${evalResult.opponentSlot.template.fullName} zastavil střelu ${scorerSlot.template.lastName}!`;
+        detail = `Obránce soupeře obětavě zabránil gólu do prázdné branky (${choice.label}).`;
+        this.shiftMomentum(-3);
+        this.pushEvent({
+          period: moment.period,
+          timeStr: moment.timeStr,
+          cumTimeStr: moment.cumTimeStr,
+          teamSide: 'AWAY',
+          kind: 'BLOCK',
+          importance: 'IMPORTANT',
+          isComboMoment: isDual,
+          headline,
+          detail,
+          duelBadge,
+        });
       } else {
         this.ensureStatLine(this.awayTeam.goalie, 'AWAY').saves += 1;
         if (moment.kind === 'CREASE_REBOUND') {
@@ -3424,7 +3800,29 @@ export class LiveMatchController {
     } else {
       // USER_DEFENSE / USER_GOALIE — stopping an opponent scoring chance!
       if (userWonDuel) {
-        if (choice.id === 'CRAFT' && moment.kind !== 'GOALIE_PK_STAND') {
+        if (isDual && secondarySlot?.template.position === 'G') {
+          this.awayStats.shots += 1;
+          this.awayStats.periodShots[pIdx] += 1;
+          this.ensureStatLine(evalResult.opponentSlot, 'AWAY').shots += 1;
+          const gSt = this.ensureStatLine(this.homeTeam.goalie, 'HOME');
+          gSt.shotsAgainst += 1;
+          gSt.saves += 1;
+          gSt.reboundSaves += 1;
+          if (choice.id === 'CRAFT') {
+            this.homeStats.blockedShots += 1;
+            this.homeStats.periodBlocks[pIdx] += 1;
+            this.ensureStatLine(primarySlot, 'HOME').blocks += 1;
+            headline = `Ubráněno (Kombo)! ${primarySlot.template.lastName} (blok) & ${this.homeTeam.goalie.template.lastName}!`;
+          } else if (choice.id === 'POWER') {
+            this.homeStats.hits += 1;
+            this.homeStats.periodHits[pIdx] += 1;
+            this.ensureStatLine(primarySlot, 'HOME').hits += 1;
+            headline = `Ubráněno (Kombo)! ${primarySlot.template.lastName} (hit) & ${this.homeTeam.goalie.template.lastName}!`;
+          } else {
+            headline = `Ubráněno (Kombo)! ${primarySlot.template.lastName} & ${this.homeTeam.goalie.template.lastName}!`;
+          }
+          detail = `Soupeř (${evalResult.opponentSlot.template.lastName}) neprolomil naši defenzivu (${choice.label}).`;
+        } else if (choice.id === 'CRAFT' && moment.kind !== 'GOALIE_PK_STAND') {
           this.homeStats.blockedShots += 1;
           this.homeStats.periodBlocks[pIdx] += 1;
           this.ensureStatLine(primarySlot, 'HOME').blocks += 1;
@@ -3456,7 +3854,9 @@ export class LiveMatchController {
           cumTimeStr: moment.cumTimeStr,
           teamSide: 'HOME',
           kind:
-            choice.id === 'POWER' && moment.kind !== 'GOALIE_PK_STAND'
+            isDual && secondarySlot?.template.position === 'G'
+              ? 'REBOUND_SAVE'
+              : choice.id === 'POWER' && moment.kind !== 'GOALIE_PK_STAND'
               ? 'HIT'
               : choice.id === 'CRAFT' && moment.kind !== 'GOALIE_PK_STAND'
               ? 'BLOCK'

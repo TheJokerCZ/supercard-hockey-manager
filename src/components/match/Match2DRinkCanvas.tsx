@@ -22,6 +22,11 @@ export interface Match2DRinkCanvasProps {
   defGoaliePulled?: boolean;
   hitPost?: boolean;
   faceoffSide?: 'LEFT' | 'RIGHT';
+  playSide?: 'LEFT' | 'RIGHT';
+  attSkaterCount?: number;
+  defSkaterCount?: number;
+  userOnIce?: MatchRosterSlot[];
+  aiOnIce?: MatchRosterSlot[];
   /** In PLAYBACK mode: did the user win the duel? */
   userWonDuel?: boolean;
   /** In PLAYBACK mode: who scored a goal on this play (if any)? */
@@ -115,16 +120,36 @@ const easeOutCubic = (t: number) => 1 - Math.pow(1 - Math.max(0, Math.min(1, t))
  * Sestaví 5 unikátních hráčů v poli z formace tak, aby `primaryActor` byl vždy na indexu 0 (hlavní aktér),
  * a zbývající 4 spoluhráči obsadili podpůrné role bez duplicit!
  */
-function orderFiveSkaters(line: MatchLineUnit, primaryActor?: MatchRosterSlot): MatchRosterSlot[] {
-  const base = [line.lw, line.c, line.rw, line.ld, line.rd];
-  if (!primaryActor || primaryActor.template.position === 'G') {
-    return base;
+function orderFiveSkaters(
+  line: MatchLineUnit,
+  primaryActor?: MatchRosterSlot,
+  secondaryActor?: MatchRosterSlot,
+  onIceOverride?: MatchRosterSlot[]
+): MatchRosterSlot[] {
+  const source =
+    onIceOverride && onIceOverride.length > 0
+      ? onIceOverride
+      : [line.lw, line.c, line.rw, line.ld, line.rd];
+  const seen = new Set<string>();
+  const base: MatchRosterSlot[] = [];
+  for (const s of source) {
+    if (!s || seen.has(s.template.id)) continue;
+    seen.add(s.template.id);
+    base.push(s);
   }
-  const idx = base.findIndex((s) => s.template.id === primaryActor.template.id);
-  if (idx <= 0) return base;
-  const copy = [...base];
-  const [picked] = copy.splice(idx, 1);
-  return [picked, ...copy];
+
+  const ordered: MatchRosterSlot[] = [];
+  const pushIfNew = (slot?: MatchRosterSlot) => {
+    if (!slot || slot.template.position === 'G') return;
+    if (ordered.some((s) => s.template.id === slot.template.id)) return;
+    ordered.push(slot);
+  };
+  pushIfNew(primaryActor);
+  pushIfNew(secondaryActor);
+  for (const s of base) {
+    pushIfNew(s);
+  }
+  return ordered;
 }
 
 export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
@@ -142,6 +167,11 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
   defGoaliePulled = false,
   hitPost = false,
   faceoffSide = 'RIGHT',
+  playSide,
+  attSkaterCount,
+  defSkaterCount,
+  userOnIce,
+  aiOnIce,
   userWonDuel = true,
   goalScoredBy = null,
   userGoalHornId = 'auto',
@@ -189,31 +219,52 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
     const attKit = userAttacksTop ? homeKit : awayKit;
     const defKit = userAttacksTop ? awayKit : homeKit;
 
+    const isAttackSkaterCombo =
+      userAttacksTop &&
+      Boolean(secondaryUserSlot) &&
+      secondaryUserSlot?.template.position !== 'G' &&
+      (playKind === 'COMBO_PASS_ONETIMER' ||
+        playKind === 'COMBO_POINT_TIP' ||
+        playKind === 'COMBO_2ON1_RUSH' ||
+        playKind === 'COMBO_6V5_SIEGE');
+
     const attOrdered = userAttacksTop
-      ? orderFiveSkaters(userLine, activeUserSlot)
-      : orderFiveSkaters(aiLine, activeOpponentSlot);
+      ? isAttackSkaterCombo
+        ? orderFiveSkaters(userLine, secondaryUserSlot, activeUserSlot, userOnIce)
+        : orderFiveSkaters(userLine, activeUserSlot, secondaryUserSlot, userOnIce)
+      : orderFiveSkaters(aiLine, activeOpponentSlot, undefined, aiOnIce);
 
     const defOrdered = userAttacksTop
-      ? orderFiveSkaters(aiLine, activeOpponentSlot)
-      : orderFiveSkaters(userLine, activeUserSlot);
+      ? orderFiveSkaters(aiLine, activeOpponentSlot, undefined, aiOnIce)
+      : orderFiveSkaters(userLine, activeUserSlot, secondaryUserSlot, userOnIce);
 
     const topNetGoalie = userAttacksTop ? aiTeam.goalie : userTeam.goalie;
 
-    // Number of skaters on ice: 6 on 6v5 siege, 4 on PK, 5 on Even Strength, 1 on shootout/penalty shot!
+    // Number of skaters on ice: respect live skater counts when provided (OT 3v3, 3v5, 4v4, 6v5)
     const isOneOnZero = playKind === 'SHOOTOUT_ATTEMPT' || playKind === 'PENALTY_SHOT_LIVE';
     const defCountOnIce = isOneOnZero
       ? 0
-      : isPowerPlay || playKind === 'GOALIE_PK_STAND' || playKind === 'COMBO_PK_CREASE_CRISIS'
-      ? 4
-      : 5;
+      : Math.max(
+          3,
+          Math.min(
+            defOrdered.length,
+            defSkaterCount ??
+              (isPowerPlay || playKind === 'GOALIE_PK_STAND' || playKind === 'COMBO_PK_CREASE_CRISIS'
+                ? 4
+                : 5)
+          )
+        );
 
-    const attCountOnIce = isOneOnZero ? 1 : playKind === 'COMBO_6V5_SIEGE' ? 6 : 5;
-    if (attCountOnIce === 6) {
+    const desiredAttCount = isOneOnZero
+      ? 1
+      : attSkaterCount ?? (playKind === 'COMBO_6V5_SIEGE' ? 6 : 5);
+    if (desiredAttCount >= 6 && attOrdered.length < 6) {
       const extraCand = userTeam.lines[1]?.lw ?? userLine.rw;
-      if (!attOrdered.some((s) => s.template.id === extraCand.template.id)) {
+      if (extraCand && !attOrdered.some((s) => s.template.id === extraCand.template.id)) {
         attOrdered.push(extraCand);
       }
     }
+    const attCountOnIce = Math.max(1, Math.min(attOrdered.length, desiredAttCount));
 
     const startTime = performance.now();
     const TOTAL_DURATION_MS = 4800;
@@ -590,6 +641,10 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
       const { pad, rw, rh, cx, goalY, foY } = drawRink(w, h, lampAlpha);
       const X = (nx: number) => pad + nx * rw;
       const Y = (ny: number) => pad + ny * rh;
+      const side = playSide ?? faceoffSide;
+      const isLeft = side === 'LEFT';
+      const SX = (nx: number) => X(isLeft ? 1 - nx : nx);
+      const SD = (dx: number) => (isLeft ? -dx : dx);
 
       // Gentle alive breathing sway for all skaters on ice
       const sw = (seed: number, amp = 2.2) => Math.sin(now * 0.004 + seed * 1.7) * amp;
@@ -661,52 +716,53 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
           pY = lerp(attPos[0].y - 8, attackerScores ? goalY - 6 : gY + 3, st);
         }
       } else if (playKind === 'ONE_TIMER' || playKind === 'COMBO_PASS_ONETIMER') {
-        // 5v4 Power-Play Umbrella (or 5v5): Point [4] -> Left Circle Passer [1] -> Cross-ice saucer to Right Circle Actor [0]!
+        // 5v4 Power-Play Umbrella (or 5v5): Point [4] -> Passer [1] -> Cross-ice saucer to Circle Actor [0]!
         attPos[4] = { x: cx + sw(4), y: Y(0.81) + cw(4, 1.2), stick: 2.2 }; // Umbrella Point
-        attPos[1] = { x: X(0.21) + sw(1), y: Y(0.47) + cw(1), stick: 0.1 }; // Left circle QB
+        attPos[1] = { x: SX(0.21) + sw(1), y: Y(0.47) + cw(1), stick: isLeft ? 2.6 : 0.1 }; // Weak-side circle QB
         attPos[0] = {
-          x: lerp(X(0.80), X(0.76), Math.min(1, t / 0.5)) + sw(0, 1.2),
+          x: lerp(SX(0.80), SX(0.76), Math.min(1, t / 0.5)) + sw(0, 1.2),
           y: lerp(Y(0.50), Y(0.44), Math.min(1, t / 0.5)),
-          stick: t > 0.52 ? -1.85 : 2.6,
-        }; // Right circle sniper
-        attPos[2] = { x: cx - 3 + sw(2), y: Y(0.27) + cw(2, 1.2), stick: 0.5 }; // Net-front screen
-        attPos[3] = { x: cx - 4 + sw(3), y: Y(0.53) + cw(3), stick: -1.5 }; // Slot bumper
+          stick: t > 0.52 ? (isLeft ? -1.3 : -1.85) : isLeft ? 0.3 : 2.6,
+        }; // Strong-side circle sniper
+        attPos[2] = { x: cx + SD(-3) + sw(2), y: Y(0.27) + cw(2, 1.2), stick: 0.5 }; // Net-front screen
+        attPos[3] = { x: cx + SD(-4) + sw(3), y: Y(0.53) + cw(3), stick: -1.5 }; // Slot bumper
 
         // 4-man PK Box (or 5th defender) shifting across!
-        const boxShift = t > 0.24 ? easeOutCubic(Math.min(1, (t - 0.24) / 0.42)) * 18 : -6;
-        defPos[0] = { x: X(0.41) + boxShift + sw(5, 1.2), y: Y(0.32), stick: 1.5 };
-        defPos[1] = { x: X(0.57) + boxShift * 0.85 + sw(6, 1.2), y: Y(0.32), stick: 1.6 };
-        defPos[2] = { x: X(0.39) + boxShift + sw(7, 1.2), y: Y(0.53), stick: 2.2 };
-        defPos[3] = { x: X(0.58) + boxShift * 0.9 + sw(8, 1.2), y: Y(0.53), stick: 0.9 };
+        const boxShift = t > 0.24 ? easeOutCubic(Math.min(1, (t - 0.24) / 0.42)) * SD(18) : SD(-6);
+        defPos[0] = { x: SX(0.41) + boxShift + sw(5, 1.2), y: Y(0.32), stick: 1.5 };
+        defPos[1] = { x: SX(0.57) + boxShift * 0.85 + sw(6, 1.2), y: Y(0.32), stick: 1.6 };
+        defPos[2] = { x: SX(0.39) + boxShift + sw(7, 1.2), y: Y(0.53), stick: 2.2 };
+        defPos[3] = { x: SX(0.58) + boxShift * 0.9 + sw(8, 1.2), y: Y(0.53), stick: 0.9 };
         defPos[4] = { x: cx + sw(9), y: Y(0.67), stick: -1.5 };
 
         if (t < 0.2) {
           const pt1 = t / 0.2;
-          pX = lerp(attPos[4].x, attPos[1].x + 7, pt1);
+          pX = lerp(attPos[4].x, attPos[1].x + SD(7), pt1);
           pY = lerp(attPos[4].y - 6, attPos[1].y, pt1);
-          gX = lerp(cx, cx - 7, pt1);
+          gX = lerp(cx, cx + SD(-7), pt1);
         } else if (t < 0.5) {
           const pt2 = (t - 0.2) / 0.3;
-          pX = lerp(attPos[1].x + 7, attPos[0].x - 7, pt2);
+          pX = lerp(attPos[1].x + SD(7), attPos[0].x + SD(-7), pt2);
           pY = lerp(attPos[1].y, attPos[0].y, pt2);
-          gX = lerp(cx - 7, cx + 1, pt2);
+          gX = lerp(cx + SD(-7), cx + SD(1), pt2);
         } else {
           const st = Math.min(1, (t - 0.5) / 0.22);
           gButterfly = true;
-          gX = lerp(cx + 1, attackerScores ? cx + 4 : cx + 10, st);
-          shotTrailFrom = { x: attPos[0].x - 6, y: attPos[0].y };
-          pX = lerp(attPos[0].x - 6, attackerScores ? cx + 12 : gX, st);
+          gX = lerp(cx + SD(1), attackerScores ? cx + SD(4) : cx + SD(10), st);
+          shotTrailFrom = { x: attPos[0].x + SD(-6), y: attPos[0].y };
+          pX = lerp(attPos[0].x + SD(-6), attackerScores ? cx + SD(12) : gX, st);
           pY = lerp(attPos[0].y - 4, attackerScores ? goalY - 6 : gY + 2, st);
         }
       } else if (playKind === 'POINT_DEFLECTION' || playKind === 'COMBO_POINT_TIP') {
         // 5v5 Full Zone Traffic: D-to-D pass along blue line -> bomb through traffic -> deflection in front of crease!
+        const isPointTipCombo = playKind === 'COMBO_POINT_TIP' && Boolean(secondaryUserSlot);
         const actorIsD =
           activeUserSlot.assignedSlot === 'LD' || activeUserSlot.assignedSlot === 'RD';
-        const dPasserIdx = actorIsD ? 4 : 4;
-        const dShooterIdx = actorIsD ? 0 : 3;
-        const tipperIdx = actorIsD ? 2 : 0;
-        const wing1Idx = actorIsD ? 1 : 1;
-        const wing2Idx = actorIsD ? 3 : 2;
+        const dPasserIdx = 4;
+        const dShooterIdx = isPointTipCombo ? 1 : actorIsD ? 0 : 3;
+        const tipperIdx = isPointTipCombo ? 0 : actorIsD ? 2 : 0;
+        const wing1Idx = isPointTipCombo ? 2 : 1;
+        const wing2Idx = isPointTipCombo ? 3 : actorIsD ? 3 : 2;
 
         attPos[dPasserIdx] = { x: X(0.32) + sw(4), y: Y(0.81), stick: 0.1 };
         attPos[dShooterIdx] = {
@@ -880,30 +936,30 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
       } else if (playKind === 'SHOT_BLOCK') {
         // 5v5 in OUR Defensive Zone: AI 5-man unit sets up point/high-slot slapshot [0], OUR Actor (defPos[0]) steps into lane and drops to knee!
         const slide = easeOutCubic(Math.min(1, t / 0.42));
-        attPos[1] = { x: X(0.22) + sw(1), y: Y(0.55), stick: -0.2 }; // AI passer on wing
-        attPos[0] = { x: X(0.54), y: Y(0.71), stick: t > 0.38 ? -1.6 : 2.5 }; // AI cannon shooter
-        attPos[2] = { x: cx - 10 + sw(2), y: Y(0.30), stick: 0.4 };
-        attPos[3] = { x: X(0.78) + sw(3), y: Y(0.52), stick: 2.5 };
-        attPos[4] = { x: X(0.33) + sw(4), y: Y(0.80), stick: -1.4 };
+        attPos[1] = { x: SX(0.22) + sw(1), y: Y(0.55), stick: isLeft ? 2.8 : -0.2 }; // AI passer on weak wing
+        attPos[0] = { x: SX(0.58), y: Y(0.71), stick: t > 0.38 ? -1.6 : isLeft ? 0.4 : 2.5 }; // AI cannon shooter
+        attPos[2] = { x: cx + SD(-10) + sw(2), y: Y(0.30), stick: 0.4 };
+        attPos[3] = { x: SX(0.78) + sw(3), y: Y(0.52), stick: isLeft ? 0.3 : 2.5 };
+        attPos[4] = { x: SX(0.33) + sw(4), y: Y(0.80), stick: -1.4 };
 
         // Our 5 defenders: defPos[0] is our chosen blocker!
         defPos[0] = {
-          x: lerp(X(0.44), X(0.53), slide),
+          x: lerp(SX(0.46), SX(0.55), slide),
           y: lerp(Y(0.48), Y(0.45), slide),
-          stick: 0.1,
+          stick: isLeft ? 3.0 : 0.1,
           kneel: t > 0.35,
         };
-        defPos[1] = { x: cx + 10 + sw(6, 1.2), y: Y(0.28), stick: 1.8 };
-        defPos[2] = { x: cx - 14 + sw(7, 1.2), y: Y(0.29), stick: 1.3 };
-        defPos[3] = { x: X(0.29) + sw(8), y: Y(0.52), stick: 2.2 };
-        defPos[4] = { x: X(0.68) + sw(9), y: Y(0.53), stick: 1.0 };
+        defPos[1] = { x: cx + SD(10) + sw(6, 1.2), y: Y(0.28), stick: 1.8 };
+        defPos[2] = { x: cx + SD(-14) + sw(7, 1.2), y: Y(0.29), stick: 1.3 };
+        defPos[3] = { x: SX(0.29) + sw(8), y: Y(0.52), stick: 2.2 };
+        defPos[4] = { x: SX(0.68) + sw(9), y: Y(0.53), stick: 1.0 };
 
         if (t < 0.22) {
           const pt = t / 0.22;
-          pX = lerp(attPos[1].x + 6, attPos[0].x - 5, pt);
+          pX = lerp(attPos[1].x + SD(6), attPos[0].x + SD(-5), pt);
           pY = lerp(attPos[1].y, attPos[0].y, pt);
         } else if (t < 0.38) {
-          pX = attPos[0].x - 2;
+          pX = attPos[0].x + SD(-2);
           pY = attPos[0].y - 8;
         } else if (userWonDuel) {
           // Blocked cleanly off shin pads to teammate defPos[3]!
@@ -919,7 +975,7 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
               audio.playBoardHit(false);
             }
             if (bt < 0.55) drawImpactRing(defPos[0].x, defPos[0].y, '#38bdf8', 8 + bt * 22);
-            pX = lerp(defPos[0].x, defPos[3].x - 8, bt);
+            pX = lerp(defPos[0].x, defPos[3].x + SD(-8), bt);
             pY = lerp(defPos[0].y, defPos[3].y + 12, bt);
           }
         } else {
@@ -927,38 +983,38 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
           const st = Math.min(1, (t - 0.38) / 0.28);
           gButterfly = true;
           shotTrailFrom = { x: attPos[0].x, y: attPos[0].y - 8 };
-          pX = lerp(attPos[0].x, attackerScores ? cx + 11 : cx, st);
+          pX = lerp(attPos[0].x, attackerScores ? cx + SD(11) : cx, st);
           pY = lerp(attPos[0].y - 8, attackerScores ? goalY - 6 : gY + 3, st);
         }
       } else if (playKind === 'BOARD_HIT') {
-        // 5v5 Forecheck / Defensive Board Crunch: Opponent carrier [0] along right boards gets leveled by our Actor (defPos[0]), teammate scoops loose puck!
+        // 5v5 Forecheck / Defensive Board Crunch: Opponent carrier [0] along side boards gets leveled by our Actor (defPos[0]), teammate scoops loose puck!
         const charge = easeOutCubic(Math.min(1, t / 0.48));
-        const boardX = X(0.88);
+        const boardX = SX(0.88);
         const hitY = Y(0.50);
 
         attPos[0] = {
-          x: boardX - (t > 0.48 && userWonDuel ? 1 : 7),
+          x: boardX + SD(t > 0.48 && userWonDuel ? -1 : -7),
           y: hitY + (t > 0.48 && userWonDuel ? -4 : 0),
-          stick: 1.9,
+          stick: isLeft ? 1.2 : 1.9,
         }; // Opponent puck carrier on boards
-        attPos[1] = { x: X(0.62) + sw(1), y: Y(0.66), stick: -1.6 };
-        attPos[2] = { x: X(0.45) + sw(2), y: Y(0.42), stick: 0.4 };
-        attPos[3] = { x: X(0.24) + sw(3), y: Y(0.54), stick: 0.2 };
-        attPos[4] = { x: X(0.36) + sw(4), y: Y(0.80), stick: -1.4 };
+        attPos[1] = { x: SX(0.62) + sw(1), y: Y(0.66), stick: -1.6 };
+        attPos[2] = { x: SX(0.45) + sw(2), y: Y(0.42), stick: 0.4 };
+        attPos[3] = { x: SX(0.24) + sw(3), y: Y(0.54), stick: 0.2 };
+        attPos[4] = { x: SX(0.36) + sw(4), y: Y(0.80), stick: -1.4 };
 
         // Our 5 skaters: defPos[0] delivers the crushing bodycheck!
         defPos[0] = {
-          x: lerp(X(0.62), boardX - 11, charge),
+          x: lerp(SX(0.62), boardX + SD(-11), charge),
           y: lerp(Y(0.58), hitY + 3, charge),
-          stick: -0.3,
+          stick: isLeft ? -2.8 : -0.3,
         };
-        defPos[1] = { x: cx - 10 + sw(6), y: Y(0.30), stick: 1.6 };
-        defPos[2] = { x: cx + 10 + sw(7), y: Y(0.30), stick: 1.7 };
-        defPos[3] = { x: lerp(X(0.56), X(0.66), Math.min(1, Math.max(0, (t - 0.4) / 0.35))), y: Y(0.50), stick: 0.5 }; // Support teammate scooping puck!
-        defPos[4] = { x: X(0.30) + sw(9), y: Y(0.48), stick: 1.9 };
+        defPos[1] = { x: cx + SD(-10) + sw(6), y: Y(0.30), stick: 1.6 };
+        defPos[2] = { x: cx + SD(10) + sw(7), y: Y(0.30), stick: 1.7 };
+        defPos[3] = { x: lerp(SX(0.56), SX(0.66), Math.min(1, Math.max(0, (t - 0.4) / 0.35))), y: Y(0.50), stick: 0.5 }; // Support teammate scooping puck!
+        defPos[4] = { x: SX(0.30) + sw(9), y: Y(0.48), stick: 1.9 };
 
         if (t < 0.48) {
-          pX = attPos[0].x - 5;
+          pX = attPos[0].x + SD(-5);
           pY = attPos[0].y + 6;
         } else {
           const pt = Math.min(1, (t - 0.48) / 0.35);
@@ -976,19 +1032,19 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
                 { duration: 240 }
               );
             }
-            if (pt < 0.55) drawImpactRing(boardX - 4, hitY, '#f59e0b', 9 + pt * 25);
-            pX = lerp(boardX - 9, defPos[3].x, pt);
+            if (pt < 0.55) drawImpactRing(boardX + SD(-4), hitY, '#f59e0b', 9 + pt * 25);
+            pX = lerp(boardX + SD(-9), defPos[3].x, pt);
             pY = lerp(hitY, defPos[3].y + 8, pt);
           } else {
             // Opponent slips check and passes to slot shooter attPos[2]!
             if (pt < 0.45) {
               const p1 = pt / 0.45;
-              pX = lerp(attPos[0].x - 6, attPos[2].x, p1);
+              pX = lerp(attPos[0].x + SD(-6), attPos[2].x, p1);
               pY = lerp(attPos[0].y, attPos[2].y, p1);
             } else {
               const p2 = (pt - 0.45) / 0.55;
               gButterfly = true;
-              pX = lerp(attPos[2].x, attackerScores ? cx - 10 : cx, p2);
+              pX = lerp(attPos[2].x, attackerScores ? cx + SD(-10) : cx, p2);
               pY = lerp(attPos[2].y - 6, attackerScores ? goalY - 6 : gY + 3, p2);
             }
           }
@@ -1125,9 +1181,11 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
         outcomeTriggered = true;
         outcomeTriggerRef.current?.();
         if (goalScoredBy === 'HOME') {
+          const scorerSlot =
+            isAttackSkaterCombo && secondaryUserSlot ? secondaryUserSlot : activeUserSlot;
           audio.playGoalHorn(userGoalHornId, { withCrowd: true });
           setResultOverlay({
-            text: `GÓÓÓL! #${activeUserSlot.template.number} ${activeUserSlot.template.lastName}!`,
+            text: `GÓÓÓL! #${scorerSlot.template.number} ${scorerSlot.template.lastName}!`,
             tone: 'GOAL_USER',
           });
         } else if (goalScoredBy === 'AWAY') {
@@ -1143,18 +1201,20 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
             tone: 'SAVE',
           });
         } else if (context !== 'USER_ATTACK' && userWonDuel) {
-          if (playKind === 'GOALIE_PK_STAND' || playKind === 'COMBO_PK_CREASE_CRISIS') {
+          if (playKind === 'GOALIE_PK_STAND' || playKind === 'COMBO_PK_CREASE_CRISIS' || playKind === 'COMBO_DEFEND_2ON1') {
             audio.playGoalieSave();
           } else {
             audio.playConfirm();
           }
           setResultOverlay({
             text:
-              playKind === 'SHOT_BLOCK'
+              playKind === 'COMBO_DEFEND_2ON1' || playKind === 'COMBO_PK_CREASE_CRISIS'
+                ? `UBRÁNĚNO (KOMBO)! ${activeUserSlot.template.lastName} & ${userTeam.goalie.template.lastName}!`
+                : playKind === 'SHOT_BLOCK'
                 ? `ZBLOKOVÁNO! #${activeUserSlot.template.number} ${activeUserSlot.template.lastName}!`
                 : playKind === 'BOARD_HIT'
                 ? `DRTIVÝ HIT! #${activeUserSlot.template.number} ${activeUserSlot.template.lastName}!`
-                : playKind === 'GOALIE_PK_STAND' || playKind === 'COMBO_PK_CREASE_CRISIS'
+                : playKind === 'GOALIE_PK_STAND'
                 ? `ZÁZRAČNÝ ZÁKROK! ${userTeam.goalie.template.lastName}!`
                 : `UBRÁNĚNO! #${activeUserSlot.template.number} ${activeUserSlot.template.lastName}!`,
             tone: 'DEF_WIN',
@@ -1178,14 +1238,15 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
       // Draw Tactical Preview Trajectory Arrows in PREVIEW mode!
       if (mode === 'PREVIEW') {
         if (userAttacksTop) {
-          if (playKind === 'ONE_TIMER') {
-            drawTacticalArrow(attPos[1].x + 8, attPos[1].y, attPos[0].x - 8, attPos[0].y, 'rgba(245, 158, 11, 0.85)');
-            drawTacticalArrow(attPos[0].x - 4, attPos[0].y - 8, cx + 10, goalY + 2, 'rgba(239, 68, 68, 0.85)');
+          if (playKind === 'ONE_TIMER' || playKind === 'COMBO_PASS_ONETIMER') {
+            drawTacticalArrow(attPos[1].x + SD(8), attPos[1].y, attPos[0].x + SD(-8), attPos[0].y, 'rgba(245, 158, 11, 0.85)');
+            drawTacticalArrow(attPos[0].x + SD(-4), attPos[0].y - 8, cx + SD(10), goalY + 2, 'rgba(239, 68, 68, 0.85)');
           } else if (playKind === 'POINT_DEFLECTION' || playKind === 'COMBO_POINT_TIP') {
+            const isPointTipCombo = playKind === 'COMBO_POINT_TIP' && Boolean(secondaryUserSlot);
             const actorIsD =
               activeUserSlot.assignedSlot === 'LD' || activeUserSlot.assignedSlot === 'RD';
-            const sh = attPos[actorIsD ? 0 : 3];
-            const tp = attPos[actorIsD ? 2 : 0];
+            const sh = attPos[isPointTipCombo ? 1 : actorIsD ? 0 : 3];
+            const tp = attPos[isPointTipCombo ? 0 : actorIsD ? 2 : 0];
             drawTacticalArrow(sh.x, sh.y - 10, tp.x, tp.y + 6, 'rgba(245, 158, 11, 0.85)');
             drawTacticalArrow(tp.x, tp.y - 6, cx - 10, goalY + 2, 'rgba(239, 68, 68, 0.85)');
           } else {
@@ -1289,6 +1350,11 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
     defGoaliePulled,
     hitPost,
     faceoffSide,
+    playSide,
+    attSkaterCount,
+    defSkaterCount,
+    userOnIce,
+    aiOnIce,
     userWonDuel,
     goalScoredBy,
     userGoalHornId,

@@ -62,6 +62,7 @@ import {
   TacticalPlayChoiceId,
   evaluateDualCardMoment,
   evaluateKeyMomentCardOption,
+  getActiveSkatersOnIce,
   getEligibleUserSlotsForMoment,
   getOpponentScoutingForMoment,
   getPlayChoicesForMoment,
@@ -244,14 +245,9 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
       setStage('FINISHED');
       if (!rewardClaimed) {
         const won = sim.winner === 'HOME';
-        const lengthBonus =
-          effectiveLengthMode === 'FULL' ? 35 : effectiveLengthMode === 'STANDARD' ? 15 : 0;
         const reward = eventRound
           ? evaluateEventOutcome(won, sim.wentToOvertime, sim.wentToShootout).coinReward
-          : (won ? 135 : 50) +
-            (difficulty === 'FULL_PIL' && won ? 45 : 0) +
-            lengthBonus +
-            sim.homeStats.goals * 5;
+          : 0;
         onRecordResult({
           category: eventRound ? 'EVENT' : 'EXHIBITION',
           eventId: eventRound ? TEST_CUP_10_CONFIG.id : undefined,
@@ -321,11 +317,14 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
     if (!ctrl) return;
 
     const firstChoice = getPlayChoicesForMoment(moment.kind)[0];
+    const meta = KEY_MOMENT_SCENARIOS[moment.kind];
+    const cands1 = getEligibleUserSlotsForMoment(ctrl.homeTeam, moment, 1);
+    const cands2 = meta.cardCount === 2 ? getEligibleUserSlotsForMoment(ctrl.homeTeam, moment, 2) : [];
     setActiveMoment(moment);
     setActiveLineNum(moment.userLineNumber);
-    // No AI auto-preselection: player must consciously inspect and pick card(s)
-    setPreviewSlot1Id(null);
-    setPreviewSlot2Id(null);
+    // Auto-select when there is only one eligible candidate (e.g. goalie-only slot)
+    setPreviewSlot1Id(cands1.length === 1 ? cands1[0].template.id : null);
+    setPreviewSlot2Id(cands2.length === 1 ? cands2[0].template.id : null);
     setSelectedPlayChoice(firstChoice.id);
     setInspectedSlot(null);
     setEditingLeg(1);
@@ -492,13 +491,19 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
       s2 = pick.slot2;
       playChoiceToUse = pick.playChoiceId;
     } else {
-      const picked1 = cands1.find((s) => s.template.id === previewSlot1Id);
+      const picked1 =
+        cands1.length === 1
+          ? cands1[0]
+          : cands1.find((s) => s.template.id === previewSlot1Id);
       if (!picked1) return;
       s1 = picked1;
       if (meta.cardCount === 2) {
-        const picked2 = cands2.find(
-          (s) => s.template.id === previewSlot2Id && s.template.id !== s1.template.id
-        );
+        const picked2 =
+          cands2.length === 1 && cands2[0].template.id !== s1.template.id
+            ? cands2[0]
+            : cands2.find(
+                (s) => s.template.id === previewSlot2Id && s.template.id !== s1.template.id
+              );
         if (!picked2) return;
         s2 = picked2;
       }
@@ -838,13 +843,17 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
     [activeMoment, isDualMoment, liveCtrl]
   );
 
-  // Explicitly null until user picks a card (NO AI pre-selection!)
-  const selectedSlot1 = useMemo(
-    () => (previewSlot1Id ? candidatesLeg1.find((s) => s.template.id === previewSlot1Id) ?? null : null),
-    [candidatesLeg1, previewSlot1Id]
-  );
+  // Explicitly null until user picks a card, except when only one eligible candidate exists
+  const selectedSlot1 = useMemo(() => {
+    if (candidatesLeg1.length === 1) return candidatesLeg1[0];
+    return previewSlot1Id ? candidatesLeg1.find((s) => s.template.id === previewSlot1Id) ?? null : null;
+  }, [candidatesLeg1, previewSlot1Id]);
   const selectedSlot2 = useMemo(() => {
-    if (!isDualMoment || !previewSlot2Id) return null;
+    if (!isDualMoment) return null;
+    if (candidatesLeg2.length === 1) {
+      return candidatesLeg2[0].template.id !== selectedSlot1?.template.id ? candidatesLeg2[0] : null;
+    }
+    if (!previewSlot2Id) return null;
     return (
       candidatesLeg2.find(
         (s) => s.template.id === previewSlot2Id && s.template.id !== selectedSlot1?.template.id
@@ -866,6 +875,30 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
       liveCtrl.playerStamina
     );
   }, [activeMoment, editingLeg, isDualMoment, liveCtrl]);
+
+  const momentUserOnIce = useMemo(() => {
+    if (!activeMoment || !liveCtrl) return undefined;
+    return getActiveSkatersOnIce(liveCtrl.homeTeam, activeMoment.userLineNumber, {
+      period: activeMoment.period,
+      isPowerPlay: activeMoment.isPowerPlay,
+      isShortHanded: activeMoment.isShortHanded,
+      skatersCount: activeMoment.homeSkatersCount,
+      isGoaliePulled: liveCtrl.homeTeam.isGoaliePulled,
+      unavailableIds: new Set(activeMoment.unavailableHomeIds),
+    });
+  }, [activeMoment, liveCtrl]);
+
+  const momentAiOnIce = useMemo(() => {
+    if (!activeMoment || !liveCtrl) return undefined;
+    return getActiveSkatersOnIce(liveCtrl.awayTeam, activeMoment.aiLineNumber, {
+      period: activeMoment.period,
+      isPowerPlay: activeMoment.isShortHanded,
+      isShortHanded: activeMoment.isPowerPlay,
+      skatersCount: activeMoment.awaySkatersCount,
+      isGoaliePulled: liveCtrl.awayTeam.isGoaliePulled,
+      unavailableIds: new Set(activeMoment.unavailableAwayIds),
+    });
+  }, [activeMoment, liveCtrl]);
 
   const tacticsRisk = liveCtrl?.tactics.risk ?? 'BALANCED';
   const tacticsShooting = liveCtrl?.tactics.shooting ?? 'MIXED';
@@ -980,17 +1013,12 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
     return list;
   }, [displayResult, feedFilter]);
 
-  const coinRewardEarned = finalResult
-    ? eventRound
-      ? evaluateEventOutcome(
-          finalResult.winner === 'HOME',
-          finalResult.wentToOvertime,
-          finalResult.wentToShootout
-        ).coinReward
-      : (finalResult.winner === 'HOME' ? 135 : 50) +
-        (difficulty === 'FULL_PIL' && finalResult.winner === 'HOME' ? 45 : 0) +
-        (effectiveLengthMode === 'FULL' ? 35 : effectiveLengthMode === 'STANDARD' ? 15 : 0) +
-        finalResult.homeStats.goals * 5
+  const coinRewardEarned = finalResult && eventRound
+    ? evaluateEventOutcome(
+        finalResult.winner === 'HOME',
+        finalResult.wentToOvertime,
+        finalResult.wentToShootout
+      ).coinReward
     : 0;
 
   const renderEventStyle = (ev: MatchEventItem) => {
@@ -1034,7 +1062,7 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
               <p className="text-[10px] t-text-muted mt-0.5 truncate">
                 {eventRound
                   ? 'Standardní délka · Započítává se do globálního žebříčku'
-                  : 'Tréninkový režim · Historie zvlášť (max. 20 zápasů)'}
+                  : 'Tréninkový režim · Bez odměny mincí · Historie max. 20'}
               </p>
             </div>
           </div>
@@ -1300,7 +1328,7 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
                         : 'border-[var(--border-color)] t-panel-inset'
                     }`}
                   >
-                    <p className="text-[11px] font-bold t-text">Plná síla PIL (+45)</p>
+                    <p className="text-[11px] font-bold t-text">Plná síla PIL</p>
                     <p className="text-[9.5px] t-text-muted mt-0.5">Skutečná soupiska bez úprav</p>
                   </button>
                 </div>
@@ -1554,9 +1582,15 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
                       ? ` (${finalResult.wentToShootout ? 'SN' : 'PP'})`
                       : ''}
                   </span>
-                  <span className="inline-flex items-center gap-1 rounded-full t-badge-success px-2 py-0.5 font-mono-num font-bold">
-                    <Coins className="w-3 h-3" />+{coinRewardEarned}
-                  </span>
+                  {coinRewardEarned > 0 ? (
+                    <span className="inline-flex items-center gap-1 rounded-full t-badge-success px-2 py-0.5 font-mono-num font-bold">
+                      <Coins className="w-3 h-3" />+{coinRewardEarned}
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-white/5 border border-white/10 px-2 py-0.5 text-[9.5px] font-semibold t-text-muted">
+                      Exhibice · 0 mincí
+                    </span>
+                  )}
                 </div>
               ) : null}
 
@@ -1785,6 +1819,19 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
                         : liveCtrl.homeTeam.isGoaliePulled
                     }
                     faceoffSide={activeMoment.faceoffSide}
+                    playSide={activeMoment.playSide}
+                    attSkaterCount={
+                      momentMeta.context === 'USER_ATTACK'
+                        ? activeMoment.homeSkatersCount
+                        : activeMoment.awaySkatersCount
+                    }
+                    defSkaterCount={
+                      momentMeta.context === 'USER_ATTACK'
+                        ? activeMoment.awaySkatersCount
+                        : activeMoment.homeSkatersCount
+                    }
+                    userOnIce={momentUserOnIce}
+                    aiOnIce={momentAiOnIce}
                   />
 
                   {/* Opponent Scouting Banner (no exact win % spoiler!) */}
@@ -2330,6 +2377,19 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
                     defGoaliePulled={Boolean(activeResolution.isEmptyNetGoal)}
                     hitPost={Boolean(activeResolution.hitPost)}
                     faceoffSide={activeMoment.faceoffSide}
+                    playSide={activeMoment.playSide}
+                    attSkaterCount={
+                      KEY_MOMENT_SCENARIOS[activeMoment.kind].context === 'USER_ATTACK'
+                        ? activeMoment.homeSkatersCount
+                        : activeMoment.awaySkatersCount
+                    }
+                    defSkaterCount={
+                      KEY_MOMENT_SCENARIOS[activeMoment.kind].context === 'USER_ATTACK'
+                        ? activeMoment.awaySkatersCount
+                        : activeMoment.homeSkatersCount
+                    }
+                    userOnIce={momentUserOnIce}
+                    aiOnIce={momentAiOnIce}
                     userWonDuel={activeResolution.userWonDuel}
                     goalScoredBy={activeResolution.goalScoredBy}
                     userGoalHornId={profile.goalHornId}

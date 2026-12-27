@@ -174,7 +174,9 @@ export const MatchCenterModal: React.FC<MatchCenterModalProps> = ({
             )}
           </div>
           <div className="flex items-center gap-2 font-mono-num text-[9.5px]">
-            <span className="text-amber-300 font-bold">+{entry.coinReward}</span>
+            {entry.coinReward > 0 && (
+              <span className="text-amber-300 font-bold">+{entry.coinReward}</span>
+            )}
             {isEv && typeof entry.pointsEarned === 'number' && (
               <span className="text-[#0a9cff] font-bold">+{entry.pointsEarned} b.</span>
             )}
@@ -593,8 +595,8 @@ export const MatchCenterModal: React.FC<MatchCenterModalProps> = ({
                     Testovací exhibiční zápasy ({exhibitionHistory.length}/20)
                   </p>
                   <p className="text-[10px] t-text-muted mt-0.5 leading-snug">
-                    Slouží pouze k vyzkoušení enginu a sestavy. Ukládá se posledních 20 zápasů
-                    odděleně od TEST CUP 10 a nepočítají se do globálního žebříčku.
+                    Slouží k vyzkoušení enginu a sestavy (bez odměny mincí). Ukládá se posledních
+                    20 zápasů odděleně od TEST CUP 10 a nepočítají se do globálního žebříčku.
                   </p>
                 </div>
               </div>

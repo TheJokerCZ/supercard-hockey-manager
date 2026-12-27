@@ -369,9 +369,13 @@ export const MatchDetailModal: React.FC<MatchDetailModalProps> = ({
 
           {/* Rewards Strip */}
           <div className="flex items-center justify-between gap-2 text-[10.5px] font-mono-num">
-            <span className="inline-flex items-center gap-1 text-amber-300 font-bold">
-              <Coins className="w-3.5 h-3.5" />+{entry.coinReward} mincí
-            </span>
+            {entry.coinReward > 0 ? (
+              <span className="inline-flex items-center gap-1 text-amber-300 font-bold">
+                <Coins className="w-3.5 h-3.5" />+{entry.coinReward} mincí
+              </span>
+            ) : (
+              <span className="t-text-muted font-semibold">Exhibice · bez odměny mincí</span>
+            )}
             {isEvent && typeof entry.pointsEarned === 'number' && (
               <span className="inline-flex items-center gap-1 text-[#0a9cff] font-bold">
                 <Trophy className="w-3.5 h-3.5" />+{entry.pointsEarned} b. do žebříčku

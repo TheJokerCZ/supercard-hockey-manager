@@ -876,7 +876,7 @@ export function useGameStore() {
       const eventOutcome = isTestCupEvent
         ? evaluateEventOutcome(won, result.wentToOvertime, result.wentToShootout)
         : null;
-      const effectiveCoinReward = eventOutcome ? eventOutcome.coinReward : payload.coinReward;
+      const effectiveCoinReward = isTestCupEvent && eventOutcome ? eventOutcome.coinReward : 0;
       const starterBonusGrant =
         isTestCupEvent && !currentCup.starterBonusClaimed
           ? TEST_CUP_10_CONFIG.starterBonusCoins

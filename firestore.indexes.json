@@ -1,0 +1,14 @@
+{
+  "indexes": [
+    {
+      "collectionGroup": "testCup10Leaderboard",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "points", "order": "DESCENDING" },
+        { "fieldPath": "goalDiff", "order": "DESCENDING" },
+        { "fieldPath": "goalsFor", "order": "DESCENDING" }
+      ]
+    }
+  ],
+  "fieldOverrides": []
+}

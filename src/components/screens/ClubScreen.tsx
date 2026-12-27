@@ -1,15 +1,17 @@
 import React, { useMemo, useState } from 'react';
 import {
   BookOpen,
-  RotateCcw,
-  Volume2,
   Coins,
+  RotateCcw,
+  Smartphone,
   Sparkles,
-  Trophy,
   Square,
+  Trophy,
+  Volume2,
 } from 'lucide-react';
 import {
   Division,
+  MatchHistoryEntry,
   UserClubProfile,
   createEmptyCareerStats,
 } from '../../types/game';
@@ -20,15 +22,18 @@ import { useDesignTheme } from '../../themes/ThemeContext';
 import { ALL_CREST_OPTIONS, ClubCrest } from '../club/ClubCrest';
 import { JERSEY_DESIGN_LIST, PlayerKitGraphic } from '../card/PlayerKitGraphic';
 import { CardDetailModal, InspectableCardItem } from '../card/CardDetailModal';
+import { MatchDetailModal } from '../match/MatchDetailModal';
 import { GameRulesModal } from '../rules/GameRulesModal';
 import { CLUB_PALETTES } from './OnboardingScreen';
 import { GoalHornPicker } from '../audio/GoalHornPicker';
 import { AudioSettingsPanel } from '../audio/AudioSettingsPanel';
 import { audio, useAudioPreferences } from '../../audio/audioEngine';
 import { NewClubInput } from '../../store/useGameStore';
+import type { PwaInstallState } from '../../hooks/usePwaInstall';
 
 interface ClubScreenProps {
   profile: UserClubProfile;
+  pwaInstall?: PwaInstallState;
   onUpdateIdentity: (patch: Partial<NewClubInput>) => void;
   onAddCoins: (amount: number) => void;
   onResetClub: () => void;
@@ -41,6 +46,7 @@ const DIVISIONS: Division[] = ['Atlantic', 'Boreal', 'Continental', 'Pacific'];
 
 export const ClubScreen: React.FC<ClubScreenProps> = ({
   profile,
+  pwaInstall,
   onUpdateIdentity,
   onAddCoins,
   onResetClub,
@@ -51,6 +57,7 @@ export const ClubScreen: React.FC<ClubScreenProps> = ({
   const [activeDivision, setActiveDivision] = useState<Division>('Atlantic');
   const { activeHornId } = useAudioPreferences();
   const [inspectIndex, setInspectIndex] = useState<number | null>(null);
+  const [inspectedMatch, setInspectedMatch] = useState<MatchHistoryEntry | null>(null);
   const [rulesOpen, setRulesOpen] = useState(false);
 
   const divisionClubs = useMemo(() => {
@@ -406,26 +413,71 @@ export const ClubScreen: React.FC<ClubScreenProps> = ({
             )}
           </div>
 
-          {/* Last 10 Matches History */}
-          {(profile.matchHistory?.length ?? 0) > 0 && (
+          {/* Event History (TEST CUP 10) */}
+          {(profile.eventHistory?.length ?? 0) > 0 && (
             <div className="space-y-1.5">
-              <p className="font-heading text-xs font-bold t-text px-0.5">
-                Posledních {profile.matchHistory!.length} zápasů
+              <p className="font-heading text-xs font-bold text-[#0a9cff] px-0.5">
+                TEST CUP 10 ({profile.eventHistory!.length}/10)
               </p>
               <div className="space-y-1.5">
-                {profile.matchHistory!.map((m) => (
-                  <div
+                {profile.eventHistory!.map((m) => (
+                  <button
                     key={m.id}
-                    className={`t-panel-inset px-3 py-2 flex items-center justify-between gap-2 border-l-2 ${
+                    type="button"
+                    onClick={() => setInspectedMatch(m)}
+                    className={`w-full text-left t-panel-inset px-3 py-2 flex items-center justify-between gap-2 border-l-2 hover:bg-white/5 transition ${
+                      m.won ? 'border-l-emerald-400' : m.outcomeType === 'OT_LOSS' ? 'border-l-amber-400' : 'border-l-rose-400'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <p className="font-heading text-xs font-bold t-text truncate">
+                        K{m.roundNumber ?? '—'} · {profile.shortCode} vs. {m.opponentCode}
+                      </p>
+                      <p className="font-mono-num text-[9.5px] t-text-muted">
+                        SOG {m.homeShots}:{m.awayShots} · ({m.periodGoalsHome[0]}:{m.periodGoalsAway[0]}, {m.periodGoalsHome[1]}:{m.periodGoalsAway[1]}, {m.periodGoalsHome[2]}:{m.periodGoalsAway[2]})
+                        {m.wentToOvertime ? (m.wentToShootout ? ' SN' : ' PP') : ''}
+                      </p>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <span
+                        className={`font-mono-num text-sm font-extrabold ${
+                          m.won ? 'text-emerald-400' : m.outcomeType === 'OT_LOSS' ? 'text-amber-300' : 'text-rose-400'
+                        }`}
+                      >
+                        {m.homeGoals}:{m.awayGoals}
+                      </span>
+                      <span className="block font-mono-num text-[9px] text-amber-300">
+                        +{m.coinReward} · +{m.pointsEarned ?? 0}b
+                      </span>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Exhibition Matches History (max 20) */}
+          {(profile.exhibitionHistory?.length ?? 0) > 0 && (
+            <div className="space-y-1.5">
+              <p className="font-heading text-xs font-bold t-text px-0.5">
+                Exhibiční zápasy ({profile.exhibitionHistory!.length}/20)
+              </p>
+              <div className="space-y-1.5">
+                {profile.exhibitionHistory!.map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setInspectedMatch(m)}
+                    className={`w-full text-left t-panel-inset px-3 py-2 flex items-center justify-between gap-2 border-l-2 hover:bg-white/5 transition ${
                       m.won ? 'border-l-emerald-400' : 'border-l-rose-400'
                     }`}
                   >
                     <div className="min-w-0">
                       <p className="font-heading text-xs font-bold t-text truncate">
-                        {profile.shortCode} vs. {m.opponentName}
+                        {profile.shortCode} vs. {m.opponentCode}
                       </p>
                       <p className="font-mono-num text-[9.5px] t-text-muted">
-                        Střely {m.homeShots}:{m.awayShots} · ({m.periodGoalsHome[0]}:{m.periodGoalsAway[0]}, {m.periodGoalsHome[1]}:{m.periodGoalsAway[1]}, {m.periodGoalsHome[2]}:{m.periodGoalsAway[2]})
+                        SOG {m.homeShots}:{m.awayShots} · ({m.periodGoalsHome[0]}:{m.periodGoalsAway[0]}, {m.periodGoalsHome[1]}:{m.periodGoalsAway[1]}, {m.periodGoalsHome[2]}:{m.periodGoalsAway[2]})
                         {m.wentToOvertime ? (m.wentToShootout ? ' SN' : ' PP') : ''}
                       </p>
                     </div>
@@ -441,14 +493,51 @@ export const ClubScreen: React.FC<ClubScreenProps> = ({
                         +{m.coinReward}
                       </span>
                     </div>
-                  </div>
+                  </button>
                 ))}
               </div>
             </div>
           )}
+
+          {inspectedMatch && (
+            <MatchDetailModal
+              entry={inspectedMatch}
+              profile={profile}
+              onClose={() => setInspectedMatch(null)}
+            />
+          )}
         </div>
       ) : section === 'IDENTITY' ? (
         <>
+          {pwaInstall && (
+            <button
+              type="button"
+              onClick={() => void pwaInstall.triggerInstall()}
+              className="w-full t-panel p-3.5 flex items-center justify-between gap-3 text-left hover:opacity-95 transition"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="w-9 h-9 rounded-xl bg-[#0a9cff]/15 border border-[#0a9cff]/35 text-[#0a9cff] flex items-center justify-center shrink-0">
+                  <Smartphone className="w-4 h-4" />
+                </span>
+                <div className="min-w-0">
+                  <p className="font-heading text-[13px] font-bold t-text leading-tight">
+                    {pwaInstall.isStandalone
+                      ? 'Aplikace je nainstalovaná'
+                      : 'Nainstalovat aplikaci do telefonu'}
+                  </p>
+                  <p className="text-[10.5px] t-text-muted truncate mt-0.5">
+                    {pwaInstall.isStandalone
+                      ? 'Běží v režimu celé obrazovky'
+                      : 'Přidej si hru na plochu pro rychlé spouštění'}
+                  </p>
+                </div>
+              </div>
+              <span className="text-[11px] font-semibold text-[#0a9cff] shrink-0">
+                {pwaInstall.isStandalone ? 'OK' : 'Instalovat →'}
+              </span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => setRulesOpen(true)}

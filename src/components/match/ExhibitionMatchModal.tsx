@@ -39,6 +39,11 @@ import {
 } from '../../types/game';
 import { CLUBS } from '../../data/clubs';
 import {
+  TEST_CUP_10_CONFIG,
+  TestCupRound,
+  evaluateEventOutcome,
+} from '../../data/events';
+import {
   MatchEventItem,
   MatchRosterSlot,
   MatchSimulationResult,
@@ -77,6 +82,7 @@ import { audio, useAudioPreferences } from '../../audio/audioEngine';
 
 interface ExhibitionMatchModalProps {
   profile: UserClubProfile;
+  eventRound?: TestCupRound | null;
   onRecordResult: (payload: MatchCompletionPayload) => void;
   onClose: () => void;
 }
@@ -129,19 +135,28 @@ function formatToi(sec: number): string {
 
 export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
   profile,
+  eventRound = null,
   onRecordResult,
   onClose,
 }) => {
+  const isEventMode = Boolean(eventRound);
   const { prefs: audioPrefs } = useAudioPreferences();
   const [audioMenuOpen, setAudioMenuOpen] = useState(false);
   const [rulesOpen, setRulesOpen] = useState(false);
 
   const [selectedClubId, setSelectedClubId] = useState<string>(() => {
+    if (eventRound) return eventRound.clubId;
     const idx = Math.floor(Math.random() * CLUBS.length);
     return CLUBS[idx]?.id ?? 'hkd';
   });
   const [difficulty, setDifficulty] = useState<DifficultyMode>('MATCHED');
-  const [lengthMode, setLengthMode] = useState<MatchLengthMode>('STANDARD');
+  const [lengthMode, setLengthMode] = useState<MatchLengthMode>(
+    eventRound ? TEST_CUP_10_CONFIG.lengthMode : 'STANDARD'
+  );
+  const effectiveClubId = eventRound ? eventRound.clubId : selectedClubId;
+  const effectiveLengthMode: MatchLengthMode = eventRound
+    ? TEST_CUP_10_CONFIG.lengthMode
+    : lengthMode;
 
   // Match Stage & Controller
   const [stage, setStage] = useState<LiveMatchStage>('LOBBY');
@@ -204,16 +219,20 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
   const activeRosterCount = useMemo(() => getActiveInstanceIds(profile).size, [profile]);
   const userSetup = useMemo(() => buildMatchTeamFromUserProfile(profile), [profile]);
   const opponentClub = useMemo(
-    () => CLUBS.find((c) => c.id === selectedClubId) ?? CLUBS[0],
-    [selectedClubId]
+    () => CLUBS.find((c) => c.id === effectiveClubId) ?? CLUBS[0],
+    [effectiveClubId]
   );
   const opponentPreview = useMemo(
     () =>
       buildMatchTeamFromClub(
         opponentClub,
-        difficulty === 'MATCHED' ? userSetup.avgOvr : undefined
+        eventRound
+          ? eventRound.targetOvr
+          : difficulty === 'MATCHED'
+          ? userSetup.avgOvr
+          : undefined
       ),
-    [opponentClub, difficulty, userSetup.avgOvr]
+    [opponentClub, eventRound, difficulty, userSetup.avgOvr]
   );
 
   const finalizeMatch = useCallback(
@@ -225,29 +244,35 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
       setStage('FINISHED');
       if (!rewardClaimed) {
         const won = sim.winner === 'HOME';
-        const lengthBonus = lengthMode === 'FULL' ? 35 : lengthMode === 'STANDARD' ? 15 : 0;
-        const reward =
-          (won ? 135 : 50) +
-          (difficulty === 'FULL_PIL' && won ? 45 : 0) +
-          lengthBonus +
-          sim.homeStats.goals * 5;
+        const lengthBonus =
+          effectiveLengthMode === 'FULL' ? 35 : effectiveLengthMode === 'STANDARD' ? 15 : 0;
+        const reward = eventRound
+          ? evaluateEventOutcome(won, sim.wentToOvertime, sim.wentToShootout).coinReward
+          : (won ? 135 : 50) +
+            (difficulty === 'FULL_PIL' && won ? 45 : 0) +
+            lengthBonus +
+            sim.homeStats.goals * 5;
         onRecordResult({
+          category: eventRound ? 'EVENT' : 'EXHIBITION',
+          eventId: eventRound ? TEST_CUP_10_CONFIG.id : undefined,
+          roundNumber: eventRound?.roundNumber,
+          opponentTargetOvr: eventRound?.targetOvr,
           won,
           coinReward: reward,
           result: sim,
           opponentClubId: opponentClub.id,
-          lengthMode,
+          lengthMode: effectiveLengthMode,
         });
         setRewardClaimed(true);
         if (won) audio.playMatchVictory();
         else audio.playMatchDefeat();
       }
     },
-    [difficulty, lengthMode, onRecordResult, opponentClub.id, rewardClaimed]
+    [difficulty, effectiveLengthMode, eventRound, onRecordResult, opponentClub.id, rewardClaimed]
   );
 
   const startInstantSimulation = () => {
-    const sim = simulateHockeyMatch(userSetup, opponentPreview, lengthMode);
+    const sim = simulateHockeyMatch(userSetup, opponentPreview, effectiveLengthMode);
     setRewardClaimed(false);
     setActiveTab('FEED');
     setFeedFilter('IMPORTANT');
@@ -256,14 +281,14 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
 
   const startInteractiveMatch = () => {
     audio.playWhistle('faceoff');
-    const ctrl = new LiveMatchController(userSetup, opponentPreview, lengthMode);
+    const ctrl = new LiveMatchController(userSetup, opponentPreview, effectiveLengthMode);
     controllerRef.current = ctrl;
 
     const p1 = ctrl.buildMomentTimestampsForPeriod(1);
     const p2 = ctrl.buildMomentTimestampsForPeriod(2);
     const p3 = ctrl.buildMomentTimestampsForPeriod(3);
     const p4 = ctrl.buildMomentTimestampsForPeriod(4);
-    const preset = MATCH_LENGTH_PRESETS[lengthMode];
+    const preset = MATCH_LENGTH_PRESETS[effectiveLengthMode];
 
     setMomentTimes({ 1: p1, 2: p2, 3: p3, 4: p4 });
     setPeriodMomentsTotal({ 1: p1.length, 2: p2.length, 3: p3.length, 4: p4.length });
@@ -956,10 +981,16 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
   }, [displayResult, feedFilter]);
 
   const coinRewardEarned = finalResult
-    ? (finalResult.winner === 'HOME' ? 135 : 50) +
-      (difficulty === 'FULL_PIL' && finalResult.winner === 'HOME' ? 45 : 0) +
-      (lengthMode === 'FULL' ? 35 : lengthMode === 'STANDARD' ? 15 : 0) +
-      finalResult.homeStats.goals * 5
+    ? eventRound
+      ? evaluateEventOutcome(
+          finalResult.winner === 'HOME',
+          finalResult.wentToOvertime,
+          finalResult.wentToShootout
+        ).coinReward
+      : (finalResult.winner === 'HOME' ? 135 : 50) +
+        (difficulty === 'FULL_PIL' && finalResult.winner === 'HOME' ? 45 : 0) +
+        (effectiveLengthMode === 'FULL' ? 35 : effectiveLengthMode === 'STANDARD' ? 15 : 0) +
+        finalResult.homeStats.goals * 5
     : 0;
 
   const renderEventStyle = (ev: MatchEventItem) => {
@@ -996,10 +1027,14 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
             </div>
             <div className="min-w-0">
               <h2 className="font-heading text-sm font-bold t-text leading-none truncate">
-                Zápasová Aréna · SuperCard
+                {eventRound
+                  ? `${TEST_CUP_10_CONFIG.name} · Kolo ${eventRound.roundNumber}/10`
+                  : 'Exhibiční test · SuperCard'}
               </h2>
               <p className="text-[10px] t-text-muted mt-0.5 truncate">
-                100 % gólů z klíčových momentů · 1 i 2-karetní komba
+                {eventRound
+                  ? 'Standardní délka · Započítává se do globálního žebříčku'
+                  : 'Tréninkový režim · Historie zvlášť (max. 20 zápasů)'}
               </p>
             </div>
           </div>
@@ -1139,105 +1174,138 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
               </div>
             </div>
 
-            {/* Match Length Selector */}
-            <div className="space-y-1.5">
-              <span className="text-[11px] font-semibold t-text-sec block">
-                Délka zápasu & počet klíčových momentů
-              </span>
-              <div className="grid grid-cols-3 gap-1.5">
-                {(['QUICK', 'STANDARD', 'FULL'] as MatchLengthMode[]).map((m) => {
-                  const p = MATCH_LENGTH_PRESETS[m];
-                  const active = lengthMode === m;
-                  return (
+            {isEventMode && eventRound ? (
+              <div className="t-panel-inset p-3 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1 rounded bg-[#0a9cff]/15 border border-[#0a9cff]/35 px-2 py-0.5 text-[10px] font-bold text-[#0a9cff]">
+                    KOLO {eventRound.roundNumber}/10 · {eventRound.label.toUpperCase()}
+                  </span>
+                  <span className="font-mono-num text-[10px] font-bold t-text-sec">
+                    STANDARD · OVR {eventRound.targetOvr}
+                  </span>
+                </div>
+                <div className="grid grid-cols-4 gap-1.5 text-center font-mono-num text-[9.5px]">
+                  <div className="rounded-lg bg-black/25 border border-white/10 py-1.5">
+                    <span className="block text-emerald-400 font-bold">+60</span>
+                    <span className="t-text-muted">Výhra (3b)</span>
+                  </div>
+                  <div className="rounded-lg bg-black/25 border border-white/10 py-1.5">
+                    <span className="block text-sky-400 font-bold">+50</span>
+                    <span className="t-text-muted">V PP/SN (2b)</span>
+                  </div>
+                  <div className="rounded-lg bg-black/25 border border-white/10 py-1.5">
+                    <span className="block text-amber-300 font-bold">+40</span>
+                    <span className="t-text-muted">Rem./PPP (1b)</span>
+                  </div>
+                  <div className="rounded-lg bg-black/25 border border-white/10 py-1.5">
+                    <span className="block text-rose-400 font-bold">+20</span>
+                    <span className="t-text-muted">Prohra (0b)</span>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <>
+                {/* Match Length Selector */}
+                <div className="space-y-1.5">
+                  <span className="text-[11px] font-semibold t-text-sec block">
+                    Délka zápasu & počet klíčových momentů
+                  </span>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(['QUICK', 'STANDARD', 'FULL'] as MatchLengthMode[]).map((m) => {
+                      const p = MATCH_LENGTH_PRESETS[m];
+                      const active = lengthMode === m;
+                      return (
+                        <button
+                          key={m}
+                          type="button"
+                          onClick={() => {
+                            setLengthMode(m);
+                          }}
+                          className={`p-2 rounded-xl border text-left transition ${
+                            active
+                              ? 'border-[var(--accent)] bg-[var(--accent)]/14'
+                              : 'border-[var(--border-color)] t-panel-inset'
+                          }`}
+                        >
+                          <p className="text-[10.5px] font-extrabold t-text leading-tight">
+                            {p.label.split(' ')[0]}
+                          </p>
+                          <p className="font-mono-num text-[9.5px] t-accent-text font-bold mt-0.5">
+                            {p.momentsRange[0]}–{p.momentsRange[1]} / tř.
+                          </p>
+                          <p className="text-[9px] t-text-muted mt-0.5">
+                            {p.durationLabel} · {p.baseCardCharges} nabití · {p.boostTokensPerMatch}⚡
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Opponent Selector */}
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between">
+                    <label className="text-[11px] font-semibold t-text-sec">
+                      Soupeř (32 klubů PIL)
+                    </label>
                     <button
-                      key={m}
                       type="button"
                       onClick={() => {
-                        setLengthMode(m);
+                        const others = CLUBS.filter((c) => c.id !== selectedClubId);
+                        const pick = others[Math.floor(Math.random() * others.length)];
+                        if (pick) setSelectedClubId(pick.id);
                       }}
-                      className={`p-2 rounded-xl border text-left transition ${
-                        active
-                          ? 'border-[var(--accent)] bg-[var(--accent)]/14'
-                          : 'border-[var(--border-color)] t-panel-inset'
-                      }`}
+                      className="inline-flex items-center gap-1 text-[10.5px] font-semibold t-accent-text"
                     >
-                      <p className="text-[10.5px] font-extrabold t-text leading-tight">
-                        {p.label.split(' ')[0]}
-                      </p>
-                      <p className="font-mono-num text-[9.5px] t-accent-text font-bold mt-0.5">
-                        {p.momentsRange[0]}–{p.momentsRange[1]} / tř.
-                      </p>
-                      <p className="text-[9px] t-text-muted mt-0.5">
-                        {p.durationLabel} · {p.baseCardCharges} nabití · {p.boostTokensPerMatch}⚡
-                      </p>
+                      <Shuffle className="w-3 h-3" /> Náhodný
                     </button>
-                  );
-                })}
-              </div>
-            </div>
+                  </div>
+                  <select
+                    value={selectedClubId}
+                    onChange={(e) => setSelectedClubId(e.target.value)}
+                    className="w-full t-input px-3 py-2 text-xs font-semibold"
+                  >
+                    {CLUBS.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.code} · {c.fullName} ({c.division})
+                      </option>
+                    ))}
+                  </select>
+                </div>
 
-            {/* Opponent Selector */}
-            <div className="space-y-1">
-              <div className="flex items-center justify-between">
-                <label className="text-[11px] font-semibold t-text-sec">
-                  Soupeř (32 klubů PIL)
-                </label>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const others = CLUBS.filter((c) => c.id !== selectedClubId);
-                    const pick = others[Math.floor(Math.random() * others.length)];
-                    if (pick) setSelectedClubId(pick.id);
-                  }}
-                  className="inline-flex items-center gap-1 text-[10.5px] font-semibold t-accent-text"
-                >
-                  <Shuffle className="w-3 h-3" /> Náhodný
-                </button>
-              </div>
-              <select
-                value={selectedClubId}
-                onChange={(e) => setSelectedClubId(e.target.value)}
-                className="w-full t-input px-3 py-2 text-xs font-semibold"
-              >
-                {CLUBS.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.code} · {c.fullName} ({c.division})
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* Difficulty Toggle */}
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setDifficulty('MATCHED');
-                }}
-                className={`p-2 rounded-xl border text-left transition ${
-                  difficulty === 'MATCHED'
-                    ? 'border-[var(--accent)] bg-[var(--accent)]/12'
-                    : 'border-[var(--border-color)] t-panel-inset'
-                }`}
-              >
-                <p className="text-[11px] font-bold t-text">Vyrovnaný duel</p>
-                <p className="text-[9.5px] t-text-muted mt-0.5">Kalibrace k OVR tvé sestavy</p>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setDifficulty('FULL_PIL');
-                }}
-                className={`p-2 rounded-xl border text-left transition ${
-                  difficulty === 'FULL_PIL'
-                    ? 'border-[var(--accent)] bg-[var(--accent)]/12'
-                    : 'border-[var(--border-color)] t-panel-inset'
-                }`}
-              >
-                <p className="text-[11px] font-bold t-text">Plná síla PIL (+45)</p>
-                <p className="text-[9.5px] t-text-muted mt-0.5">Skutečná soupiska bez úprav</p>
-              </button>
-            </div>
+                {/* Difficulty Toggle */}
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDifficulty('MATCHED');
+                    }}
+                    className={`p-2 rounded-xl border text-left transition ${
+                      difficulty === 'MATCHED'
+                        ? 'border-[var(--accent)] bg-[var(--accent)]/12'
+                        : 'border-[var(--border-color)] t-panel-inset'
+                    }`}
+                  >
+                    <p className="text-[11px] font-bold t-text">Vyrovnaný duel</p>
+                    <p className="text-[9.5px] t-text-muted mt-0.5">Kalibrace k OVR tvé sestavy</p>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDifficulty('FULL_PIL');
+                    }}
+                    className={`p-2 rounded-xl border text-left transition ${
+                      difficulty === 'FULL_PIL'
+                        ? 'border-[var(--accent)] bg-[var(--accent)]/12'
+                        : 'border-[var(--border-color)] t-panel-inset'
+                    }`}
+                  >
+                    <p className="text-[11px] font-bold t-text">Plná síla PIL (+45)</p>
+                    <p className="text-[9.5px] t-text-muted mt-0.5">Skutečná soupiska bez úprav</p>
+                  </button>
+                </div>
+              </>
+            )}
 
             {activeRosterCount < 20 && (
               <div className="rounded-xl border border-amber-400/45 bg-amber-500/12 px-3 py-2 flex items-start gap-2 text-[10.5px] text-amber-200">
@@ -2993,26 +3061,28 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
                 )}
 
                 {stage === 'FINISHED' && (
-                  <div className="p-3 border-t border-[var(--border-color)] grid grid-cols-2 gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setFinalResult(null);
-                        setRewardClaimed(false);
-                        setStage('LOBBY');
-                      }}
-                      className="t-btn-primary py-2.5 text-xs font-bold inline-flex items-center justify-center gap-1.5"
-                    >
-                      <RotateCcw className="w-3.5 h-3.5" /> Další zápas
-                    </button>
+                  <div className={`p-3 border-t border-[var(--border-color)] shrink-0 ${isEventMode ? '' : 'grid grid-cols-2 gap-2'}`}>
+                    {!isEventMode && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFinalResult(null);
+                          setRewardClaimed(false);
+                          setStage('LOBBY');
+                        }}
+                        className="t-btn-primary py-2.5 text-xs font-bold inline-flex items-center justify-center gap-1.5"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" /> Další test
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => {
                         onClose();
                       }}
-                      className="t-btn-ghost py-2.5 text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+                      className={`${isEventMode ? 'w-full t-btn-primary font-bold' : 't-btn-ghost font-semibold'} py-2.5 text-xs inline-flex items-center justify-center gap-1.5`}
                     >
-                      <Trophy className="w-3.5 h-3.5" /> Hotovo
+                      <Trophy className="w-3.5 h-3.5" /> {isEventMode ? 'Zpět do přehledu' : 'Hotovo'}
                     </button>
                   </div>
                 )}

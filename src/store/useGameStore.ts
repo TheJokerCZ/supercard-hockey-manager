@@ -4,21 +4,39 @@ import {
   CrestArchetype,
   DEFAULT_MATCH_TACTICS,
   LineFormation,
+  MatchCategory,
   MatchHistoryEntry,
   MatchLengthMode,
+  MatchOutcomeType,
   MatchTacticsState,
   OwnedCardInstance,
   PlayerCareerStats,
   PlayerTemplate,
+  SavedMatchEvent,
+  SavedMatchEventKind,
+  SavedMatchPlayerStat,
+  SavedMatchStar,
+  SavedTeamBoxScore,
   SpecialTeamsSetup,
+  TestCupProgress,
   UserClubProfile,
   createEmptyCareerStats,
   getXpRequiredForNextLevel,
 } from '../types/game';
 import { PLAYERS, getPlayerById } from '../data/players';
+import {
+  TEST_CUP_10_CONFIG,
+  createEmptyTestCupProgress,
+  evaluateEventOutcome,
+} from '../data/events';
 import { resolveCrestArchetype } from '../components/club/ClubCrest';
 import { getEffectiveCardStats } from '../engine/cardMath';
-import type { MatchSimulationResult, PlayerMatchStatLine } from '../engine/matchEngine';
+import type {
+  MatchEventItem,
+  MatchSimulationResult,
+  PlayerMatchStatLine,
+  TeamBoxScore,
+} from '../engine/matchEngine';
 
 const STORAGE_KEY = 'iceclash_profile_v1';
 
@@ -46,11 +64,180 @@ export interface NewClubInput {
 }
 
 export interface MatchCompletionPayload {
+  category: MatchCategory;
+  eventId?: string;
+  roundNumber?: number;
+  opponentTargetOvr?: number;
   won: boolean;
   coinReward: number;
   result: MatchSimulationResult;
   opponentClubId: string;
   lengthMode: MatchLengthMode;
+}
+
+const KEY_EVENT_KINDS = new Set<string>([
+  'GOAL',
+  'PENALTY',
+  'POST_HIT',
+  'INJURY',
+  'GOALIE_CHANGE',
+  'GOALIE_PULL',
+  'TIMEOUT',
+  'SHOOTOUT',
+  'PERIOD_END',
+]);
+
+function serializeBoxScore(b: TeamBoxScore): SavedTeamBoxScore {
+  return {
+    goals: b.goals,
+    periodGoals: [...b.periodGoals] as [number, number, number, number],
+    shots: b.shots,
+    periodShots: [...b.periodShots] as [number, number, number, number],
+    shotsWide: b.shotsWide,
+    postsHit: b.postsHit,
+    faceoffsWon: b.faceoffsWon,
+    faceoffsTotal: b.faceoffsTotal,
+    periodFaceoffsWon: [...b.periodFaceoffsWon] as [number, number, number, number],
+    blockedShots: b.blockedShots,
+    periodBlocks: [...b.periodBlocks] as [number, number, number, number],
+    hits: b.hits,
+    periodHits: [...b.periodHits] as [number, number, number, number],
+    powerPlays: b.powerPlays,
+    powerPlayGoals: b.powerPlayGoals,
+    shortHandedGoals: b.shortHandedGoals,
+    emptyNetGoals: b.emptyNetGoals,
+    penaltyMinutes: b.penaltyMinutes,
+    periodPIM: [...b.periodPIM] as [number, number, number, number],
+  };
+}
+
+function serializeKeyEvents(events: MatchEventItem[]): SavedMatchEvent[] {
+  return events
+    .filter((ev) => KEY_EVENT_KINDS.has(ev.kind))
+    .map((ev) => ({
+      id: ev.id,
+      period: ev.period,
+      timeStr: ev.timeStr,
+      cumTimeStr: ev.cumTimeStr,
+      teamSide: ev.teamSide,
+      kind: ev.kind as SavedMatchEventKind,
+      strengthBadge: ev.strengthBadge,
+      isPowerPlay: ev.isPowerPlay,
+      isShortHanded: ev.isShortHanded,
+      isEmptyNet: ev.isEmptyNet,
+      isComboMoment: ev.isComboMoment,
+      headline: ev.headline,
+      detail: ev.detail,
+      duelBadge: ev.duelBadge,
+      homeScore: ev.homeScore,
+      awayScore: ev.awayScore,
+    }));
+}
+
+function serializeMatchEntry(
+  payload: MatchCompletionPayload,
+  effectiveCoinReward: number,
+  extra: { pointsEarned?: number; outcomeType?: MatchOutcomeType }
+): MatchHistoryEntry {
+  const { result, opponentClubId, lengthMode, won, category, eventId, roundNumber, opponentTargetOvr } =
+    payload;
+  const threeStars: SavedMatchStar[] = result.threeStars.map((s) => ({
+    playerId: s.playerId,
+    fullName: s.fullName,
+    teamSide: s.teamSide,
+    position: s.position,
+    slot: s.slot,
+    goals: s.goals,
+    assists: s.assists,
+    shots: s.shots,
+    hits: s.hits,
+    blocks: s.blocks,
+    saves: s.saves,
+    shotsAgainst: s.shotsAgainst,
+    plusMinus: s.plusMinus,
+  }));
+
+  const playerBoxScore: SavedMatchPlayerStat[] = Object.values(result.playerStats)
+    .filter((p) => p.toiSec > 0 || p.goalieSec > 0 || p.shots > 0 || p.saves > 0)
+    .map((p) => ({
+      playerId: p.playerId,
+      fullName: p.fullName,
+      teamSide: p.teamSide,
+      position: p.position,
+      slot: p.slot,
+      goals: p.goals,
+      assists: p.assists,
+      plusMinus: p.plusMinus,
+      shots: p.shots,
+      hits: p.hits,
+      blocks: p.blocks,
+      pim: p.pim,
+      toiSec: Math.round(p.toiSec),
+      saves: p.saves,
+      shotsAgainst: p.shotsAgainst,
+      goalsAgainst: p.goalsAgainst,
+    }));
+
+  return {
+    id: `m-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    playedAt: Date.now(),
+    opponentClubId,
+    opponentName: result.awayTeam.name,
+    opponentCode: result.awayTeam.shortCode,
+    homeGoals: result.homeStats.goals,
+    awayGoals: result.awayStats.goals,
+    periodGoalsHome: [...result.homeStats.periodGoals] as [number, number, number, number],
+    periodGoalsAway: [...result.awayStats.periodGoals] as [number, number, number, number],
+    homeShots: result.homeStats.shots,
+    awayShots: result.awayStats.shots,
+    wentToOvertime: result.wentToOvertime,
+    wentToShootout: result.wentToShootout,
+    won,
+    coinReward: effectiveCoinReward,
+    lengthMode,
+    threeStarNames: result.threeStars.map((s) => s.fullName),
+    category,
+    eventId,
+    roundNumber,
+    opponentTargetOvr,
+    pointsEarned: extra.pointsEarned,
+    outcomeType: extra.outcomeType,
+    homeBoxScore: serializeBoxScore(result.homeStats),
+    awayBoxScore: serializeBoxScore(result.awayStats),
+    threeStars,
+    keyEvents: serializeKeyEvents(result.events),
+    playerBoxScore,
+  };
+}
+
+function normalizeTestCupProgress(raw?: Partial<TestCupProgress>): TestCupProgress {
+  const base = createEmptyTestCupProgress();
+  if (!raw) return base;
+  const completedRounds = Array.isArray(raw.completedRounds)
+    ? Array.from(new Set(raw.completedRounds.filter((n) => Number.isInteger(n) && n >= 1 && n <= 10))).sort(
+        (a, b) => a - b
+      )
+    : [];
+  const regWins = Math.max(0, Number(raw.regWins) || 0);
+  const otWins = Math.max(0, Number(raw.otWins) || 0);
+  const otLosses = Math.max(0, Number(raw.otLosses) || 0);
+  const regLosses = Math.max(0, Number(raw.regLosses) || 0);
+  const gamesPlayed = regWins + otWins + otLosses + regLosses;
+  return {
+    eventId: 'test-cup-10',
+    starterBonusClaimed: Boolean(raw.starterBonusClaimed),
+    startedAt: typeof raw.startedAt === 'number' ? raw.startedAt : undefined,
+    completedAt: typeof raw.completedAt === 'number' ? raw.completedAt : undefined,
+    completedRounds,
+    gamesPlayed,
+    regWins,
+    otWins,
+    otLosses,
+    regLosses,
+    goalsFor: Math.max(0, Number(raw.goalsFor) || 0),
+    goalsAgainst: Math.max(0, Number(raw.goalsAgainst) || 0),
+    points: regWins * 3 + otWins * 2 + otLosses,
+  };
 }
 
 function isAvailableForLineup(inst: OwnedCardInstance): boolean {
@@ -349,6 +536,9 @@ function createStarterProfile(input: NewClubInput): UserClubProfile {
     captaincy,
     tactics: { ...DEFAULT_MATCH_TACTICS },
     matchHistory: [],
+    eventHistory: [],
+    exhibitionHistory: [],
+    testCup10: createEmptyTestCupProgress(),
   };
 }
 
@@ -366,6 +556,12 @@ function loadProfile(): UserClubProfile | null {
     const lines = parsed.lines as [LineFormation, LineFormation, LineFormation, LineFormation];
     const auto = buildAutoSpecialTeamsAndCaptaincy(collection, lines);
 
+    const legacyHistory = Array.isArray(parsed.matchHistory) ? parsed.matchHistory : [];
+    const exhibitionHistory = Array.isArray(parsed.exhibitionHistory)
+      ? parsed.exhibitionHistory.slice(0, 20)
+      : legacyHistory.slice(0, 20).map((m) => ({ ...m, category: m.category ?? 'EXHIBITION' }));
+    const eventHistory = Array.isArray(parsed.eventHistory) ? parsed.eventHistory.slice(0, 10) : [];
+
     return {
       ...parsed,
       crest: resolveCrestArchetype(parsed.crest),
@@ -375,7 +571,10 @@ function loadProfile(): UserClubProfile | null {
       specialTeams: parsed.specialTeams ?? auto.specialTeams,
       captaincy: parsed.captaincy ?? auto.captaincy,
       tactics: { ...DEFAULT_MATCH_TACTICS, ...(parsed.tactics ?? {}) },
-      matchHistory: Array.isArray(parsed.matchHistory) ? parsed.matchHistory.slice(0, 10) : [],
+      matchHistory: legacyHistory.slice(0, 20),
+      eventHistory,
+      exhibitionHistory,
+      testCup10: normalizeTestCupProgress(parsed.testCup10),
     };
   } catch {
     return null;
@@ -638,10 +837,50 @@ export function useGameStore() {
     });
   }, []);
 
+  const claimTestCupStarterBonus = useCallback(() => {
+    setProfile((prev) => {
+      if (!prev) return prev;
+      const cup = normalizeTestCupProgress(prev.testCup10);
+      if (cup.starterBonusClaimed) return prev;
+      return {
+        ...prev,
+        coins: prev.coins + TEST_CUP_10_CONFIG.starterBonusCoins,
+        testCup10: {
+          ...cup,
+          starterBonusClaimed: true,
+          startedAt: cup.startedAt ?? Date.now(),
+        },
+      };
+    });
+  }, []);
+
   const recordMatchResult = useCallback((payload: MatchCompletionPayload) => {
     setProfile((prev) => {
       if (!prev) return prev;
-      const { won, coinReward, result, opponentClubId, lengthMode } = payload;
+      const { won, result, category, eventId, roundNumber } = payload;
+
+      const isTestCupEvent =
+        category === 'EVENT' &&
+        eventId === TEST_CUP_10_CONFIG.id &&
+        typeof roundNumber === 'number' &&
+        roundNumber >= 1 &&
+        roundNumber <= 10;
+
+      const currentCup = normalizeTestCupProgress(prev.testCup10);
+
+      // Guard against counting the same TEST CUP 10 round twice
+      if (isTestCupEvent && currentCup.completedRounds.includes(roundNumber)) {
+        return prev;
+      }
+
+      const eventOutcome = isTestCupEvent
+        ? evaluateEventOutcome(won, result.wentToOvertime, result.wentToShootout)
+        : null;
+      const effectiveCoinReward = eventOutcome ? eventOutcome.coinReward : payload.coinReward;
+      const starterBonusGrant =
+        isTestCupEvent && !currentCup.starterBonusClaimed
+          ? TEST_CUP_10_CONFIG.starterBonusCoins
+          : 0;
 
       const homeStatsList = Object.values(result.playerStats).filter(
         (p) => p.teamSide === 'HOME'
@@ -779,33 +1018,52 @@ export function useGameStore() {
         };
       });
 
-      const historyEntry: MatchHistoryEntry = {
-        id: `m-${Date.now().toString(36)}`,
-        playedAt: Date.now(),
-        opponentClubId,
-        opponentName: result.awayTeam.name,
-        opponentCode: result.awayTeam.shortCode,
-        homeGoals: result.homeStats.goals,
-        awayGoals: result.awayStats.goals,
-        periodGoalsHome: [...result.homeStats.periodGoals] as [number, number, number, number],
-        periodGoalsAway: [...result.awayStats.periodGoals] as [number, number, number, number],
-        homeShots: result.homeStats.shots,
-        awayShots: result.awayStats.shots,
-        wentToOvertime: result.wentToOvertime,
-        wentToShootout: result.wentToShootout,
-        won,
-        coinReward,
-        lengthMode,
-        threeStarNames: result.threeStars.map((s) => s.fullName),
-      };
+      const historyEntry = serializeMatchEntry(payload, effectiveCoinReward, {
+        pointsEarned: eventOutcome?.pointsEarned,
+        outcomeType: eventOutcome?.outcomeType,
+      });
+
+      let nextEventHistory = prev.eventHistory ?? [];
+      let nextExhibitionHistory = prev.exhibitionHistory ?? [];
+      let nextTestCup = currentCup;
+
+      if (isTestCupEvent && eventOutcome) {
+        nextEventHistory = [historyEntry, ...nextEventHistory].slice(0, 10);
+        const completedRounds = [...currentCup.completedRounds, roundNumber].sort((a, b) => a - b);
+        const regWins = currentCup.regWins + (eventOutcome.outcomeType === 'REG_WIN' ? 1 : 0);
+        const otWins = currentCup.otWins + (eventOutcome.outcomeType === 'OT_WIN' ? 1 : 0);
+        const otLosses = currentCup.otLosses + (eventOutcome.outcomeType === 'OT_LOSS' ? 1 : 0);
+        const regLosses = currentCup.regLosses + (eventOutcome.outcomeType === 'REG_LOSS' ? 1 : 0);
+        const gamesPlayed = regWins + otWins + otLosses + regLosses;
+        nextTestCup = {
+          eventId: 'test-cup-10',
+          starterBonusClaimed: true,
+          startedAt: currentCup.startedAt ?? Date.now(),
+          completedAt: gamesPlayed >= 10 ? Date.now() : currentCup.completedAt,
+          completedRounds,
+          gamesPlayed,
+          regWins,
+          otWins,
+          otLosses,
+          regLosses,
+          goalsFor: currentCup.goalsFor + result.homeStats.goals,
+          goalsAgainst: currentCup.goalsAgainst + result.awayStats.goals,
+          points: regWins * 3 + otWins * 2 + otLosses,
+        };
+      } else {
+        nextExhibitionHistory = [historyEntry, ...nextExhibitionHistory].slice(0, 20);
+      }
 
       return {
         ...prev,
         wins: prev.wins + (won ? 1 : 0),
         losses: prev.losses + (won ? 0 : 1),
-        coins: Math.max(0, prev.coins + coinReward),
+        coins: Math.max(0, prev.coins + effectiveCoinReward + starterBonusGrant),
         collection: nextCollection,
-        matchHistory: [historyEntry, ...(prev.matchHistory ?? [])].slice(0, 10),
+        matchHistory: [historyEntry, ...(prev.matchHistory ?? [])].slice(0, 20),
+        eventHistory: nextEventHistory,
+        exhibitionHistory: nextExhibitionHistory,
+        testCup10: nextTestCup,
       };
     });
   }, []);
@@ -827,6 +1085,7 @@ export function useGameStore() {
     autoOptimizeLineup,
     openPack,
     addCoins,
+    claimTestCupStarterBonus,
     recordMatchResult,
     resetClub,
   };

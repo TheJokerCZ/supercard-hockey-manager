@@ -1,15 +1,19 @@
 import React, { useMemo, useState } from 'react';
 import {
   ChevronRight,
+  Coins,
+  FlaskConical,
+  Globe,
   Layers,
-  Library,
   Play,
   Shield,
+  Star,
   Swords,
+  Trophy,
 } from 'lucide-react';
 import {
   AppTab,
-  ClubTeam,
+  MatchHistoryEntry,
   OwnedCardInstance,
   PlayerTemplate,
   RARITY_META,
@@ -17,30 +21,65 @@ import {
 } from '../../types/game';
 import { TeamPowerSummary, getEffectiveCardStats } from '../../engine/cardMath';
 import { CARD_SERIES_LIST } from '../../data/cardSeries';
-import { CLUBS } from '../../data/clubs';
+import { getClubById } from '../../data/clubs';
 import { PLAYERS, getPlayerById } from '../../data/players';
+import {
+  TEST_CUP_10_CONFIG,
+  TestCupRound,
+  createEmptyTestCupProgress,
+  getNextTestCupRound,
+} from '../../data/events';
 import { useDesignTheme } from '../../themes/ThemeContext';
 import { ClubCrest } from '../club/ClubCrest';
 import { HockeyCard } from '../card/HockeyCard';
 import { CardDetailModal, InspectableCardItem } from '../card/CardDetailModal';
 import { ExhibitionMatchModal } from '../match/ExhibitionMatchModal';
+import { MatchCenterModal, MatchCenterTab } from '../match/MatchCenterModal';
+import { MatchDetailModal } from '../match/MatchDetailModal';
 import type { MatchCompletionPayload } from '../../store/useGameStore';
 
 interface HomeScreenProps {
   profile: UserClubProfile;
   power: TeamPowerSummary;
   onNavigate: (tab: AppTab) => void;
+  onClaimTestCupStarterBonus: () => void;
   onRecordMatchResult: (payload: MatchCompletionPayload) => void;
 }
 
 type HomeShowcaseTab = 'CARDS' | 'SERIES' | 'SEASON';
 
-const FEATURED_RIVAL_IDS = ['nfb', 'fdt', 'slv', 'gbs'] as const;
+function getStarMini(entry: MatchHistoryEntry): { name: string; stat: string } | null {
+  const star = entry.threeStars?.[0];
+  if (star) {
+    const shortName = star.fullName.split(' ').slice(-1)[0] ?? star.fullName;
+    const stat =
+      star.position === 'G'
+        ? `${star.saves}/${star.shotsAgainst}`
+        : `${star.goals}G ${star.assists}A`;
+    return { name: shortName, stat };
+  }
+  const fallback = entry.threeStarNames?.[0];
+  if (fallback) {
+    return { name: fallback.split(' ').slice(-1)[0] ?? fallback, stat: 'MVP' };
+  }
+  return null;
+}
 
-function getClubAvgOvr(clubId: string): number {
-  const roster = PLAYERS.filter((p) => p.clubId === clubId);
-  if (roster.length === 0) return 78;
-  return Math.round(roster.reduce((sum, p) => sum + p.baseOvr, 0) / roster.length);
+function getScoreboardStatus(entry: MatchHistoryEntry): { label: string; dot: string } {
+  const label = entry.wentToShootout
+    ? 'FIN SN'
+    : entry.wentToOvertime
+    ? 'FIN PP'
+    : 'FIN';
+  const dot =
+    entry.outcomeType === 'OT_WIN'
+      ? '#38bdf8'
+      : entry.outcomeType === 'OT_LOSS'
+      ? '#f59e0b'
+      : entry.won
+      ? '#22c55e'
+      : '#f43f5e';
+  return { label, dot };
 }
 
 interface RadialGaugeProps {
@@ -97,11 +136,15 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   profile,
   power,
   onNavigate,
+  onClaimTestCupStarterBonus,
   onRecordMatchResult,
 }) => {
   const { openStudio } = useDesignTheme();
   const [inspectIndex, setInspectIndex] = useState<number | null>(null);
   const [showExhibition, setShowExhibition] = useState(false);
+  const [activeEventRound, setActiveEventRound] = useState<TestCupRound | null>(null);
+  const [matchCenterTab, setMatchCenterTab] = useState<MatchCenterTab | null>(null);
+  const [inspectedMatch, setInspectedMatch] = useState<MatchHistoryEntry | null>(null);
   const [phaseNotice, setPhaseNotice] = useState<'SEASON' | null>(null);
   const [showcaseTab, setShowcaseTab] = useState<HomeShowcaseTab>('CARDS');
 
@@ -136,23 +179,31 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       ? topInspectItems[inspectIndex]
       : null;
 
-  const rivalClubs = useMemo(() => {
-    const mapped = FEATURED_RIVAL_IDS.map((id) => CLUBS.find((c) => c.id === id)).filter(
-      (c): c is ClubTeam => Boolean(c)
-    );
-    const list = mapped.length > 0 ? mapped : CLUBS.slice(0, 4);
-    return list.map((club, index) => ({
-      club,
-      avgOvr: getClubAvgOvr(club.id),
-      badge: index === 0 ? 'LIVE' : index === 1 ? 'HRÁT' : '5v5',
-    }));
-  }, []);
+  const cup = profile.testCup10 ?? createEmptyTestCupProgress();
+  const eventHistory = useMemo(
+    () => (profile.eventHistory ?? []).slice(0, 10),
+    [profile.eventHistory]
+  );
+  const exhibitionCount = (profile.exhibitionHistory ?? []).length;
+  const nextRound = useMemo(() => getNextTestCupRound(cup), [cup]);
+  const nextOpponent = useMemo(
+    () => (nextRound ? getClubById(nextRound.clubId) : undefined),
+    [nextRound]
+  );
+  const homeCode = (profile.shortCode || 'PIL').toUpperCase().slice(0, 3);
 
-  const primaryRival = rivalClubs[0];
   const starCard = topCards[0] ?? null;
   const tierMeta = RARITY_META[power.tier];
   const capFree = Math.max(0, power.capLimit - power.capUsed);
   const capUsedPct = power.capLimit > 0 ? (power.capUsed / power.capLimit) * 100 : 0;
+
+  const launchEventRound = (round: TestCupRound) => {
+    if (!cup.starterBonusClaimed) {
+      onClaimTestCupStarterBonus();
+    }
+    setMatchCenterTab(null);
+    setActiveEventRound(round);
+  };
 
   return (
     <div className="px-3.5 py-3 space-y-3.5 pb-6">
@@ -166,78 +217,176 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         </span>
       </div>
 
-      {/* Horizontal Diagonal Split-Team Matchup Rings */}
-      <div className="flex gap-3.5 overflow-x-auto no-scrollbar py-0.5 px-0.5">
-        {rivalClubs.map(({ club, badge }, idx) => {
-          const isLive = idx === 0;
-          return (
-            <button
-              key={club.id}
-              onClick={() => {
-                setShowExhibition(true);
-              }}
-              className="flex flex-col items-center gap-1.5 shrink-0 cursor-pointer group"
-            >
-              <div
-                className="relative w-[62px] h-[62px] rounded-full p-[2.5px] transition-transform group-active:scale-95"
-                style={{ backgroundColor: isLive ? '#0a9cff' : '#3a3e45' }}
-              >
-                <div className="w-full h-full rounded-full relative overflow-hidden bg-white">
-                  <div
-                    className="absolute inset-0"
-                    style={{
-                      backgroundColor: `${profile.primaryColor}24`,
-                      clipPath: 'polygon(0 0, 100% 0, 0 100%)',
-                    }}
-                  />
-                  <div
-                    className="absolute inset-0"
-                    style={{
-                      backgroundColor: `${club.primaryColor}2c`,
-                      clipPath: 'polygon(100% 0, 100% 100%, 0 100%)',
-                    }}
-                  />
-                  <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                    <div className="w-[74px] h-[1.5px] bg-black/35 -rotate-45" />
-                  </div>
-                  <div className="absolute top-[5px] left-[5px]">
-                    <ClubCrest
-                      crest={profile.crest}
-                      primaryColor={profile.primaryColor}
-                      secondaryColor={profile.secondaryColor}
-                      size={22}
-                    />
-                  </div>
-                  <div className="absolute bottom-[5px] right-[5px]">
-                    <ClubCrest
-                      crest={club.crest}
-                      primaryColor={club.primaryColor}
-                      secondaryColor={club.secondaryColor}
-                      size={22}
-                    />
-                  </div>
-                </div>
+      {/* NHL-Style Event Scoreboard (max 10 played TEST CUP 10 matches, 2 side-by-side) */}
+      <div className="space-y-2">
+        <div className="flex items-center justify-between gap-2 px-0.5">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="inline-flex items-center gap-1 rounded bg-[#0a9cff]/15 border border-[#0a9cff]/35 px-1.5 py-0.5 text-[9.5px] font-bold tracking-wide text-[#0a9cff] shrink-0">
+              <Trophy className="w-2.5 h-2.5" />
+              {TEST_CUP_10_CONFIG.name}
+            </span>
+            <span className="font-mono-num text-[10.5px] t-text-muted truncate">
+              {cup.gamesPlayed}/10 odehráno
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setMatchCenterTab(eventHistory.length > 0 ? 'PLAYED' : 'UPCOMING')}
+            className="text-[11px] font-semibold text-[#0a9cff] inline-flex items-center gap-0.5 shrink-0 hover:opacity-85 transition"
+          >
+            Všechny zápasy
+            <ChevronRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        {eventHistory.length === 0 ? (
+          <div className="t-panel p-3.5 flex flex-col gap-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="font-heading text-[13px] font-bold t-text leading-tight">
+                  Scoreboard {TEST_CUP_10_CONFIG.name}
+                </p>
+                <p className="text-[11px] t-text-muted mt-0.5 leading-snug">
+                  Zde se zobrazí odehrané zápasy eventu (2 vedle sebe, max. 10) s hvězdou a statistikami.
+                </p>
               </div>
-              <span
-                className="px-2 py-[2px] rounded-full text-[9px] font-bold tracking-wide text-white leading-none"
-                style={{ backgroundColor: isLive ? '#0a9cff' : '#1b8bd6' }}
-              >
-                {badge}
+              <span className="w-9 h-9 rounded-xl bg-[#0a9cff]/12 border border-[#0a9cff]/30 text-[#0a9cff] flex items-center justify-center shrink-0">
+                <Trophy className="w-4 h-4" />
               </span>
-            </button>
-          );
-        })}
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setMatchCenterTab('UPCOMING')}
+                className="nhl-outline-btn py-2 text-[11px]"
+              >
+                Nejbližší zápasy (10)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (nextRound) launchEventRound(nextRound);
+                }}
+                className="nhl-cta-pill py-2 text-[11px]"
+              >
+                {cup.starterBonusClaimed ? 'Hrát Kolo 1' : '+250 mincí & Hrát K1'}
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="flex gap-2.5 overflow-x-auto snap-x snap-mandatory no-scrollbar pb-0.5">
+            {eventHistory.map((m) => {
+              const opp = getClubById(m.opponentClubId);
+              const awayCode = (m.opponentCode || opp?.code || 'OPP').toUpperCase().slice(0, 3);
+              const st = getScoreboardStatus(m);
+              const star = getStarMini(m);
+
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => setInspectedMatch(m)}
+                  className="w-[calc(50%-5px)] shrink-0 snap-start t-panel p-2.5 text-left hover:border-[#343942] transition active:scale-[0.98] flex flex-col justify-between"
+                >
+                  {/* Status + Round */}
+                  <div className="flex items-center justify-between gap-1 mb-2">
+                    <span className="inline-flex items-center gap-1 rounded bg-[#1a1d22] border border-[#2b2f37] px-1.5 py-[2px] font-mono-num text-[8.5px] font-bold t-text leading-none">
+                      <span
+                        className="w-1.5 h-1.5 rounded-full shrink-0"
+                        style={{ backgroundColor: st.dot }}
+                      />
+                      {st.label}
+                    </span>
+                    <span className="font-mono-num text-[9px] font-bold text-[#0a9cff]">
+                      {m.roundNumber ? `K${m.roundNumber}` : 'CUP'}
+                    </span>
+                  </div>
+
+                  {/* Teams (3-letter codes) + SOG + Scores */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-1.5">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <ClubCrest
+                          crest={profile.crest}
+                          primaryColor={profile.primaryColor}
+                          secondaryColor={profile.secondaryColor}
+                          size={22}
+                        />
+                        <div className="min-w-0">
+                          <p className="font-heading text-[12px] font-extrabold t-text leading-none">
+                            {homeCode}
+                          </p>
+                          <p className="font-mono-num text-[8.5px] t-text-muted leading-none mt-0.5">
+                            SOG {m.homeShots}
+                          </p>
+                        </div>
+                      </div>
+                      <span
+                        className={`font-mono-num text-[18px] font-extrabold leading-none ${
+                          m.homeGoals >= m.awayGoals ? 't-text' : 't-text-muted'
+                        }`}
+                      >
+                        {m.homeGoals}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-1.5">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <ClubCrest
+                          crest={opp?.crest ?? 'blades'}
+                          primaryColor={opp?.primaryColor ?? '#3b82f6'}
+                          secondaryColor={opp?.secondaryColor ?? '#0f172a'}
+                          size={22}
+                        />
+                        <div className="min-w-0">
+                          <p className="font-heading text-[12px] font-extrabold t-text-sec leading-none">
+                            {awayCode}
+                          </p>
+                          <p className="font-mono-num text-[8.5px] t-text-muted leading-none mt-0.5">
+                            SOG {m.awayShots}
+                          </p>
+                        </div>
+                      </div>
+                      <span
+                        className={`font-mono-num text-[18px] font-extrabold leading-none ${
+                          m.awayGoals >= m.homeGoals ? 't-text' : 't-text-muted'
+                        }`}
+                      >
+                        {m.awayGoals}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Star of the Game Micro-box */}
+                  {star && (
+                    <div className="mt-2 t-panel-inset px-2 py-1 flex items-center justify-between gap-1 text-[9.5px]">
+                      <span className="inline-flex items-center gap-1 min-w-0 t-text truncate">
+                        <Star className="w-2.5 h-2.5 text-amber-400 fill-amber-400 shrink-0" />
+                        <span className="font-bold truncate">{star.name}</span>
+                      </span>
+                      <span className="font-mono-num font-bold text-[#0a9cff] shrink-0 text-[9px]">
+                        {star.stat}
+                      </span>
+                    </div>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
-      {/* Broadcast Matchday Card */}
+      {/* Broadcast Event Hub Card (TEST CUP 10) */}
       <div className="t-panel p-3.5 space-y-3">
         <div className="flex items-center justify-between gap-2">
           <span className="inline-flex items-center gap-1.5 rounded-md bg-[#1a1d22] border border-[#2b2f37] px-2 py-1 text-[10px] font-bold tracking-wider uppercase t-text">
             <span className="w-1.5 h-1.5 rounded-full bg-[#22c55e]" />
-            Exhibice · 5v5
+            {nextRound
+              ? `TEST CUP 10 · KOLO ${nextRound.roundNumber}/10 · STD`
+              : 'TEST CUP 10 · DOKONČENO'}
           </span>
-          <span className="font-mono-num text-[10.5px] font-semibold t-text-muted">
-            {profile.wins}V–{profile.losses}P
+          <span className="font-mono-num text-[10.5px] font-semibold text-[#0a9cff]">
+            {cup.points} b. ({cup.regWins}-{cup.otWins}-{cup.otLosses}-{cup.regLosses})
           </span>
         </div>
 
@@ -252,7 +401,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               />
               <div className="min-w-0">
                 <p className="font-heading text-[15.5px] font-bold t-text truncate leading-tight">
-                  {profile.clubName}
+                  {homeCode}{' '}
+                  <span className="text-[11px] font-normal t-text-muted">· {profile.clubName}</span>
                 </p>
                 <p className="text-[11px] t-text-muted font-mono-num leading-tight mt-0.5">
                   {tierMeta.label} · CHEM +{power.totalChemistryPoints}
@@ -264,30 +414,54 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             </span>
           </div>
 
-          {primaryRival && (
+          {nextRound && nextOpponent ? (
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2.5 min-w-0">
                 <ClubCrest
-                  crest={primaryRival.club.crest}
-                  primaryColor={primaryRival.club.primaryColor}
-                  secondaryColor={primaryRival.club.secondaryColor}
+                  crest={nextOpponent.crest}
+                  primaryColor={nextOpponent.primaryColor}
+                  secondaryColor={nextOpponent.secondaryColor}
                   size={34}
                 />
                 <div className="min-w-0">
                   <p className="font-heading text-[15.5px] font-bold t-text-sec truncate leading-tight">
-                    {primaryRival.club.fullName}
+                    {nextOpponent.code}{' '}
+                    <span className="text-[11px] font-normal t-text-muted">
+                      · {nextOpponent.fullName}
+                    </span>
                   </p>
                   <p className="text-[11px] t-text-muted font-mono-num leading-tight mt-0.5">
-                    {primaryRival.club.division} · PIL
+                    {nextRound.label} · 60V / 50VPP / 40R / 20P
                   </p>
                 </div>
               </div>
               <span className="font-mono-num text-[26px] font-extrabold t-text-muted leading-none">
-                {primaryRival.avgOvr}
+                {nextRound.targetOvr}
               </span>
+            </div>
+          ) : (
+            <div className="t-panel-inset px-3 py-2.5 text-center">
+              <p className="font-heading text-xs font-bold text-emerald-400">
+                Odehrál jsi všech 10 zápasů TEST CUP 10!
+              </p>
+              <p className="text-[10.5px] t-text-muted mt-0.5 font-mono-num">
+                Skóre {cup.goalsFor}:{cup.goalsAgainst} · Celkem {cup.points} bodů
+              </p>
             </div>
           )}
         </div>
+
+        {/* Starter Bonus Claim Banner */}
+        {!cup.starterBonusClaimed && (
+          <button
+            type="button"
+            onClick={onClaimTestCupStarterBonus}
+            className="w-full py-2.5 px-3 rounded-xl bg-amber-500/18 border border-amber-400/45 text-amber-200 text-xs font-bold inline-flex items-center justify-center gap-1.5 hover:bg-amber-500/25 transition"
+          >
+            <Coins className="w-4 h-4" />
+            Vyzvednout startovní bonus +{TEST_CUP_10_CONFIG.starterBonusCoins} mincí
+          </button>
+        )}
 
         {/* Key Player Highlight Sub-card */}
         {starCard && (
@@ -332,36 +506,33 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         {/* 3 Electric-Blue Outline Buttons */}
         <div className="grid grid-cols-3 gap-2 pt-0.5">
           <button
-            onClick={() => {
-              onNavigate('LINEUP');
-            }}
-            className="nhl-outline-btn py-2 px-1.5 text-[11.5px] inline-flex items-center justify-center gap-1"
+            onClick={() => setMatchCenterTab('UPCOMING')}
+            className="nhl-outline-btn py-2 px-1.5 text-[11px] inline-flex items-center justify-center gap-1"
           >
             <Layers className="w-3.5 h-3.5" />
-            <span>Sestava</span>
+            <span>Nejbližší</span>
           </button>
           <button
-            onClick={() => {
-              onNavigate('CARDS');
-            }}
-            className="nhl-outline-btn py-2 px-1.5 text-[11.5px] inline-flex items-center justify-center gap-1"
+            onClick={() => setMatchCenterTab('LEADERBOARD')}
+            className="nhl-outline-btn py-2 px-1.5 text-[11px] inline-flex items-center justify-center gap-1"
           >
-            <Library className="w-3.5 h-3.5" />
-            <span>Karty</span>
+            <Globe className="w-3.5 h-3.5" />
+            <span>Žebříček</span>
           </button>
           <button
             onClick={() => {
-              setShowExhibition(true);
+              if (nextRound) launchEventRound(nextRound);
+              else setMatchCenterTab('LEADERBOARD');
             }}
-            className="nhl-outline-btn py-2 px-1.5 text-[11.5px] inline-flex items-center justify-center gap-1"
+            className="nhl-outline-btn py-2 px-1.5 text-[11px] inline-flex items-center justify-center gap-1"
           >
             <Swords className="w-3.5 h-3.5" />
-            <span>Hrát zápas</span>
+            <span>{nextRound ? `Hrát K${nextRound.roundNumber}` : 'Výsledky'}</span>
           </button>
         </div>
       </div>
 
-      {/* Team Form / Hot Streak Spotlight Card */}
+      {/* Team Form & Exhibition Test Card */}
       <div className="t-panel overflow-hidden">
         <div
           className="px-4 py-3 flex items-center justify-between gap-2 border-b border-[var(--border-color)]"
@@ -379,7 +550,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             />
             <div className="min-w-0">
               <p className="text-[9.5px] font-bold uppercase tracking-widest text-[#9aa3b2]">
-                Týmová forma
+                Týmová forma · Trénink
               </p>
               <p className="font-heading text-[14.5px] font-extrabold uppercase tracking-tight t-text truncate leading-tight">
                 {profile.clubName}
@@ -396,7 +567,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           </div>
         </div>
 
-        <div className="p-3.5">
+        <div className="p-3.5 space-y-2.5">
           <div className="flex items-center justify-around py-1">
             <RadialGauge
               pct={power.avgOvr}
@@ -416,11 +587,22 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
           <button
             onClick={() => {
+              setActiveEventRound(null);
               setShowExhibition(true);
             }}
-            className="mt-3 w-full nhl-cta-pill py-3 text-[13px]"
+            className="w-full nhl-cta-pill py-3 text-[13px]"
           >
-            Hrát exhibiční zápas
+            Hrát exhibiční test
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setMatchCenterTab('EXHIBITION')}
+            className="w-full py-1.5 text-[11px] font-semibold t-text-muted hover:t-text inline-flex items-center justify-center gap-1.5 transition"
+          >
+            <FlaskConical className="w-3.5 h-3.5 text-[#0a9cff]" />
+            Historie exhibičních zápasů ({exhibitionCount}/20)
+            <ChevronRight className="w-3.5 h-3.5" />
           </button>
         </div>
       </div>
@@ -578,11 +760,40 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         />
       )}
 
-      {showExhibition && (
+      {matchCenterTab !== null && (
+        <MatchCenterModal
+          profile={profile}
+          teamOvr={power.avgOvr}
+          initialTab={matchCenterTab}
+          onClaimStarterBonus={onClaimTestCupStarterBonus}
+          onStartEventRound={launchEventRound}
+          onStartExhibition={() => {
+            setMatchCenterTab(null);
+            setActiveEventRound(null);
+            setShowExhibition(true);
+          }}
+          onInspectMatch={(entry) => setInspectedMatch(entry)}
+          onClose={() => setMatchCenterTab(null)}
+        />
+      )}
+
+      {inspectedMatch && (
+        <MatchDetailModal
+          entry={inspectedMatch}
+          profile={profile}
+          onClose={() => setInspectedMatch(null)}
+        />
+      )}
+
+      {(showExhibition || activeEventRound) && (
         <ExhibitionMatchModal
           profile={profile}
+          eventRound={activeEventRound}
           onRecordResult={onRecordMatchResult}
-          onClose={() => setShowExhibition(false)}
+          onClose={() => {
+            setShowExhibition(false);
+            setActiveEventRound(null);
+          }}
         />
       )}
 

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   Coins,
+  Download,
   Home,
   Layers,
   Library,
@@ -12,10 +13,13 @@ import {
 import { AppTab, RARITY_META } from './types/game';
 import { calculateTeamPowerAndTier } from './engine/cardMath';
 import { useGameStore } from './store/useGameStore';
+import { usePwaInstall } from './hooks/usePwaInstall';
+import { syncTestCupLeaderboard } from './services/leaderboardService';
 import { ThemeProvider, useDesignTheme } from './themes/ThemeContext';
 import { ClubCrest } from './components/club/ClubCrest';
 import { DesignStudioModal } from './components/design/DesignStudioModal';
 import { GameRulesModal } from './components/rules/GameRulesModal';
+import { InstallAppModal } from './components/pwa/InstallAppModal';
 import { OnboardingScreen } from './components/screens/OnboardingScreen';
 import { HomeScreen } from './components/screens/HomeScreen';
 import { LineupScreen } from './components/screens/LineupScreen';
@@ -50,10 +54,12 @@ function AppInner() {
     autoOptimizeLineup,
     openPack,
     addCoins,
+    claimTestCupStarterBonus,
     recordMatchResult,
     resetClub,
   } = useGameStore();
 
+  const pwaInstall = usePwaInstall();
   const [tab, setTab] = useState<AppTab>('HOME');
   const [rulesOpen, setRulesOpen] = useState(false);
   const mainRef = useRef<HTMLElement>(null);
@@ -66,6 +72,15 @@ function AppInner() {
     if (!profile) return null;
     return calculateTeamPowerAndTier(profile);
   }, [profile]);
+
+  const syncKey = profile?.testCup10
+    ? `${profile.testCup10.gamesPlayed}:${profile.testCup10.points}:${profile.testCup10.goalsFor}:${profile.testCup10.goalsAgainst}:${profile.clubName}:${profile.shortCode}:${profile.crest}:${profile.primaryColor}`
+    : '';
+
+  useEffect(() => {
+    if (!profile || !power || !profile.testCup10 || profile.testCup10.gamesPlayed <= 0) return;
+    void syncTestCupLeaderboard(profile, power.avgOvr);
+  }, [syncKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!profile || !power) {
     return (
@@ -111,6 +126,18 @@ function AppInner() {
             </button>
 
             <div className="shrink-0 flex items-center gap-1.5">
+              {!pwaInstall.isStandalone && (
+                <button
+                  type="button"
+                  onClick={() => void pwaInstall.triggerInstall()}
+                  className="w-8 h-8 rounded-full t-panel-inset flex items-center justify-center text-[#0a9cff] hover:opacity-90 transition"
+                  title="Nainstalovat aplikaci do telefonu"
+                  aria-label="Nainstalovat aplikaci do telefonu"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => {
@@ -195,6 +222,7 @@ function AppInner() {
               profile={profile}
               power={power}
               onNavigate={setTab}
+              onClaimTestCupStarterBonus={claimTestCupStarterBonus}
               onRecordMatchResult={recordMatchResult}
             />
           )}
@@ -217,6 +245,7 @@ function AppInner() {
           {tab === 'CLUB' && (
             <ClubScreen
               profile={profile}
+              pwaInstall={pwaInstall}
               onUpdateIdentity={updateClubIdentity}
               onAddCoins={addCoins}
               onResetClub={() => {
@@ -323,6 +352,13 @@ function AppInner() {
 
         <DesignStudioModal sampleTemplate={power.starTemplate} />
         {rulesOpen && <GameRulesModal onClose={() => setRulesOpen(false)} />}
+        {pwaInstall.modalOpen && (
+          <InstallAppModal
+            isIos={pwaInstall.isIos}
+            isStandalone={pwaInstall.isStandalone}
+            onClose={pwaInstall.closeModal}
+          />
+        )}
       </div>
     </div>
   );

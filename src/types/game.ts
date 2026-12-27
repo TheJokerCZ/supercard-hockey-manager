@@ -358,6 +358,97 @@ export const DEFAULT_MATCH_TACTICS: MatchTacticsState = {
   rotation: 'BALANCED_LINES',
 };
 
+export type MatchCategory = 'EVENT' | 'EXHIBITION';
+
+export type MatchOutcomeType = 'REG_WIN' | 'OT_WIN' | 'OT_LOSS' | 'REG_LOSS';
+
+export interface SavedMatchStar {
+  playerId: string;
+  fullName: string;
+  teamSide: 'HOME' | 'AWAY';
+  position: Position;
+  slot: SlotCode;
+  goals: number;
+  assists: number;
+  shots: number;
+  hits: number;
+  blocks: number;
+  saves: number;
+  shotsAgainst: number;
+  plusMinus: number;
+}
+
+export interface SavedMatchPlayerStat {
+  playerId: string;
+  fullName: string;
+  teamSide: 'HOME' | 'AWAY';
+  position: Position;
+  slot: SlotCode;
+  goals: number;
+  assists: number;
+  plusMinus: number;
+  shots: number;
+  hits: number;
+  blocks: number;
+  pim: number;
+  toiSec: number;
+  saves: number;
+  shotsAgainst: number;
+  goalsAgainst: number;
+}
+
+export type SavedMatchEventKind =
+  | 'GOAL'
+  | 'PENALTY'
+  | 'POST_HIT'
+  | 'INJURY'
+  | 'GOALIE_CHANGE'
+  | 'GOALIE_PULL'
+  | 'TIMEOUT'
+  | 'SHOOTOUT'
+  | 'PERIOD_END';
+
+export interface SavedMatchEvent {
+  id: string;
+  period: 1 | 2 | 3 | 4 | 5;
+  timeStr: string;
+  cumTimeStr?: string;
+  teamSide: 'HOME' | 'AWAY';
+  kind: SavedMatchEventKind;
+  strengthBadge?: string;
+  isPowerPlay?: boolean;
+  isShortHanded?: boolean;
+  isEmptyNet?: boolean;
+  isComboMoment?: boolean;
+  headline: string;
+  detail: string;
+  duelBadge?: string;
+  homeScore: number;
+  awayScore: number;
+}
+
+export interface SavedTeamBoxScore {
+  goals: number;
+  periodGoals: [number, number, number, number];
+  shots: number;
+  periodShots: [number, number, number, number];
+  shotsWide: number;
+  postsHit: number;
+  faceoffsWon: number;
+  faceoffsTotal: number;
+  periodFaceoffsWon: [number, number, number, number];
+  blockedShots: number;
+  periodBlocks: [number, number, number, number];
+  hits: number;
+  periodHits: [number, number, number, number];
+  powerPlays: number;
+  powerPlayGoals: number;
+  shortHandedGoals: number;
+  emptyNetGoals: number;
+  penaltyMinutes: number;
+  periodPIM: [number, number, number, number];
+}
+
 export interface MatchHistoryEntry {
   id: string;
   playedAt: number;
@@ -376,6 +467,33 @@ export interface MatchHistoryEntry {
   coinReward: number;
   lengthMode: MatchLengthMode;
   threeStarNames: string[];
+  category?: MatchCategory;
+  eventId?: string;
+  roundNumber?: number;
+  opponentTargetOvr?: number;
+  pointsEarned?: number;
+  outcomeType?: MatchOutcomeType;
+  homeBoxScore?: SavedTeamBoxScore;
+  awayBoxScore?: SavedTeamBoxScore;
+  threeStars?: SavedMatchStar[];
+  keyEvents?: SavedMatchEvent[];
+  playerBoxScore?: SavedMatchPlayerStat[];
+}
+
+export interface TestCupProgress {
+  eventId: 'test-cup-10';
+  starterBonusClaimed: boolean;
+  startedAt?: number;
+  completedAt?: number;
+  completedRounds: number[];
+  gamesPlayed: number;
+  regWins: number;
+  otWins: number;
+  otLosses: number;
+  regLosses: number;
+  goalsFor: number;
+  goalsAgainst: number;
+  points: number;
 }
 
 export interface LineFormation {
@@ -407,6 +525,9 @@ export interface UserClubProfile {
   captaincy?: CaptaincySetup;
   tactics?: MatchTacticsState;
   matchHistory?: MatchHistoryEntry[];
+  eventHistory?: MatchHistoryEntry[];
+  exhibitionHistory?: MatchHistoryEntry[];
+  testCup10?: TestCupProgress;
 }
 
 export type AppTab = 'HOME' | 'LINEUP' | 'CARDS' | 'SHOP' | 'CLUB';

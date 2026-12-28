@@ -72,6 +72,7 @@ function AppInner() {
     stampOwnerUid,
     createManualSnapshot,
     restoreSnapshot,
+    clearSnapshots,
     exportProfileJson,
     importProfileJson,
     resetClub,
@@ -83,6 +84,7 @@ function AppInner() {
     replaceProfile,
     stampOwnerUid,
     resetClub,
+    clearSnapshots,
   });
   const appUpdate = useAppUpdate({
     beforeReload: async () => {
@@ -528,7 +530,29 @@ function AppInner() {
   );
 }
 
+const LazyDev25DDemoPage = import.meta.env.DEV
+  ? React.lazy(() => import('./components/match/Dev25DDemoPage'))
+  : null;
+
 export default function App() {
+  if (
+    LazyDev25DDemoPage &&
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('demo25d') === '1'
+  ) {
+    return (
+      <React.Suspense
+        fallback={
+          <div className="min-h-dvh bg-[#040a16] text-sky-200 flex items-center justify-center text-sm">
+            Načítám 2.5D porovnání…
+          </div>
+        }
+      >
+        <LazyDev25DDemoPage />
+      </React.Suspense>
+    );
+  }
+
   return (
     <ThemeProvider>
       <AppInner />

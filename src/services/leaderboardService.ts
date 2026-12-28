@@ -2,6 +2,7 @@ import { signInAnonymously } from 'firebase/auth';
 import {
   Timestamp,
   collection,
+  deleteDoc,
   doc,
   getDocs,
   limit,
@@ -180,6 +181,17 @@ function sortEntries(entries: GlobalLeaderboardEntry[]): GlobalLeaderboardEntry[
       b.goalsFor - a.goalsFor ||
       a.gamesPlayed - b.gamesPlayed
   );
+}
+
+export async function deleteTestCupLeaderboardEntry(
+  uid: string
+): Promise<{ ok: boolean; error?: string }> {
+  try {
+    await deleteDoc(doc(db, LEADERBOARD_COLLECTION, uid));
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: formatFirebaseError(err) };
+  }
 }
 
 export async function fetchTestCupLeaderboard(maxRows = 50): Promise<LeaderboardFetchResult> {

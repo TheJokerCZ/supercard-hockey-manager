@@ -1573,10 +1573,10 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
           {formationTag} · {userLine.lineNumber}. LAJNA
         </span>
         <span
-          className={`px-2 py-0.5 rounded-md text-[9.5px] font-mono-num font-extrabold border ${
+          className={`px-2 py-0.5 rounded-md text-[9.5px] font-mono-num font-extrabold border bg-slate-950/85 ${
             mode === 'PREVIEW'
-              ? 'bg-amber-500/25 border-amber-400/60 text-amber-200'
-              : 'bg-emerald-500/25 border-emerald-400/60 text-emerald-200'
+              ? 'border-amber-400/70 text-amber-300'
+              : 'border-emerald-400/70 text-emerald-300'
           }`}
         >
           {mode === 'PREVIEW' ? 'TAKTICKÝ NÁHLED' : '2D AKCE ŽIVĚ'}

@@ -1,4 +1,5 @@
 import {
+  type ActionCodeSettings,
   EmailAuthProvider,
   GoogleAuthProvider,
   User,
@@ -6,6 +7,7 @@ import {
   linkWithCredential,
   linkWithPopup,
   onIdTokenChanged,
+  sendEmailVerification,
   sendPasswordResetEmail,
   signInAnonymously,
   signInWithCredential,
@@ -35,9 +37,17 @@ export function isAdminEmail(email: string | null | undefined): boolean {
   return ADMIN_EMAILS.includes(email.trim().toLowerCase() as (typeof ADMIN_EMAILS)[number]);
 }
 
+export function isAdminUser(
+  user: Pick<AuthUserSummary, 'email' | 'emailVerified' | 'isAnonymous'> | null | undefined
+): boolean {
+  if (!user || user.isAnonymous || !user.emailVerified) return false;
+  return isAdminEmail(user.email);
+}
+
 export interface AuthUserSummary {
   uid: string;
   email: string | null;
+  emailVerified: boolean;
   displayName: string | null;
   isAnonymous: boolean;
   providerIds: string[];
@@ -48,10 +58,37 @@ export function toAuthUserSummary(user: User | null): AuthUserSummary | null {
   return {
     uid: user.uid,
     email: user.email,
+    emailVerified: Boolean(user.emailVerified),
     displayName: user.displayName,
     isAnonymous: user.isAnonymous,
     providerIds: user.providerData.map((p) => p.providerId),
   };
+}
+
+const FALLBACK_CONTINUE_URL = 'https://hockeystarsclash.web.app';
+
+function getContinueActionSettings(): ActionCodeSettings {
+  if (typeof window !== 'undefined') {
+    const { protocol, hostname, origin } = window.location;
+    const isAuthorizedHost =
+      hostname === 'localhost' ||
+      hostname.endsWith('.web.app') ||
+      hostname.endsWith('.firebaseapp.com') ||
+      hostname.endsWith('.github.io');
+    if ((protocol === 'https:' || protocol === 'http:') && isAuthorizedHost) {
+      return { url: origin };
+    }
+  }
+  return { url: FALLBACK_CONTINUE_URL };
+}
+
+function isContinueUriError(err: unknown): boolean {
+  const code = (err as { code?: string })?.code ?? '';
+  return (
+    code === 'auth/unauthorized-continue-uri' ||
+    code === 'auth/invalid-continue-uri' ||
+    code === 'auth/missing-continue-uri'
+  );
 }
 
 export function formatAuthError(err: unknown): string {
@@ -80,6 +117,13 @@ export function formatAuthError(err: unknown): string {
       return 'Prohlížeč zablokoval přihlašovací okno. Povol vyskakovací okna a zkus to znovu.';
     case 'auth/unauthorized-domain':
       return 'Tato doména ještě není povolena ve Firebase Auth (Authorized domains).';
+    case 'auth/unauthorized-continue-uri':
+    case 'auth/invalid-continue-uri':
+      return 'Návratová adresa aplikace není povolena ve Firebase Auth.';
+    case 'auth/requires-recent-login':
+      return 'Pro tuto akci se prosím nejprve odhlas a znovu přihlas.';
+    case 'auth/user-disabled':
+      return 'Tento uživatelský účet byl zablokován.';
     case 'auth/operation-not-allowed':
     case 'auth/admin-restricted-operation':
       return 'Tato metoda přihlášení zatím není ve Firebase projektu aktivována.';
@@ -175,6 +219,7 @@ export async function linkOrRegisterEmail(
   user: AuthUserSummary | null;
   status: 'OK' | 'EMAIL_IN_USE' | 'ERROR';
   switchedAccount?: boolean;
+  verificationEmailSent?: boolean;
   error?: string;
 }> {
   const trimmed = email.trim();
@@ -182,10 +227,30 @@ export async function linkOrRegisterEmail(
     if (auth.currentUser?.isAnonymous) {
       const credential = EmailAuthProvider.credential(trimmed, password);
       const cred = await linkWithCredential(auth.currentUser, credential);
-      return { user: toAuthUserSummary(cred.user), status: 'OK', switchedAccount: false };
+      let verificationEmailSent = false;
+      if (!cred.user.emailVerified) {
+        const ver = await sendVerificationEmailToCurrentUser();
+        verificationEmailSent = ver.ok;
+      }
+      return {
+        user: toAuthUserSummary(cred.user),
+        status: 'OK',
+        switchedAccount: false,
+        verificationEmailSent,
+      };
     }
     const cred = await createUserWithEmailAndPassword(auth, trimmed, password);
-    return { user: toAuthUserSummary(cred.user), status: 'OK', switchedAccount: false };
+    let verificationEmailSent = false;
+    if (!cred.user.emailVerified) {
+      const ver = await sendVerificationEmailToCurrentUser();
+      verificationEmailSent = ver.ok;
+    }
+    return {
+      user: toAuthUserSummary(cred.user),
+      status: 'OK',
+      switchedAccount: false,
+      verificationEmailSent,
+    };
   } catch (err) {
     const code = (err as { code?: string })?.code ?? '';
     if (code === 'auth/provider-already-linked' && auth.currentUser) {
@@ -221,13 +286,76 @@ export async function signInEmailPassword(
   }
 }
 
+export async function sendVerificationEmailToCurrentUser(): Promise<{
+  ok: boolean;
+  alreadyVerified?: boolean;
+  error?: string;
+}> {
+  const current = auth.currentUser;
+  if (!current || current.isAnonymous || !current.email) {
+    return { ok: false, error: 'Nejprve se přihlas e-mailovým účtem.' };
+  }
+
+  await current.reload().catch(() => {});
+  if (current.emailVerified) {
+    await current.getIdToken(true).catch(() => {});
+    return { ok: true, alreadyVerified: true };
+  }
+
+  auth.languageCode = 'cs';
+  try {
+    await sendEmailVerification(current, getContinueActionSettings());
+    return { ok: true };
+  } catch (err) {
+    if (isContinueUriError(err)) {
+      try {
+        await sendEmailVerification(current);
+        return { ok: true };
+      } catch (fallbackErr) {
+        return { ok: false, error: formatAuthError(fallbackErr) };
+      }
+    }
+    return { ok: false, error: formatAuthError(err) };
+  }
+}
+
+export async function refreshCurrentAuthUser(): Promise<{
+  user: AuthUserSummary | null;
+  error?: string;
+}> {
+  const current = auth.currentUser;
+  if (!current) {
+    return { user: null };
+  }
+  try {
+    await current.reload();
+    await current.getIdToken(true);
+    return { user: toAuthUserSummary(auth.currentUser) };
+  } catch (err) {
+    return { user: toAuthUserSummary(auth.currentUser), error: formatAuthError(err) };
+  }
+}
+
 export async function sendResetPasswordEmail(
   email: string
 ): Promise<{ ok: boolean; error?: string }> {
+  const trimmed = email.trim();
+  if (!trimmed) {
+    return { ok: false, error: 'Zadej prosím e-mailovou adresu.' };
+  }
+  auth.languageCode = 'cs';
   try {
-    await sendPasswordResetEmail(auth, email.trim());
+    await sendPasswordResetEmail(auth, trimmed, getContinueActionSettings());
     return { ok: true };
   } catch (err) {
+    if (isContinueUriError(err)) {
+      try {
+        await sendPasswordResetEmail(auth, trimmed);
+        return { ok: true };
+      } catch (fallbackErr) {
+        return { ok: false, error: formatAuthError(fallbackErr) };
+      }
+    }
     return { ok: false, error: formatAuthError(err) };
   }
 }
@@ -240,18 +368,54 @@ export function onAuthChange(cb: (user: AuthUserSummary | null) => void): () => 
   return onIdTokenChanged(auth, (u) => cb(toAuthUserSummary(u)));
 }
 
+const ALLOWED_PROFILE_KEYS = new Set<string>([
+  'schemaVersion',
+  'updatedAt',
+  'ownerUid',
+  'clubName',
+  'shortCode',
+  'primaryColor',
+  'secondaryColor',
+  'crest',
+  'jerseyPattern',
+  'goalHornId',
+  'coins',
+  'wins',
+  'losses',
+  'packsOpened',
+  'collection',
+  'lines',
+  'starterGoalieId',
+  'backupGoalieId',
+  'specialTeams',
+  'captaincy',
+  'tactics',
+  'matchHistory',
+  'eventHistory',
+  'exhibitionHistory',
+  'testCup10',
+  'economyLedger',
+]);
+
 export function prepareCloudProfile(profile: UserClubProfile): UserClubProfile {
   // Recursively strip all undefined keys so Firestore SDK never throws
-  const clean = JSON.parse(JSON.stringify(profile)) as UserClubProfile;
+  const raw = JSON.parse(JSON.stringify(profile)) as Record<string, unknown>;
+  for (const key of Object.keys(raw)) {
+    if (!ALLOWED_PROFILE_KEYS.has(key)) {
+      delete raw[key];
+    }
+  }
+  const clean = raw as unknown as UserClubProfile;
 
   // Avoid duplicating match logs; UI reads eventHistory and exhibitionHistory
   clean.matchHistory = [];
   clean.schemaVersion = PROFILE_SCHEMA_VERSION;
-  clean.coins = Math.max(0, Math.round(Number(clean.coins) || 0));
-  clean.wins = Math.max(0, Math.round(Number(clean.wins) || 0));
-  clean.losses = Math.max(0, Math.round(Number(clean.losses) || 0));
+  clean.coins = Math.min(100_000_000, Math.max(0, Math.round(Number(clean.coins) || 0)));
+  clean.wins = Math.min(1_000_000, Math.max(0, Math.round(Number(clean.wins) || 0)));
+  clean.losses = Math.min(1_000_000, Math.max(0, Math.round(Number(clean.losses) || 0)));
   clean.packsOpened = Math.max(0, Math.round(Number(clean.packsOpened) || 0));
   clean.updatedAt = Math.max(0, Math.round(Number(clean.updatedAt) || Date.now()));
+  clean.collection = Array.isArray(clean.collection) ? clean.collection.slice(0, 1000) : [];
   clean.clubName = (String(clean.clubName ?? '').trim() || 'HC Klub').slice(0, 40);
   clean.shortCode =
     String(clean.shortCode ?? '')

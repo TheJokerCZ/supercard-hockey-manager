@@ -4,19 +4,23 @@ import {
   AuthUserSummary,
   deleteCloudProfile,
   ensureGuestAuth,
-  isAdminEmail,
+  isAdminUser,
   linkOrRegisterEmail,
   linkOrSignInGoogle,
   loadCloudProfile,
   onAuthChange,
+  refreshCurrentAuthUser,
   saveCloudProfile,
   sendResetPasswordEmail,
+  sendVerificationEmailToCurrentUser,
   signInEmailPassword,
   signInExistingGoogleAccount,
   signOutFirebase,
 } from '../services/cloudSaveService';
+import { deleteTestCupLeaderboardEntry } from '../services/leaderboardService';
 import {
   SanityRegressionAlert,
+  clearRecoverySnapshots,
   evaluateProfileRegression,
   saveRecoverySnapshot,
 } from '../services/safetyGuard';
@@ -34,6 +38,8 @@ export interface CloudAccountState {
   user: AuthUserSummary | null;
   isAnonymous: boolean;
   isPermanentAccount: boolean;
+  isEmailPasswordUser: boolean;
+  isEmailVerified: boolean;
   isAdmin: boolean;
   providerLabel: string;
   syncStatus: SyncStatus;
@@ -45,8 +51,10 @@ export interface CloudAccountState {
   allowIntentionalOverwrite: () => void;
   connectGoogle: () => Promise<{ ok: boolean; status: 'OK' | 'CREDENTIAL_IN_USE' | 'CANCELLED' | 'ERROR'; error?: string }>;
   signInExistingGoogle: () => Promise<{ ok: boolean; error?: string }>;
-  connectEmail: (email: string, password: string) => Promise<{ ok: boolean; status: 'OK' | 'EMAIL_IN_USE' | 'ERROR'; error?: string }>;
+  connectEmail: (email: string, password: string) => Promise<{ ok: boolean; status: 'OK' | 'EMAIL_IN_USE' | 'ERROR'; verificationEmailSent?: boolean; error?: string }>;
   signInEmail: (email: string, password: string) => Promise<{ ok: boolean; error?: string }>;
+  sendVerificationEmail: () => Promise<{ ok: boolean; alreadyVerified?: boolean; error?: string }>;
+  refreshVerificationStatus: () => Promise<{ verified: boolean; error?: string }>;
   resetPassword: (email: string) => Promise<{ ok: boolean; error?: string }>;
   signOutAndClear: () => Promise<void>;
   resetClubWithCloud: () => Promise<void>;
@@ -59,6 +67,7 @@ interface UseCloudAccountOptions {
   replaceProfile: (next: UserClubProfile | null) => void;
   stampOwnerUid: (uid: string) => void;
   resetClub: () => void;
+  clearSnapshots?: () => void;
 }
 
 function getProviderLabel(user: AuthUserSummary | null): string {
@@ -84,6 +93,7 @@ export function useCloudAccount({
   replaceProfile,
   stampOwnerUid,
   resetClub,
+  clearSnapshots,
 }: UseCloudAccountOptions): CloudAccountState {
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<AuthUserSummary | null>(null);
@@ -95,6 +105,7 @@ export function useCloudAccount({
 
   const profileRef = useRef<UserClubProfile | null>(profile);
   const userRef = useRef<AuthUserSummary | null>(user);
+  const prevUserRef = useRef<AuthUserSummary | null>(null);
   const pendingConflictRef = useRef<CloudConflict | null>(pendingConflict);
   const sanityAlertRef = useRef<SanityRegressionAlert | null>(sanityAlert);
   const cloudBaselineRef = useRef<{ uid: string; profile: UserClubProfile } | null>(null);
@@ -190,6 +201,8 @@ export function useCloudAccount({
     let active = true;
     const unsub = onAuthChange((nextUser) => {
       if (!active) return;
+      const prevUser = prevUserRef.current;
+      prevUserRef.current = nextUser;
       setUser(nextUser);
       setAuthReady(true);
 
@@ -240,6 +253,20 @@ export function useCloudAccount({
         }
 
         if (local && !cloud.exists) {
+          const canAdoptLocal =
+            !local.ownerUid ||
+            local.ownerUid === nextUser.uid ||
+            Boolean(prevUser?.isAnonymous && local.ownerUid === prevUser.uid);
+          if (!canAdoptLocal) {
+            cloudBaselineRef.current = null;
+            dirtyRef.current = false;
+            clearSnapshots?.();
+            clearRecoverySnapshots();
+            replaceProfile(null);
+            setSyncStatus('IDLE');
+            setSyncError(null);
+            return;
+          }
           await performSave(nextUser.uid, local);
           return;
         }
@@ -311,7 +338,7 @@ export function useCloudAccount({
       active = false;
       unsub();
     };
-  }, [performSave, replaceProfile]);
+  }, [performSave, replaceProfile, clearSnapshots]);
 
   // Auto-create anonymous guest session when user has a local club so cloud backup works automatically
   useEffect(() => {
@@ -436,7 +463,11 @@ export function useCloudAccount({
             await performSave(res.user.uid, profileRef.current);
           }
         }
-        return { ok: true, status: 'OK' as const };
+        return {
+          ok: true,
+          status: 'OK' as const,
+          verificationEmailSent: res.verificationEmailSent,
+        };
       }
       return { ok: false, status: res.status, error: res.error };
     },
@@ -451,6 +482,21 @@ export function useCloudAccount({
       return { ok: true };
     }
     return { ok: false, error: res.error };
+  }, []);
+
+  const sendVerificationEmail = useCallback(async () => {
+    const res = await sendVerificationEmailToCurrentUser();
+    if (res.alreadyVerified) {
+      const refreshed = await refreshCurrentAuthUser();
+      if (refreshed.user) setUser(refreshed.user);
+    }
+    return res;
+  }, []);
+
+  const refreshVerificationStatus = useCallback(async () => {
+    const res = await refreshCurrentAuthUser();
+    if (res.user) setUser(res.user);
+    return { verified: Boolean(res.user?.emailVerified), error: res.error };
   }, []);
 
   const resetPassword = useCallback(async (email: string) => {
@@ -470,6 +516,14 @@ export function useCloudAccount({
       await performSave(activeUser.uid, activeProfile);
     }
     await signOutFirebase();
+    clearSnapshots?.();
+    clearRecoverySnapshots();
+    try {
+      window.localStorage.removeItem('supercard_admin_3d_anim_v1');
+    } catch {
+      // Ignore storage errors
+    }
+    prevUserRef.current = null;
     guestRequestedRef.current = false;
     hydratedUidRef.current = null;
     cloudBaselineRef.current = null;
@@ -481,7 +535,7 @@ export function useCloudAccount({
     setSyncStatus('IDLE');
     setSyncError(null);
     replaceProfile(null);
-  }, [clearDebounce, performSave, replaceProfile]);
+  }, [clearDebounce, clearSnapshots, performSave, replaceProfile]);
 
   const resetClubWithCloud = useCallback(async () => {
     clearDebounce();
@@ -492,7 +546,10 @@ export function useCloudAccount({
     setSanityAlert(null);
     const activeUser = userRef.current;
     if (activeUser) {
-      await deleteCloudProfile(activeUser.uid);
+      await Promise.all([
+        deleteCloudProfile(activeUser.uid),
+        deleteTestCupLeaderboardEntry(activeUser.uid),
+      ]);
     }
     resetClub();
     setSyncStatus('IDLE');
@@ -574,13 +631,23 @@ export function useCloudAccount({
 
   const isAnonymous = Boolean(user?.isAnonymous);
   const isPermanentAccount = Boolean(user && !user.isAnonymous);
-  const isAdmin = isPermanentAccount && isAdminEmail(user?.email);
+  const isEmailPasswordUser = Boolean(
+    user && !user.isAnonymous && user.providerIds.includes('password')
+  );
+  const isEmailVerified = Boolean(
+    user &&
+      !user.isAnonymous &&
+      (user.emailVerified || user.providerIds.includes('google.com'))
+  );
+  const isAdmin = isAdminUser(user);
 
   return {
     authReady,
     user,
     isAnonymous,
     isPermanentAccount,
+    isEmailPasswordUser,
+    isEmailVerified,
     isAdmin,
     providerLabel: getProviderLabel(user),
     syncStatus,
@@ -594,6 +661,8 @@ export function useCloudAccount({
     signInExistingGoogle,
     connectEmail,
     signInEmail,
+    sendVerificationEmail,
+    refreshVerificationStatus,
     resetPassword,
     signOutAndClear,
     resetClubWithCloud,

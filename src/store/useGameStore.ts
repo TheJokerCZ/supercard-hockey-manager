@@ -254,8 +254,15 @@ function isAvailableForLineup(inst: OwnedCardInstance): boolean {
 }
 
 function normalizeInstance(inst: OwnedCardInstance): OwnedCardInstance {
+  const isPro = Boolean(inst.isPro);
+  const maxLevel = isPro ? 15 : 10;
+  const level = Math.min(maxLevel, Math.max(1, Math.round(Number(inst.level) || 1)));
+  const xp = Math.max(0, Math.round(Number(inst.xp) || 0));
   return {
     ...inst,
+    isPro,
+    level,
+    xp,
     careerStats: {
       ...createEmptyCareerStats(),
       ...(inst.careerStats ?? {}),
@@ -568,7 +575,7 @@ export function normalizeProfile(raw: unknown): UserClubProfile | null {
     return null;
   }
 
-  const collection = parsed.collection.map(normalizeInstance);
+  const collection = parsed.collection.slice(0, 1000).map(normalizeInstance);
   const lines = parsed.lines as [LineFormation, LineFormation, LineFormation, LineFormation];
   const auto = buildAutoSpecialTeamsAndCaptaincy(collection, lines);
 
@@ -586,7 +593,6 @@ export function normalizeProfile(raw: unknown): UserClubProfile | null {
   const ownerUid = typeof parsed.ownerUid === 'string' && parsed.ownerUid.trim() ? parsed.ownerUid.trim() : undefined;
 
   return {
-    ...parsed,
     schemaVersion: PROFILE_SCHEMA_VERSION,
     updatedAt,
     ...(ownerUid ? { ownerUid } : {}),
@@ -598,9 +604,9 @@ export function normalizeProfile(raw: unknown): UserClubProfile | null {
     primaryColor: typeof parsed.primaryColor === 'string' && parsed.primaryColor ? parsed.primaryColor : '#1D4ED8',
     secondaryColor: typeof parsed.secondaryColor === 'string' && parsed.secondaryColor ? parsed.secondaryColor : '#E2E8F0',
     goalHornId: typeof parsed.goalHornId === 'string' && parsed.goalHornId ? parsed.goalHornId : 'pil-kodiaks',
-    coins: Math.max(0, Math.round(Number(parsed.coins) || 0)),
-    wins: Math.max(0, Math.round(Number(parsed.wins) || 0)),
-    losses: Math.max(0, Math.round(Number(parsed.losses) || 0)),
+    coins: Math.min(100_000_000, Math.max(0, Math.round(Number(parsed.coins) || 0))),
+    wins: Math.min(1_000_000, Math.max(0, Math.round(Number(parsed.wins) || 0))),
+    losses: Math.min(1_000_000, Math.max(0, Math.round(Number(parsed.losses) || 0))),
     packsOpened: Math.max(0, Math.round(Number(parsed.packsOpened) || 0)),
     crest: resolveCrestArchetype(parsed.crest),
     jerseyPattern: Math.min(32, Math.max(1, Number(parsed.jerseyPattern) || 1)),
@@ -1312,16 +1318,18 @@ export function useGameStore() {
         if (profileRef.current) {
           captureSnapshot(profileRef.current, 'Před obnovou ze souboru JSON');
         }
+        const { ownerUid: _ignoredOwnerUid, ...restNormalized } = normalized;
+        void _ignoredOwnerUid;
         setProfile({
-          ...normalized,
+          ...restNormalized,
           schemaVersion: PROFILE_SCHEMA_VERSION,
           updatedAt: Date.now(),
-          economyLedger: appendLedgerEntry(normalized.economyLedger, {
+          economyLedger: appendLedgerEntry(restNormalized.economyLedger, {
             kind: 'JSON_IMPORT',
             deltaCoins: 0,
-            balanceAfter: normalized.coins,
+            balanceAfter: restNormalized.coins,
             cardsDelta: 0,
-            totalCardsAfter: normalized.collection.length,
+            totalCardsAfter: restNormalized.collection.length,
             label: 'Obnoveno ze souboru JSON',
           }),
         });
@@ -1335,6 +1343,11 @@ export function useGameStore() {
     },
     [captureSnapshot]
   );
+
+  const clearSnapshots = useCallback(() => {
+    clearRecoverySnapshots();
+    setSnapshots([]);
+  }, []);
 
   const resetClub = useCallback(() => {
     clearRecoverySnapshots();
@@ -1363,6 +1376,7 @@ export function useGameStore() {
     stampOwnerUid,
     createManualSnapshot,
     restoreSnapshot,
+    clearSnapshots,
     exportProfileJson,
     importProfileJson,
     resetClub,

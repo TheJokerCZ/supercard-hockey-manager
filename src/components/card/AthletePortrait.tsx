@@ -15,13 +15,15 @@ import skaterDefenseMask from '../../assets/athletes/skater_defense_mask.webp';
 import goalieReadyMask from '../../assets/athletes/goalie_ready_mask.webp';
 import goalieButterflyMask from '../../assets/athletes/goalie_butterfly_mask.webp';
 
-type PoseId =
+export type AthletePoseId =
   | 'skater_rush'
   | 'skater_sniper'
   | 'skater_playmaker'
   | 'skater_defense'
   | 'goalie_ready'
   | 'goalie_butterfly';
+
+type PoseId = AthletePoseId;
 
 interface PoseConfig {
   id: PoseId;
@@ -356,6 +358,18 @@ function getRecoloredPortraitUrl(
 
   inFlightRenderCache.set(key, p);
   return p;
+}
+
+export function getRecoloredAthleteUrl(
+  poseId: AthletePoseId,
+  primaryColor: string,
+  secondaryColor: string
+): Promise<string> {
+  return getRecoloredPortraitUrl(POSE_CONFIGS[poseId], primaryColor, secondaryColor);
+}
+
+export function getAthletePoseBaseSrc(poseId: AthletePoseId): string {
+  return POSE_CONFIGS[poseId].baseSrc;
 }
 
 interface AthletePortraitProps {

@@ -10,6 +10,7 @@ import {
   Copy,
   Download,
   History,
+  KeyRound,
   Loader2,
   LogOut,
   Mail,
@@ -181,7 +182,9 @@ export const AccountModal: React.FC<AccountModalProps> = ({
         setPassword('');
         setMessage({
           kind: 'ok',
-          text: 'Účet byl vytvořen / propojen a klub je bezpečně zálohován v cloudu.',
+          text: res.verificationEmailSent
+            ? 'Účet byl vytvořen a klub je zálohován v cloudu. Na tvůj e-mail jsme poslali potvrzovací odkaz (zkontroluj i SPAM / Hromadné).'
+            : 'Účet byl vytvořen / propojen a klub je bezpečně zálohován v cloudu.',
         });
       } else if (res.status === 'EMAIL_IN_USE') {
         setAuthMode('SIGNIN');
@@ -206,22 +209,60 @@ export const AccountModal: React.FC<AccountModalProps> = ({
     }
   };
 
-  const handleForgotPassword = async () => {
-    if (!email.trim()) {
+  const handleForgotPassword = async (targetEmail?: string) => {
+    const trimmed = (targetEmail ?? email).trim();
+    if (!trimmed) {
       setMessage({ kind: 'warn', text: 'Nejdřív zadej svůj e-mail do pole výše.' });
       return;
     }
     setBusy(true);
     setMessage(null);
-    const res = await account.resetPassword(email);
+    const res = await account.resetPassword(trimmed);
     setBusy(false);
     if (res.ok) {
       setMessage({
         kind: 'ok',
-        text: 'Poslali jsme ti e-mail s odkazem pro obnovení hesla.',
+        text: `Pokud pro ${trimmed} existuje účet s heslem, poslali jsme na něj odkaz pro obnovení hesla (zkontroluj i složku SPAM / Hromadné). Pokud ses dříve registroval přes Google, přihlas se tlačítkem Google výše.`,
       });
     } else {
       setMessage({ kind: 'err', text: res.error ?? 'Nepodařilo se odeslat e-mail.' });
+    }
+  };
+
+  const handleSendVerification = async () => {
+    setBusy(true);
+    setMessage(null);
+    const res = await account.sendVerificationEmail();
+    setBusy(false);
+    if (res.ok) {
+      setMessage({
+        kind: 'ok',
+        text: res.alreadyVerified
+          ? 'Tvůj e-mail už je úspěšně ověřený.'
+          : 'Potvrzovací e-mail byl odeslán. Zkontroluj doručenou poštu i složku SPAM / Hromadné a po kliknutí na odkaz klepni na Zkontrolovat ověření.',
+      });
+    } else {
+      setMessage({
+        kind: 'err',
+        text: res.error ?? 'Nepodařilo se odeslat potvrzovací e-mail.',
+      });
+    }
+  };
+
+  const handleRefreshVerification = async () => {
+    setBusy(true);
+    setMessage(null);
+    const res = await account.refreshVerificationStatus();
+    setBusy(false);
+    if (res.error) {
+      setMessage({ kind: 'err', text: res.error });
+    } else if (res.verified) {
+      setMessage({ kind: 'ok', text: 'E-mail byl úspěšně ověřen!' });
+    } else {
+      setMessage({
+        kind: 'warn',
+        text: 'E-mail zatím není potvrzený — klikni na odkaz v doručeném e-mailu a zkus to znovu.',
+      });
     }
   };
 
@@ -373,14 +414,55 @@ export const AccountModal: React.FC<AccountModalProps> = ({
             <span>{syncBadge.text}</span>
           </div>
           {account.user?.email && (
-            <p className="text-xs t-text font-medium break-all flex items-center gap-1.5 flex-wrap">
-              <span>{account.user.email}</span>
-              {account.isAdmin && (
-                <span className="inline-block rounded-full bg-amber-500/20 border border-amber-400/50 text-amber-300 px-1.5 py-0.5 text-[9px] font-bold tracking-wider">
-                  ADMIN
-                </span>
-              )}
-            </p>
+            <div className="space-y-1.5">
+              <p className="text-xs t-text font-medium break-all flex items-center gap-1.5 flex-wrap">
+                <span>{account.user.email}</span>
+                {account.isEmailVerified ? (
+                  <span className="inline-block rounded-full bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 px-1.5 py-0.5 text-[9px] font-bold tracking-wider">
+                    Ověřeno
+                  </span>
+                ) : (
+                  account.isPermanentAccount && (
+                    <span className="inline-block rounded-full bg-amber-500/20 border border-amber-400/50 text-amber-300 px-1.5 py-0.5 text-[9px] font-bold tracking-wider">
+                      Neověřeno
+                    </span>
+                  )
+                )}
+                {account.isAdmin && (
+                  <span className="inline-block rounded-full bg-amber-500/20 border border-amber-400/50 text-amber-300 px-1.5 py-0.5 text-[9px] font-bold tracking-wider">
+                    ADMIN
+                  </span>
+                )}
+              </p>
+
+              {account.isPermanentAccount &&
+                account.isEmailPasswordUser &&
+                !account.isEmailVerified && (
+                  <div className="rounded-lg bg-amber-500/10 border border-amber-400/30 p-2 space-y-1.5">
+                    <p className="text-[10.5px] text-amber-200 leading-snug">
+                      E-mail zatím není potvrzený. Ověř ho odkazem z e-mailu (zkontroluj i složku SPAM / Hromadné).
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleSendVerification()}
+                        className="t-chip px-2 py-1 rounded-md text-[10px] font-semibold hover:opacity-90 transition disabled:opacity-60"
+                      >
+                        Znovu poslat potvrzovací e-mail
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleRefreshVerification()}
+                        className="t-btn-ghost px-2 py-1 rounded-md text-[10px] font-semibold t-accent-text hover:opacity-90 transition disabled:opacity-60"
+                      >
+                        Zkontrolovat ověření
+                      </button>
+                    </div>
+                  </div>
+                )}
+            </div>
           )}
           {account.user && (
             <p className="text-[10px] font-mono-num t-text-muted">
@@ -581,6 +663,17 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                 Synchronizovat nyní
               </button>
             )}
+            {account.isEmailPasswordUser && account.user?.email && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleForgotPassword(account.user?.email ?? undefined)}
+                className="w-full t-chip py-2.5 text-xs font-semibold rounded-full flex items-center justify-center gap-2 hover:opacity-90 transition disabled:opacity-60"
+              >
+                <KeyRound className="w-3.5 h-3.5" />
+                Změnit heslo (poslat odkaz na e-mail)
+              </button>
+            )}
             <button
               type="button"
               disabled={busy}
@@ -702,16 +795,14 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                   : 'Přihlásit se a načíst klub'}
               </button>
 
-              {authMode === 'SIGNIN' && (
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void handleForgotPassword()}
-                  className="w-full text-[11px] t-accent-text hover:underline py-1"
-                >
-                  Zapomenuté heslo?
-                </button>
-              )}
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleForgotPassword()}
+                className="w-full text-[11px] t-accent-text hover:underline py-1"
+              >
+                Zapomenuté heslo?
+              </button>
             </form>
           </div>
         )}

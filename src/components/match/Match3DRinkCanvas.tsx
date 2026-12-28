@@ -8,6 +8,12 @@ import {
 } from '../../engine/matchMoments';
 import { audio } from '../../audio/audioEngine';
 import {
+  AthletePoseId,
+  getAthletePoseBaseSrc,
+  getAthletePoseId,
+  getRecoloredAthleteUrl,
+} from '../card/AthletePortrait';
+import {
   JerseyPalette,
   Match2DRinkCanvasProps,
   buildFormationSkaters,
@@ -23,7 +29,7 @@ const FRONT_Z = RINK_L / 2; // +6.7
 const CORNER_R = 3.2;
 const GOAL_Z = -4.2;
 const BLUE_Z = 5.3;
-const SLAB_DEPTH = 0.85;
+const SLAB_DEPTH = 0.88;
 const TOTAL_DURATION_MS = 4800;
 
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
@@ -32,6 +38,11 @@ const easeOutCubic = (t: number) => {
   const c = clamp01(t);
   return 1 - Math.pow(1 - c, 3);
 };
+
+// Map normalized 2D rink coords (nx in [0..1], ny in [0..1]) into 3D world coords (x, z)
+// Matching Match2DRinkCanvas.tsx formation coordinates 1:1.
+const NX_TO_X = (nx: number) => (nx - 0.5) * (RINK_W - 1.4);
+const NY_TO_Z = (ny: number) => BACK_Z + 0.8 + ny * (RINK_L - 1.4);
 
 interface DisposableBag {
   geometries: THREE.BufferGeometry[];
@@ -63,7 +74,7 @@ function disposeBag(bag: DisposableBag): void {
   bag.textures.length = 0;
 }
 
-/** Procedural ice surface albedo + roughness maps with rink markings and skate grooves. */
+/** Procedural high-res PBR ice surface with skate grooves, lines, crease, and faceoff circles. */
 function createIceTextures(bag: DisposableBag): {
   map: THREE.CanvasTexture;
   roughnessMap: THREE.CanvasTexture;
@@ -86,71 +97,67 @@ function createIceTextures(bag: DisposableBag): {
   const scaleX = (len: number) => (len / RINK_W) * W;
   const scaleZ = (len: number) => (len / RINK_L) * H;
 
-  // Base glossy icy gradient
-  const grad = ctx.createRadialGradient(W * 0.5, H * 0.42, W * 0.05, W * 0.5, H * 0.5, W * 0.72);
-  grad.addColorStop(0, '#eaf4fc');
-  grad.addColorStop(0.55, '#d5e7f6');
-  grad.addColorStop(1, '#aac7e0');
+  const grad = ctx.createRadialGradient(W * 0.5, H * 0.4, W * 0.05, W * 0.5, H * 0.5, W * 0.72);
+  grad.addColorStop(0, '#eef7ff');
+  grad.addColorStop(0.55, '#d4e6f6');
+  grad.addColorStop(1, '#9fc0de');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, W, H);
 
-  // Base roughness (lower = glossier clearcoat)
-  rctx.fillStyle = '#383838';
+  rctx.fillStyle = '#323232';
   rctx.fillRect(0, 0, W, H);
 
-  // Subtle ambient vignette along edges & behind goal
   const edgeGrad = ctx.createLinearGradient(0, 0, 0, H);
-  edgeGrad.addColorStop(0, 'rgba(15, 32, 62, 0.24)');
-  edgeGrad.addColorStop(0.14, 'rgba(15, 32, 62, 0.02)');
-  edgeGrad.addColorStop(0.88, 'rgba(15, 32, 62, 0.04)');
+  edgeGrad.addColorStop(0, 'rgba(12, 28, 56, 0.25)');
+  edgeGrad.addColorStop(0.14, 'rgba(12, 28, 56, 0.02)');
+  edgeGrad.addColorStop(0.88, 'rgba(12, 28, 56, 0.03)');
   edgeGrad.addColorStop(1, 'rgba(8, 22, 48, 0.22)');
   ctx.fillStyle = edgeGrad;
   ctx.fillRect(0, 0, W, H);
 
-  // Subtle skate scratches (deterministic pseudo-random so it stays crisp and consistent)
+  // Subtle deterministic skate scratches
   let seed = 4219;
   const rand = () => {
     seed = (seed * 16807) % 2147483647;
     return (seed - 1) / 2147483646;
   };
-  for (let i = 0; i < 240; i++) {
+  for (let i = 0; i < 280; i++) {
     const sx = rand() * W;
     const sy = H * 0.14 + rand() * H * 0.78;
     const rad = 35 + rand() * 110;
     const a0 = rand() * Math.PI * 2;
     const a1 = a0 + 0.35 + rand() * 0.75;
-    ctx.strokeStyle = `rgba(255,255,255,${0.08 + rand() * 0.14})`;
+    ctx.strokeStyle = `rgba(255,255,255,${0.09 + rand() * 0.16})`;
     ctx.lineWidth = 0.8 + rand() * 1.4;
     ctx.beginPath();
     ctx.arc(sx, sy, rad, a0, a1);
     ctx.stroke();
 
-    rctx.strokeStyle = `rgba(170,170,170,${0.12 + rand() * 0.16})`;
-    rctx.lineWidth = 1.2 + rand() * 1.6;
+    rctx.strokeStyle = `rgba(175,175,175,${0.12 + rand() * 0.16})`;
+    rctx.lineWidth = 1.2 + rand() * 1.5;
     rctx.beginPath();
     rctx.arc(sx, sy, rad, a0, a1);
     rctx.stroke();
   }
 
-  // Goal line (crimson red)
+  // Goal line
   const gy = wzToPy(GOAL_Z);
-  ctx.fillStyle = 'rgba(218, 41, 56, 0.86)';
+  ctx.fillStyle = 'rgba(218, 41, 56, 0.88)';
   ctx.fillRect(0, gy - 5, W, 10);
 
-  // Blue line (rich electric hockey blue)
+  // Blue line with subtle glow
   const by = wzToPy(BLUE_Z);
-  ctx.fillStyle = 'rgba(14, 116, 224, 0.92)';
+  ctx.fillStyle = 'rgba(14, 116, 224, 0.94)';
   ctx.fillRect(0, by - 12, W, 24);
-  // Subtle glow halo along blue line
-  ctx.fillStyle = 'rgba(56, 189, 248, 0.22)';
-  ctx.fillRect(0, by - 22, W, 44);
+  ctx.fillStyle = 'rgba(56, 189, 248, 0.28)';
+  ctx.fillRect(0, by - 26, W, 52);
 
-  // Goal crease (semi-circle + slight flat apron)
+  // Goal crease
   const gx = wxToPx(0);
   const creaseRx = scaleX(1.78);
   const creaseRz = scaleZ(1.48);
   ctx.save();
-  ctx.fillStyle = 'rgba(56, 162, 232, 0.42)';
+  ctx.fillStyle = 'rgba(56, 162, 232, 0.44)';
   ctx.strokeStyle = 'rgba(218, 41, 56, 0.9)';
   ctx.lineWidth = 5.5;
   ctx.beginPath();
@@ -160,7 +167,7 @@ function createIceTextures(bag: DisposableBag): {
   ctx.stroke();
   ctx.restore();
 
-  // Faceoff circles (left & right)
+  // Faceoff circles
   const drawFaceoffCircle = (cxWorld: number, czWorld: number) => {
     const cxp = wxToPx(cxWorld);
     const cyp = wzToPy(czWorld);
@@ -168,13 +175,12 @@ function createIceTextures(bag: DisposableBag): {
     const ry = scaleZ(2.15);
 
     ctx.save();
-    ctx.strokeStyle = 'rgba(218, 41, 56, 0.82)';
+    ctx.strokeStyle = 'rgba(218, 41, 56, 0.84)';
     ctx.lineWidth = 5;
     ctx.beginPath();
     ctx.ellipse(cxp, cyp, rx, ry, 0, 0, Math.PI * 2);
     ctx.stroke();
 
-    // Inner hash marks
     ctx.lineWidth = 4;
     for (const side of [-1, 1]) {
       for (const hOff of [-0.14, 0.14]) {
@@ -187,13 +193,11 @@ function createIceTextures(bag: DisposableBag): {
       }
     }
 
-    // Center dot
     ctx.fillStyle = 'rgba(218, 41, 56, 0.92)';
     ctx.beginPath();
     ctx.ellipse(cxp, cyp, scaleX(0.24), scaleZ(0.24), 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Subtle L-brackets near dot
     ctx.strokeStyle = 'rgba(218, 41, 56, 0.72)';
     ctx.lineWidth = 3.5;
     for (const sx of [-1, 1]) {
@@ -213,7 +217,6 @@ function createIceTextures(bag: DisposableBag): {
   drawFaceoffCircle(-3.6, -0.35);
   drawFaceoffCircle(3.6, -0.35);
 
-  // Subtle crease scuffing in roughness map
   rctx.fillStyle = 'rgba(210, 210, 210, 0.35)';
   rctx.beginPath();
   rctx.ellipse(gx, gy + scaleZ(0.55), creaseRx * 1.15, creaseRz * 1.15, 0, 0, Math.PI, false);
@@ -227,45 +230,6 @@ function createIceTextures(bag: DisposableBag): {
   roughnessMap.anisotropy = 4;
 
   return { map, roughnessMap };
-}
-
-/** Procedural crisp jersey texture with shoulder yoke, stripes, and bold player number. */
-function createJerseyTexture(
-  bag: DisposableBag,
-  kit: JerseyPalette,
-  numberText: string
-): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 128;
-  const ctx = c.getContext('2d')!;
-
-  ctx.fillStyle = kit.body;
-  ctx.fillRect(0, 0, 256, 128);
-
-  // Shoulder yoke trim
-  ctx.fillStyle = kit.trim;
-  ctx.fillRect(0, 0, 256, 22);
-
-  // Waist stripes
-  ctx.fillRect(0, 96, 256, 12);
-  ctx.fillStyle = kit.text;
-  ctx.globalAlpha = 0.25;
-  ctx.fillRect(0, 92, 256, 4);
-  ctx.fillRect(0, 108, 256, 4);
-  ctx.globalAlpha = 1;
-
-  // Front & back numbers (wrapped around cylinder UVs)
-  ctx.fillStyle = kit.text;
-  ctx.font = '900 54px ui-monospace, SFMono-Regular, monospace';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(numberText, 64, 58);
-  ctx.fillText(numberText, 192, 58);
-
-  const tex = trackTex(bag, new THREE.CanvasTexture(c));
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
 }
 
 /** Procedural cross-hatched hockey net mesh texture. */
@@ -295,6 +259,22 @@ function createNetTexture(bag: DisposableBag): THREE.CanvasTexture {
   return tex;
 }
 
+/** Soft radial ground shadow texture for grounded 2.5D athletes. */
+function createSoftShadowTexture(bag: DisposableBag): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 128;
+  const ctx = c.getContext('2d')!;
+  const g = ctx.createRadialGradient(64, 64, 6, 64, 64, 60);
+  g.addColorStop(0, 'rgba(3, 10, 24, 0.58)');
+  g.addColorStop(0.55, 'rgba(3, 10, 24, 0.24)');
+  g.addColorStop(1, 'rgba(3, 10, 24, 0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 128, 128);
+  const tex = trackTex(bag, new THREE.CanvasTexture(c));
+  return tex;
+}
+
 /** Floating crisp number tag sprite above key actors. */
 function createBadgeSprite(
   bag: DisposableBag,
@@ -302,23 +282,23 @@ function createBadgeSprite(
   accentHex: string
 ): THREE.Sprite {
   const c = document.createElement('canvas');
-  c.width = 192;
-  c.height = 56;
+  c.width = 224;
+  c.height = 58;
   const ctx = c.getContext('2d')!;
 
-  ctx.fillStyle = 'rgba(6, 14, 30, 0.86)';
+  ctx.fillStyle = 'rgba(4, 12, 26, 0.88)';
   ctx.strokeStyle = accentHex;
   ctx.lineWidth = 4;
   ctx.beginPath();
-  ctx.roundRect(6, 6, 180, 44, 22);
+  ctx.roundRect(6, 6, 212, 46, 23);
   ctx.fill();
   ctx.stroke();
 
   ctx.fillStyle = '#f8fafc';
-  ctx.font = '800 26px system-ui, -apple-system, sans-serif';
+  ctx.font = '800 25px system-ui, -apple-system, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(label, 96, 29);
+  ctx.fillText(label, 112, 30);
 
   const tex = trackTex(bag, new THREE.CanvasTexture(c));
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -327,8 +307,8 @@ function createBadgeSprite(
     new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false })
   );
   const sprite = new THREE.Sprite(mat);
-  sprite.scale.set(1.48, 0.43, 1);
-  sprite.renderOrder = 20;
+  sprite.scale.set(1.75, 0.45, 1);
+  sprite.renderOrder = 25;
   return sprite;
 }
 
@@ -337,7 +317,6 @@ function createZoneShape(width: number, length: number, cornerR: number): THREE.
   const hw = width / 2;
   const hl = length / 2;
   const shape = new THREE.Shape();
-  // Note: When rotated -Math.PI/2 around X, shape +Y maps to world -Z (goal end).
   shape.moveTo(-hw, -hl);
   shape.lineTo(hw, -hl);
   shape.lineTo(hw, hl - cornerR);
@@ -353,15 +332,12 @@ function sampleBoardPerimeter(width: number, length: number, cornerR: number): T
   const hw = width / 2;
   const hl = length / 2;
   const pts: THREE.Vector2[] = [];
-
   const pushArc = (cx: number, cz: number, start: number, end: number, steps: number) => {
     for (let i = 0; i <= steps; i++) {
       const a = start + ((end - start) * i) / steps;
       pts.push(new THREE.Vector2(cx + Math.cos(a) * cornerR, cz + Math.sin(a) * cornerR));
     }
   };
-
-  // Start at front-left (open side) -> go to back-left corner -> back wall -> back-right -> front-right
   pts.push(new THREE.Vector2(-hw, hl));
   pts.push(new THREE.Vector2(-hw, -hl + cornerR));
   pushArc(-hw + cornerR, -hl + cornerR, Math.PI, Math.PI * 1.5, 10);
@@ -370,226 +346,170 @@ function sampleBoardPerimeter(width: number, length: number, cornerR: number): T
   return pts;
 }
 
-interface SkaterRig {
-  root: THREE.Group;
-  body: THREE.Group;
-  leftLeg: THREE.Group;
-  rightLeg: THREE.Group;
-  stickPivot: THREE.Group;
-  haloGroup: THREE.Group;
-  haloMat: THREE.MeshBasicMaterial;
+interface LoadedPoseTex {
+  tex: THREE.Texture;
+  aspect: number; // width / height
 }
 
-function createSkaterRig(
+/** Loads & caches real recolored athlete portrait textures for Three.js billboards. */
+function createAthleteTextureLoader(bag: DisposableBag) {
+  const cache = new Map<string, LoadedPoseTex>();
+  const pendingCallbacks = new Map<string, Array<(entry: LoadedPoseTex) => void>>();
+  let disposed = false;
+
+  const loadPose = (
+    poseId: AthletePoseId,
+    kit: JerseyPalette,
+    onLoaded: (entry: LoadedPoseTex) => void
+  ) => {
+    const key = `${poseId}|${kit.body.toLowerCase()}|${kit.trim.toLowerCase()}`;
+    const existing = cache.get(key);
+    if (existing) {
+      onLoaded(existing);
+      return;
+    }
+
+    const waiters = pendingCallbacks.get(key);
+    if (waiters) {
+      waiters.push(onLoaded);
+      return;
+    }
+
+    pendingCallbacks.set(key, [onLoaded]);
+
+    const flush = (entry: LoadedPoseTex, isFinal: boolean) => {
+      if (disposed) return;
+      if (isFinal) {
+        cache.set(key, entry);
+      }
+      const list = pendingCallbacks.get(key);
+      if (list) {
+        for (const cb of list) cb(entry);
+        if (isFinal) pendingCallbacks.delete(key);
+      }
+    };
+
+    const bindUrl = (url: string, isFinal: boolean) => {
+      const img = new Image();
+      img.decoding = 'async';
+      img.onload = () => {
+        if (disposed) return;
+        const aspect = img.naturalHeight > 0 ? img.naturalWidth / img.naturalHeight : 0.72;
+        const tex = trackTex(bag, new THREE.Texture(img));
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.minFilter = THREE.LinearMipmapLinearFilter;
+        tex.magFilter = THREE.LinearFilter;
+        tex.anisotropy = 4;
+        tex.needsUpdate = true;
+        flush({ tex, aspect }, isFinal);
+      };
+      img.src = url;
+    };
+
+    // Wait directly for the properly recolored team kit so we never flash wrong blue colors
+    getRecoloredAthleteUrl(poseId, kit.body, kit.trim)
+      .then((url) => {
+        if (disposed) return;
+        bindUrl(url, true);
+      })
+      .catch(() => {
+        if (disposed) return;
+        bindUrl(getAthletePoseBaseSrc(poseId), true);
+      });
+  };
+
+  return {
+    loadPose,
+    markDisposed: () => {
+      disposed = true;
+      pendingCallbacks.clear();
+    },
+  };
+}
+
+interface AthleteBillboard {
+  root: THREE.Group;
+  billboardPivot: THREE.Group;
+  leanGroup: THREE.Group;
+  spriteMesh: THREE.Mesh;
+  spriteMat: THREE.MeshBasicMaterial;
+  haloGroup: THREE.Group;
+  haloMat: THREE.MeshBasicMaterial;
+  shadowMesh: THREE.Mesh;
+  currentPose: AthletePoseId | null;
+  mirror: boolean;
+  heightWorld: number;
+  baseAspect: number;
+  setPose: (poseId: AthletePoseId, mirror: boolean) => void;
+  faceCamera: (camPos: THREE.Vector3) => void;
+}
+
+function createAthleteBillboard(
   bag: DisposableBag,
+  shadowTex: THREE.CanvasTexture,
+  loader: ReturnType<typeof createAthleteTextureLoader>,
   kit: JerseyPalette,
-  numberText: string,
+  initialPose: AthletePoseId,
+  mirror: boolean,
+  heightWorld: number,
   highlightColor: string | null,
   badgeText: string | null
-): SkaterRig {
+): AthleteBillboard {
   const root = new THREE.Group();
-  const body = new THREE.Group();
-  body.position.y = 0.0;
-  root.add(body);
+  const billboardPivot = new THREE.Group();
+  const leanGroup = new THREE.Group();
+  root.add(billboardPivot);
+  billboardPivot.add(leanGroup);
 
-  const jerseyTex = createJerseyTexture(bag, kit, numberText);
-  const bodyMat = trackMat(
+  // Plane anchored so its bottom edge sits exactly on y = 0 (skates on the ice!)
+  const geo = trackGeo(bag, new THREE.PlaneGeometry(1, 1));
+  geo.translate(0, 0.5, 0);
+
+  const spriteMat = trackMat(
     bag,
-    new THREE.MeshStandardMaterial({
-      map: jerseyTex,
-      roughness: 0.56,
-      metalness: 0.08,
-    })
-  );
-  const pantsMat = trackMat(
-    bag,
-    new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.65, metalness: 0.05 })
-  );
-  const sockMat = trackMat(
-    bag,
-    new THREE.MeshStandardMaterial({ color: kit.body, roughness: 0.6, metalness: 0.05 })
-  );
-  const trimMat = trackMat(
-    bag,
-    new THREE.MeshStandardMaterial({ color: kit.trim, roughness: 0.42, metalness: 0.12 })
-  );
-  const helmetMat = trackMat(
-    bag,
-    new THREE.MeshStandardMaterial({ color: kit.helmet, roughness: 0.25, metalness: 0.25 })
-  );
-  const skinMat = trackMat(
-    bag,
-    new THREE.MeshStandardMaterial({ color: 0xf1c29b, roughness: 0.72, metalness: 0.02 })
-  );
-  const bladeMat = trackMat(
-    bag,
-    new THREE.MeshStandardMaterial({ color: 0xdbeafe, roughness: 0.18, metalness: 0.92 })
-  );
-  const stickMat = trackMat(
-    bag,
-    new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.32, metalness: 0.35 })
-  );
-  const tapeMat = trackMat(
-    bag,
-    new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.8, metalness: 0.0 })
-  );
-  const visorMat = trackMat(
-    bag,
-    new THREE.MeshPhysicalMaterial({
-      color: 0x93c5fd,
+    new THREE.MeshBasicMaterial({
+      color: 0xffffff,
       transparent: true,
-      opacity: 0.48,
-      roughness: 0.08,
-      metalness: 0.1,
+      alphaTest: 0.25,
+      side: THREE.DoubleSide,
     })
   );
 
-  // Legs with skates & stripes
-  const makeLeg = (xOff: number) => {
-    const leg = new THREE.Group();
-    leg.position.set(xOff, 0.72, 0);
+  const spriteMesh = new THREE.Mesh(geo, spriteMat);
+  spriteMesh.position.y = 0.015;
+  spriteMesh.visible = false; // Stay hidden until texture is ready (prevents blank white rectangles!)
+  spriteMesh.renderOrder = 10;
+  leanGroup.add(spriteMesh);
 
-    const thigh = new THREE.Mesh(trackGeo(bag, new THREE.CylinderGeometry(0.11, 0.095, 0.36, 10)), pantsMat);
-    thigh.position.set(0, -0.18, 0.03);
-    thigh.rotation.x = -0.18;
-    thigh.castShadow = true;
-    leg.add(thigh);
-
-    const shin = new THREE.Mesh(trackGeo(bag, new THREE.CylinderGeometry(0.092, 0.072, 0.34, 10)), sockMat);
-    shin.position.set(0, -0.46, 0.02);
-    shin.rotation.x = 0.22;
-    shin.castShadow = true;
-    leg.add(shin);
-
-    const stripe = new THREE.Mesh(trackGeo(bag, new THREE.CylinderGeometry(0.086, 0.083, 0.07, 10)), trimMat);
-    stripe.position.set(0, -0.43, 0.025);
-    stripe.rotation.x = 0.22;
-    leg.add(stripe);
-
-    const boot = new THREE.Mesh(trackGeo(bag, new THREE.BoxGeometry(0.11, 0.1, 0.25)), pantsMat);
-    boot.position.set(0, -0.64, -0.05);
-    boot.castShadow = true;
-    leg.add(boot);
-
-    const blade = new THREE.Mesh(trackGeo(bag, new THREE.BoxGeometry(0.022, 0.035, 0.28)), bladeMat);
-    blade.position.set(0, -0.70, -0.05);
-    leg.add(blade);
-
-    return leg;
-  };
-
-  const leftLeg = makeLeg(-0.14);
-  const rightLeg = makeLeg(0.14);
-  body.add(leftLeg, rightLeg);
-
-  // Pelvis / pants
-  const hips = new THREE.Mesh(trackGeo(bag, new THREE.CylinderGeometry(0.24, 0.22, 0.22, 12)), pantsMat);
-  hips.position.set(0, 0.78, 0);
-  hips.scale.set(1.08, 1, 0.85);
-  hips.castShadow = true;
-  body.add(hips);
-
-  // Athletic leaning torso
-  const torsoGroup = new THREE.Group();
-  torsoGroup.position.set(0, 0.88, 0);
-  torsoGroup.rotation.x = -0.18;
-  body.add(torsoGroup);
-
-  const torso = new THREE.Mesh(trackGeo(bag, new THREE.CylinderGeometry(0.27, 0.22, 0.56, 14)), bodyMat);
-  torso.position.y = 0.26;
-  torso.scale.set(1.16, 1, 0.78);
-  torso.castShadow = true;
-  torsoGroup.add(torso);
-
-  const shoulderPad = new THREE.Mesh(trackGeo(bag, new THREE.BoxGeometry(0.62, 0.14, 0.34)), trimMat);
-  shoulderPad.position.y = 0.48;
-  shoulderPad.castShadow = true;
-  torsoGroup.add(shoulderPad);
-
-  // Head + Helmet + Visor
-  const head = new THREE.Mesh(trackGeo(bag, new THREE.SphereGeometry(0.15, 14, 12)), skinMat);
-  head.position.set(0, 0.69, -0.02);
-  head.castShadow = true;
-  torsoGroup.add(head);
-
-  const helmet = new THREE.Mesh(
-    trackGeo(bag, new THREE.SphereGeometry(0.168, 14, 12, 0, Math.PI * 2, 0, Math.PI * 0.62)),
-    helmetMat
-  );
-  helmet.position.set(0, 0.71, -0.01);
-  helmet.castShadow = true;
-  torsoGroup.add(helmet);
-
-  const visor = new THREE.Mesh(
-    trackGeo(bag, new THREE.CylinderGeometry(0.165, 0.165, 0.08, 14, 1, true, Math.PI * 0.7, Math.PI * 0.6)),
-    visorMat
-  );
-  visor.position.set(0, 0.69, -0.02);
-  torsoGroup.add(visor);
-
-  // Arms & Gloves
-  const addArm = (x: number, rotX: number, rotZ: number) => {
-    const arm = new THREE.Group();
-    arm.position.set(x, 0.44, -0.02);
-    arm.rotation.set(rotX, 0, rotZ);
-    const sleeve = new THREE.Mesh(trackGeo(bag, new THREE.CylinderGeometry(0.082, 0.068, 0.44, 10)), sockMat);
-    sleeve.position.y = -0.2;
-    sleeve.castShadow = true;
-    arm.add(sleeve);
-    const glove = new THREE.Mesh(trackGeo(bag, new THREE.BoxGeometry(0.11, 0.13, 0.13)), pantsMat);
-    glove.position.y = -0.44;
-    arm.add(glove);
-    torsoGroup.add(arm);
-  };
-  addArm(-0.31, -0.78, -0.18);
-  addArm(0.31, -0.95, 0.25);
-
-  // Hockey stick pivot
-  const stickPivot = new THREE.Group();
-  stickPivot.position.set(0.24, 0.18, -0.22);
-  torsoGroup.add(stickPivot);
-
-  const shaft = new THREE.Mesh(trackGeo(bag, new THREE.BoxGeometry(0.036, 0.036, 1.38)), stickMat);
-  shaft.position.set(0.04, -0.32, -0.48);
-  shaft.rotation.set(0.56, 0.08, 0);
-  shaft.castShadow = true;
-  stickPivot.add(shaft);
-
-  const stickBlade = new THREE.Mesh(trackGeo(bag, new THREE.BoxGeometry(0.032, 0.11, 0.34)), tapeMat);
-  stickBlade.position.set(0.02, -0.68, -1.04);
-  stickBlade.rotation.y = -0.45;
-  stickBlade.castShadow = true;
-  stickPivot.add(stickBlade);
-
-  // Subtle dark contact shadow disc directly on ice
+  // Grounded soft shadow disc directly under skates
   const shadowMat = trackMat(
     bag,
     new THREE.MeshBasicMaterial({
-      color: 0x061020,
+      map: shadowTex,
       transparent: true,
-      opacity: 0.38,
       depthWrite: false,
+      opacity: 0.9,
     })
   );
-  const contactShadow = new THREE.Mesh(trackGeo(bag, new THREE.CircleGeometry(0.42, 20)), shadowMat);
-  contactShadow.rotation.x = -Math.PI / 2;
-  contactShadow.position.y = 0.014;
-  root.add(contactShadow);
+  const shadowMesh = new THREE.Mesh(trackGeo(bag, new THREE.PlaneGeometry(1.75, 1.05)), shadowMat);
+  shadowMesh.rotation.x = -Math.PI / 2;
+  shadowMesh.position.y = 0.014;
+  root.add(shadowMesh);
 
-  // Glowing Tactical Aura Ring (active skater / defender)
+  // Tactical aura ring on ice
   const haloGroup = new THREE.Group();
-  haloGroup.position.y = 0.024;
-  const ringColor = highlightColor ?? '#38bdf8';
+  haloGroup.position.y = 0.025;
+  const ringColor = highlightColor ?? '#22d3ee';
   const haloMat = trackMat(
     bag,
     new THREE.MeshBasicMaterial({
       color: ringColor,
       transparent: true,
-      opacity: highlightColor ? 0.92 : 0,
+      opacity: highlightColor ? 0.94 : 0,
       depthWrite: false,
     })
   );
-  const outerRing = new THREE.Mesh(trackGeo(bag, new THREE.RingGeometry(0.58, 0.72, 36)), haloMat);
+  const outerRing = new THREE.Mesh(trackGeo(bag, new THREE.RingGeometry(0.68, 0.84, 36)), haloMat);
   outerRing.rotation.x = -Math.PI / 2;
   haloGroup.add(outerRing);
 
@@ -598,11 +518,11 @@ function createSkaterRig(
     new THREE.MeshBasicMaterial({
       color: ringColor,
       transparent: true,
-      opacity: highlightColor ? 0.18 : 0,
+      opacity: highlightColor ? 0.2 : 0,
       depthWrite: false,
     })
   );
-  const innerFill = new THREE.Mesh(trackGeo(bag, new THREE.CircleGeometry(0.58, 32)), innerFillMat);
+  const innerFill = new THREE.Mesh(trackGeo(bag, new THREE.CircleGeometry(0.68, 32)), innerFillMat);
   innerFill.rotation.x = -Math.PI / 2;
   haloGroup.add(innerFill);
   haloGroup.visible = Boolean(highlightColor);
@@ -610,129 +530,50 @@ function createSkaterRig(
 
   if (badgeText) {
     const badge = createBadgeSprite(bag, badgeText, ringColor);
-    badge.position.set(0, 2.08, 0);
+    badge.position.set(0, heightWorld + 0.34, 0);
     root.add(badge);
   }
 
-  return { root, body, leftLeg, rightLeg, stickPivot, haloGroup, haloMat };
-}
-
-interface GoalieRig {
-  root: THREE.Group;
-  body: THREE.Group;
-  leftPad: THREE.Mesh;
-  rightPad: THREE.Mesh;
-  stickGroup: THREE.Group;
-  haloMat: THREE.MeshBasicMaterial;
-}
-
-function createGoalieRig(
-  bag: DisposableBag,
-  kit: JerseyPalette,
-  numberText: string,
-  accentHex: string
-): GoalieRig {
-  const root = new THREE.Group();
-  const body = new THREE.Group();
-  root.add(body);
-
-  const padMat = trackMat(
-    bag,
-    new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.42, metalness: 0.06 })
-  );
-  const padStripeMat = trackMat(
-    bag,
-    new THREE.MeshStandardMaterial({ color: kit.body, roughness: 0.45, metalness: 0.08 })
-  );
-  const jerseyTex = createJerseyTexture(bag, kit, numberText);
-  const jerseyMat = trackMat(
-    bag,
-    new THREE.MeshStandardMaterial({ map: jerseyTex, roughness: 0.56, metalness: 0.08 })
-  );
-  const maskMat = trackMat(
-    bag,
-    new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.25, metalness: 0.2 })
-  );
-  const stickMat = trackMat(
-    bag,
-    new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.4, metalness: 0.15 })
-  );
-
-  const buildPad = (xOff: number) => {
-    const pad = new THREE.Mesh(trackGeo(bag, new THREE.BoxGeometry(0.28, 0.72, 0.18)), padMat);
-    pad.position.set(xOff, 0.36, 0.08);
-    pad.castShadow = true;
-    const stripe = new THREE.Mesh(trackGeo(bag, new THREE.BoxGeometry(0.29, 0.16, 0.19)), padStripeMat);
-    stripe.position.set(0, 0.14, 0.01);
-    pad.add(stripe);
-    return pad;
+  const rig: AthleteBillboard = {
+    root,
+    billboardPivot,
+    leanGroup,
+    spriteMesh,
+    spriteMat,
+    haloGroup,
+    haloMat,
+    shadowMesh,
+    currentPose: null,
+    mirror,
+    heightWorld,
+    baseAspect: 0.72,
+    setPose(poseId, nextMirror) {
+      rig.mirror = nextMirror;
+      const sx = Math.max(0.4, rig.baseAspect * rig.heightWorld) * (rig.mirror ? -1 : 1);
+      rig.spriteMesh.scale.set(sx, rig.heightWorld, 1);
+      if (rig.currentPose === poseId) return;
+      rig.currentPose = poseId;
+      loader.loadPose(poseId, kit, ({ tex, aspect }) => {
+        if (rig.currentPose !== poseId) return;
+        rig.baseAspect = aspect;
+        rig.spriteMat.map = tex;
+        rig.spriteMat.needsUpdate = true;
+        rig.spriteMesh.visible = true;
+        const wScaled = aspect * rig.heightWorld;
+        rig.spriteMesh.scale.set(wScaled * (rig.mirror ? -1 : 1), rig.heightWorld, 1);
+        rig.shadowMesh.scale.set(Math.max(0.85, wScaled * 0.68), 0.85, 1);
+      });
+    },
+    faceCamera(camPos) {
+      // Cylindrical Y-axis billboarding keeps athletes standing vertically upright on the ice
+      const dx = camPos.x - root.position.x;
+      const dz = camPos.z - root.position.z;
+      billboardPivot.rotation.y = Math.atan2(dx, dz);
+    },
   };
-  const leftPad = buildPad(-0.24);
-  const rightPad = buildPad(0.24);
-  body.add(leftPad, rightPad);
 
-  const torso = new THREE.Mesh(trackGeo(bag, new THREE.CylinderGeometry(0.35, 0.32, 0.64, 14)), jerseyMat);
-  torso.position.set(0, 0.94, 0);
-  torso.scale.set(1.22, 1, 0.85);
-  torso.castShadow = true;
-  body.add(torso);
-
-  const mask = new THREE.Mesh(trackGeo(bag, new THREE.SphereGeometry(0.18, 14, 12)), maskMat);
-  mask.position.set(0, 1.44, 0.04);
-  mask.scale.set(0.95, 1.08, 1.1);
-  mask.castShadow = true;
-  body.add(mask);
-
-  // Catcher glove (left) & Blocker (right)
-  const catcher = new THREE.Mesh(trackGeo(bag, new THREE.BoxGeometry(0.22, 0.28, 0.14)), padMat);
-  catcher.position.set(-0.54, 0.96, 0.2);
-  catcher.rotation.z = 0.25;
-  catcher.castShadow = true;
-  body.add(catcher);
-
-  const blocker = new THREE.Mesh(trackGeo(bag, new THREE.BoxGeometry(0.2, 0.32, 0.12)), padStripeMat);
-  blocker.position.set(0.52, 0.88, 0.22);
-  blocker.castShadow = true;
-  body.add(blocker);
-
-  const stickGroup = new THREE.Group();
-  stickGroup.position.set(0.45, 0.56, 0.22);
-  const paddle = new THREE.Mesh(trackGeo(bag, new THREE.BoxGeometry(0.1, 0.52, 0.04)), stickMat);
-  paddle.position.set(0, -0.34, 0.2);
-  paddle.rotation.x = -0.35;
-  const gBlade = new THREE.Mesh(trackGeo(bag, new THREE.BoxGeometry(0.38, 0.14, 0.05)), padMat);
-  gBlade.position.set(-0.14, -0.52, 0.36);
-  stickGroup.add(paddle, gBlade);
-  body.add(stickGroup);
-
-  const shadowMat = trackMat(
-    bag,
-    new THREE.MeshBasicMaterial({ color: 0x061020, transparent: true, opacity: 0.42, depthWrite: false })
-  );
-  const shadow = new THREE.Mesh(trackGeo(bag, new THREE.CircleGeometry(0.62, 24)), shadowMat);
-  shadow.rotation.x = -Math.PI / 2;
-  shadow.position.y = 0.015;
-  root.add(shadow);
-
-  const haloMat = trackMat(
-    bag,
-    new THREE.MeshBasicMaterial({
-      color: accentHex,
-      transparent: true,
-      opacity: 0.78,
-      depthWrite: false,
-    })
-  );
-  const halo = new THREE.Mesh(trackGeo(bag, new THREE.RingGeometry(0.76, 0.9, 36)), haloMat);
-  halo.rotation.x = -Math.PI / 2;
-  halo.position.y = 0.025;
-  root.add(halo);
-
-  const badge = createBadgeSprite(bag, `#${numberText} G`, accentHex);
-  badge.position.set(0, 1.98, 0);
-  root.add(badge);
-
-  return { root, body, leftPad, rightPad, stickGroup, haloMat };
+  rig.setPose(initialPose, mirror);
+  return rig;
 }
 
 interface ParticleSystem {
@@ -759,7 +600,7 @@ function createParticleSystem(bag: DisposableBag, maxCount: number): ParticleSys
   const mat = trackMat(
     bag,
     new THREE.PointsMaterial({
-      size: 0.14,
+      size: 0.16,
       vertexColors: true,
       transparent: true,
       opacity: 0.92,
@@ -778,9 +619,9 @@ function createParticleSystem(bag: DisposableBag, maxCount: number): ParticleSys
       for (let i = 0; i < count; i++) {
         const idx = cursor;
         cursor = (cursor + 1) % maxCount;
-        positions[idx * 3] = origin.x + (Math.random() - 0.5) * 0.16;
+        positions[idx * 3] = origin.x + (Math.random() - 0.5) * 0.2;
         positions[idx * 3 + 1] = origin.y + Math.random() * 0.08;
-        positions[idx * 3 + 2] = origin.z + (Math.random() - 0.5) * 0.16;
+        positions[idx * 3 + 2] = origin.z + (Math.random() - 0.5) * 0.2;
         velocities[idx].set(
           (Math.random() - 0.5) * speed,
           upBias + Math.random() * speed * 0.65,
@@ -789,7 +630,7 @@ function createParticleSystem(bag: DisposableBag, maxCount: number): ParticleSys
         colors[idx * 3] = tmpColor.r;
         colors[idx * 3 + 1] = tmpColor.g;
         colors[idx * 3 + 2] = tmpColor.b;
-        life[idx] = 0.45 + Math.random() * 0.4;
+        life[idx] = 0.48 + Math.random() * 0.42;
       }
       geo.attributes.position.needsUpdate = true;
       geo.attributes.color.needsUpdate = true;
@@ -865,6 +706,8 @@ export const Match3DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
     if (!container) return;
 
     const bag: DisposableBag = { geometries: [], materials: [], textures: [] };
+    const poseLoader = createAthleteTextureLoader(bag);
+
     let renderer: THREE.WebGLRenderer;
     try {
       renderer = new THREE.WebGLRenderer({
@@ -878,10 +721,8 @@ export const Match3DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
 
     setWebglError(false);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.15;
+    renderer.toneMappingExposure = 1.12;
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = '100%';
     renderer.domElement.style.display = 'block';
@@ -889,61 +730,52 @@ export const Match3DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x040a16);
-    scene.fog = new THREE.FogExp2(0x040a16, 0.02);
+    scene.fog = new THREE.FogExp2(0x040a16, 0.017);
 
-    const camera = new THREE.PerspectiveCamera(36, 16 / 9, 0.5, 90);
-    const baseCamPos = new THREE.Vector3(0.4, 9.6, 14.8);
-    const baseCamTarget = new THREE.Vector3(0, 0.4, -0.5);
-    camera.position.copy(baseCamPos);
-    camera.lookAt(baseCamTarget);
+    // Classic elevated 3/4 isometric cutaway diorama camera (clear sightlines to whole zone + goal)
+    const camera = new THREE.PerspectiveCamera(34, 16 / 9, 0.5, 90);
+    const previewBasePos = new THREE.Vector3(-9.6, 11.4, 14.4);
+    const previewBaseTarget = new THREE.Vector3(0.3, 0.25, -0.4);
+    camera.position.copy(previewBasePos);
+    camera.lookAt(previewBaseTarget);
 
     // Arena Lighting
-    const hemi = new THREE.HemisphereLight(0xcbe6ff, 0x0b162a, 1.05);
+    const hemi = new THREE.HemisphereLight(0xcbe6ff, 0x0b162a, 1.15);
     scene.add(hemi);
 
     const keyLight = new THREE.DirectionalLight(0xf1f7ff, 1.65);
-    keyLight.position.set(6, 15, 7);
-    keyLight.castShadow = true;
-    keyLight.shadow.mapSize.set(1024, 1024);
-    keyLight.shadow.camera.near = 2;
-    keyLight.shadow.camera.far = 36;
-    const sc = 9.5;
-    keyLight.shadow.camera.left = -sc;
-    keyLight.shadow.camera.right = sc;
-    keyLight.shadow.camera.top = sc;
-    keyLight.shadow.camera.bottom = -sc;
-    keyLight.shadow.bias = -0.0005;
+    keyLight.position.set(5, 16, 8);
     scene.add(keyLight);
 
-    const fillLight = new THREE.DirectionalLight(0x8ec5ff, 0.65);
-    fillLight.position.set(-7, 10, 4);
+    const fillLight = new THREE.DirectionalLight(0x7cc4ff, 0.72);
+    fillLight.position.set(-9, 10, 4);
     scene.add(fillLight);
 
-    const rimLight = new THREE.DirectionalLight(0x22d3ee, 0.72);
-    rimLight.position.set(0, 6, -12);
+    const rimLight = new THREE.DirectionalLight(0x22d3ee, 0.85);
+    rimLight.position.set(0, 6, -13);
     scene.add(rimLight);
 
     // Dynamic red goal lamp light behind the net
-    const goalLight = new THREE.PointLight(0xff1e2d, 0, 12, 1.6);
+    const goalLight = new THREE.PointLight(0xff1e2d, 0, 14, 1.5);
     goalLight.position.set(0, 2.5, GOAL_Z - 1.35);
     scene.add(goalLight);
 
-    // Subtle volumetric spotlight cones overhead
+    // Overhead volumetric spotlight cones
     const coneMat = trackMat(
       bag,
       new THREE.MeshBasicMaterial({
         color: 0x7dd3fc,
         transparent: true,
-        opacity: 0.035,
+        opacity: 0.045,
         depthWrite: false,
         side: THREE.DoubleSide,
         blending: THREE.AdditiveBlending,
       })
     );
-    for (const sx of [-4.2, 4.2]) {
-      const cone = new THREE.Mesh(trackGeo(bag, new THREE.ConeGeometry(4.2, 11, 24, 1, true)), coneMat);
-      cone.position.set(sx, 6.2, -1.6);
-      cone.rotation.z = sx * -0.03;
+    for (const sx of [-4.6, 4.6]) {
+      const cone = new THREE.Mesh(trackGeo(bag, new THREE.ConeGeometry(4.6, 12.5, 24, 1, true)), coneMat);
+      cone.position.set(sx, 6.8, -1.8);
+      cone.rotation.z = sx * -0.025;
       scene.add(cone);
     }
 
@@ -962,36 +794,32 @@ export const Match3DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
     slabGeo.rotateX(-Math.PI / 2);
     const slabMat = trackMat(
       bag,
-      new THREE.MeshStandardMaterial({ color: 0x0e1a2f, roughness: 0.52, metalness: 0.35 })
+      new THREE.MeshStandardMaterial({ color: 0x0f1b2e, roughness: 0.45, metalness: 0.42 })
     );
     const slab = new THREE.Mesh(slabGeo, slabMat);
     slab.position.y = -SLAB_DEPTH - 0.09;
-    slab.receiveShadow = true;
     scene.add(slab);
 
-    // Glowing cyan lower trim around slab
-    const trimShapePts = sampleBoardPerimeter(RINK_W + 0.16, RINK_L + 0.16, CORNER_R + 0.08);
-    const trimVecs = [
-      ...trimShapePts.map((p) => new THREE.Vector3(p.x, -SLAB_DEPTH + 0.04, p.y)),
-      new THREE.Vector3(-HALF_W - 0.08, -SLAB_DEPTH + 0.04, FRONT_Z + 0.08),
+    // Glowing cyan rim around the floating diorama base
+    const rimPts = sampleBoardPerimeter(RINK_W + 0.18, RINK_L + 0.18, CORNER_R + 0.09);
+    const rimVecs = [
+      ...rimPts.map((p) => new THREE.Vector3(p.x, -SLAB_DEPTH + 0.04, p.y)),
+      new THREE.Vector3(-HALF_W - 0.09, -SLAB_DEPTH + 0.04, FRONT_Z + 0.09),
     ];
-    const trimLineGeo = trackGeo(bag, new THREE.BufferGeometry().setFromPoints(trimVecs));
-    const trimLineMat = trackMat(
+    const rimLineGeo = trackGeo(bag, new THREE.BufferGeometry().setFromPoints(rimVecs));
+    const rimLineMat = trackMat(
       bag,
-      new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.65 })
+      new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.78 })
     );
-    scene.add(new THREE.Line(trimLineGeo, trimLineMat));
+    scene.add(new THREE.Line(rimLineGeo, rimLineMat));
 
     // Procedural PBR ice plane
     const { map: iceMap, roughnessMap: iceRoughMap } = createIceTextures(bag);
     const iceShapeGeo = trackGeo(bag, new THREE.ShapeGeometry(zoneShape, 24));
-    // Re-normalize UVs to [0,1] across [-HALF_W..HALF_W] x [-RINK_L/2..RINK_L/2]
     const posAttr = iceShapeGeo.attributes.position;
     const uvAttr = iceShapeGeo.attributes.uv;
     for (let i = 0; i < posAttr.count; i++) {
-      const sx = posAttr.getX(i);
-      const sy = posAttr.getY(i);
-      uvAttr.setXY(i, (sx + HALF_W) / RINK_W, (sy + RINK_L / 2) / RINK_L);
+      uvAttr.setXY(i, (posAttr.getX(i) + HALF_W) / RINK_W, (posAttr.getY(i) + RINK_L / 2) / RINK_L);
     }
     iceShapeGeo.rotateX(-Math.PI / 2);
 
@@ -1000,43 +828,43 @@ export const Match3DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
       new THREE.MeshPhysicalMaterial({
         map: iceMap,
         roughnessMap: iceRoughMap,
-        roughness: 0.28,
-        metalness: 0.04,
-        clearcoat: 0.92,
-        clearcoatRoughness: 0.12,
+        roughness: 0.25,
+        metalness: 0.05,
+        clearcoat: 0.94,
+        clearcoatRoughness: 0.1,
       })
     );
     const iceMesh = new THREE.Mesh(iceShapeGeo, iceMat);
     iceMesh.position.y = 0.002;
-    iceMesh.receiveShadow = true;
     scene.add(iceMesh);
 
-    // Dasher boards + acrylic glass around back and sides (front stays open cutaway)
+    // Subtle glowing blue line neon strip right on the open front edge
+    const frontStrip = new THREE.Mesh(
+      trackGeo(bag, new THREE.BoxGeometry(RINK_W + 0.1, 0.08, 0.08)),
+      trackMat(
+        bag,
+        new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.78 })
+      )
+    );
+    frontStrip.position.set(0, -0.04, FRONT_Z + 0.06);
+    scene.add(frontStrip);
+
+    // Curved dasher boards & acrylic glass (open front cutaway)
     const perim = sampleBoardPerimeter(RINK_W, RINK_L, CORNER_R);
-    const kickMat = trackMat(
-      bag,
-      new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.55, metalness: 0.05 })
-    );
-    const boardMat = trackMat(
-      bag,
-      new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.45, metalness: 0.05 })
-    );
-    const capMat = trackMat(
-      bag,
-      new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.35, metalness: 0.1 })
-    );
+    const kickMat = trackMat(bag, new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.52 }));
+    const boardMat = trackMat(bag, new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.42 }));
+    const capMat = trackMat(bag, new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.32 }));
     const stanchionMat = trackMat(
       bag,
-      new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.4, metalness: 0.7 })
+      new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.35, metalness: 0.72 })
     );
     const glassMat = trackMat(
       bag,
       new THREE.MeshPhysicalMaterial({
         color: 0xdbeafe,
         transparent: true,
-        opacity: 0.16,
+        opacity: 0.17,
         roughness: 0.08,
-        metalness: 0.05,
         side: THREE.DoubleSide,
         depthWrite: false,
       })
@@ -1066,11 +894,11 @@ export const Match3DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
       addWallBand(p1, p2, 0.16, 0.08, kickMat, 0.16);
       addWallBand(p1, p2, 0.64, 0.48, boardMat, 0.14);
       addWallBand(p1, p2, 0.07, 0.835, capMat, 0.18);
-      addWallBand(p1, p2, 1.38, 1.56, glassMat, 0.04);
+      addWallBand(p1, p2, 1.42, 1.58, glassMat, 0.04);
 
       if (i % 3 === 0) {
-        const post = new THREE.Mesh(trackGeo(bag, new THREE.BoxGeometry(0.05, 1.42, 0.08)), stanchionMat);
-        post.position.set(p1.x, 1.58, p1.y);
+        const post = new THREE.Mesh(trackGeo(bag, new THREE.BoxGeometry(0.055, 1.46, 0.085)), stanchionMat);
+        post.position.set(p1.x, 1.6, p1.y);
         scene.add(post);
       }
     }
@@ -1084,11 +912,11 @@ export const Match3DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
       bag,
       new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.25, metalness: 0.65 })
     );
-    const goalHalfW = 1.08;
-    const goalH = 1.24;
-    const goalDepth = 0.86;
+    const goalHalfW = 1.12;
+    const goalH = 1.32;
+    const goalDepth = 0.88;
 
-    const addPipe = (x1: number, y1: number, z1: number, x2: number, y2: number, z2: number, r = 0.048) => {
+    const addPipe = (x1: number, y1: number, z1: number, x2: number, y2: number, z2: number, r = 0.05) => {
       const v1 = new THREE.Vector3(x1, y1, z1);
       const v2 = new THREE.Vector3(x2, y2, z2);
       const dir = new THREE.Vector3().subVectors(v2, v1);
@@ -1096,7 +924,6 @@ export const Match3DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
       const cyl = new THREE.Mesh(trackGeo(bag, new THREE.CylinderGeometry(r, r, len, 10)), postMat);
       cyl.position.copy(v1).addScaledVector(dir, 0.5);
       cyl.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
-      cyl.castShadow = true;
       goalGroup.add(cyl);
     };
     addPipe(-goalHalfW, 0, 0, -goalHalfW, goalH, 0);
@@ -1115,7 +942,7 @@ export const Match3DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
       new THREE.MeshBasicMaterial({
         map: netTex,
         transparent: true,
-        opacity: 0.72,
+        opacity: 0.74,
         side: THREE.DoubleSide,
         depthWrite: false,
       })
@@ -1137,12 +964,19 @@ export const Match3DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
       goalGroup.add(netSide);
     }
 
-    // Physical glowing red goal lamp behind the glass
-    const lampBase = new THREE.Mesh(
-      trackGeo(bag, new THREE.CylinderGeometry(0.18, 0.22, 0.14, 14)),
+    // Physical glowing red goal lamp mounted neatly on top of the back wall directly behind the goal
+    const lampBracket = new THREE.Mesh(
+      trackGeo(bag, new THREE.BoxGeometry(0.14, 0.42, 0.14)),
       stanchionMat
     );
-    lampBase.position.set(0, 2.38, BACK_Z + 0.1);
+    lampBracket.position.set(0, 2.38, BACK_Z + 0.08);
+    scene.add(lampBracket);
+
+    const lampBase = new THREE.Mesh(
+      trackGeo(bag, new THREE.CylinderGeometry(0.16, 0.2, 0.12, 14)),
+      stanchionMat
+    );
+    lampBase.position.set(0, 2.58, BACK_Z + 0.08);
     scene.add(lampBase);
 
     const lampBulbMat = trackMat(
@@ -1154,17 +988,18 @@ export const Match3DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
         roughness: 0.2,
       })
     );
-    const lampBulb = new THREE.Mesh(trackGeo(bag, new THREE.SphereGeometry(0.2, 16, 12)), lampBulbMat);
-    lampBulb.position.set(0, 2.54, BACK_Z + 0.1);
+    const lampBulb = new THREE.Mesh(trackGeo(bag, new THREE.SphereGeometry(0.18, 16, 12)), lampBulbMat);
+    lampBulb.position.set(0, 2.72, BACK_Z + 0.08);
     scene.add(lampBulb);
 
-    // Resolve team kits & players identically to Match2DRinkCanvas
+    // Resolve REAL teams, kits, and players identically to Match2DRinkCanvas.tsx
     const { homeKit, awayKit } = resolveMatchJerseys(
       userTeam.primaryColor,
       userTeam.secondaryColor,
       aiTeam.primaryColor,
       aiTeam.secondaryColor
     );
+
     const context: MomentRoleContext =
       playKind === 'SHOOTOUT_ATTEMPT'
         ? activeUserSlot.template.position === 'G'
@@ -1194,94 +1029,143 @@ export const Match3DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
         (!userAttacksTop && resolvedOutcome === 'GOAL_AWAY'));
     const postDir = (postSide ?? 'RIGHT') === 'LEFT' ? -1 : 1;
 
+    const rawAttCount = attSkaterCount ?? 5;
+    const rawDefCount = defSkaterCount ?? (isPowerPlay ? 4 : 5);
+
     const attOrdered = buildFormationSkaters(
       userAttacksTop ? userLine : aiLine,
       userAttacksTop ? userOnIce : aiOnIce,
-      attSkaterCount ?? 3
+      rawAttCount
     );
     const defOrdered = buildFormationSkaters(
       userAttacksTop ? aiLine : userLine,
       userAttacksTop ? aiOnIce : userOnIce,
-      defSkaterCount ?? 2
+      rawDefCount
     );
 
-    const primaryActorIdx = userAttacksTop
+    const attCountOnIce = Math.max(1, Math.min(attOrdered.length, rawAttCount));
+    const defCountOnIce = Math.max(3, Math.min(defOrdered.length, rawDefCount));
+
+    const actIdx = userAttacksTop
       ? findSkaterIndex(attOrdered, activeUserSlot, 0)
       : findSkaterIndex(attOrdered, activeOpponentSlot, 0);
-    const activeAttackerSlot: MatchRosterSlot =
-      attOrdered[primaryActorIdx] ?? activeUserSlot;
+    const activeAttackerSlot: MatchRosterSlot = attOrdered[actIdx] ?? activeUserSlot;
 
-    const chaserA: MatchRosterSlot | undefined = defOrdered[0];
-    const chaserB: MatchRosterSlot | undefined = defOrdered[1];
-
-    // Primary breakaway skater (always active foreground actor)
-    const attackerRig = createSkaterRig(
-      bag,
-      attKit,
-      String(activeAttackerSlot.template.number),
-      '#22d3ee',
-      `#${activeAttackerSlot.template.number} ${activeAttackerSlot.template.lastName}`
-    );
-    scene.add(attackerRig.root);
-
-    // Chasing defenders
-    const defenderRigs: Array<{ rig: SkaterRig; startX: number; startZ: number; endX: number; endZ: number }> = [];
-    const chaserSpecs = [
-      { slot: chaserA, sx: -2.4, sz: 4.5, ex: -1.45, ez: 0.9 },
-      { slot: chaserB, sx: 2.35, sz: 4.9, ex: 1.55, ez: 1.45 },
+    // Exact 1:1 formation home positions from Match2DRinkCanvas.tsx lines 714-735
+    const attHome: Array<{ x: number; z: number }> = [
+      { x: NX_TO_X(0.50), z: NY_TO_Z(0.37) }, // C
+      { x: NX_TO_X(0.22), z: NY_TO_Z(0.50) }, // LW
+      { x: NX_TO_X(0.78), z: NY_TO_Z(0.50) }, // RW
+      { x: NX_TO_X(0.34), z: NY_TO_Z(0.79) }, // LD
+      { x: NX_TO_X(0.66), z: NY_TO_Z(0.79) }, // RD
+      { x: NX_TO_X(0.50), z: NY_TO_Z(0.64) }, // Extra
     ];
-    for (const sp of chaserSpecs) {
-      if (!sp.slot) continue;
-      const rig = createSkaterRig(
-        bag,
-        defKit,
-        String(sp.slot.template.number),
-        sp.slot === chaserA ? '#f43f5e' : null,
-        sp.slot === chaserA ? `#${sp.slot.template.number} ${sp.slot.template.lastName}` : null
-      );
-      scene.add(rig.root);
-      defenderRigs.push({
-        rig,
-        startX: sp.sx,
-        startZ: sp.sz,
-        endX: sp.ex,
-        endZ: sp.ez,
-      });
+    const defHome: Array<{ x: number; z: number }> = [
+      { x: NX_TO_X(0.50), z: NY_TO_Z(0.49) }, // C
+      { x: NX_TO_X(0.28), z: NY_TO_Z(0.55) }, // LW
+      { x: NX_TO_X(0.72), z: NY_TO_Z(0.55) }, // RW
+      { x: NX_TO_X(0.41), z: NY_TO_Z(0.30) }, // LD
+      { x: NX_TO_X(0.59), z: NY_TO_Z(0.30) }, // RD
+    ];
+    if (defCountOnIce === 4) {
+      defHome[0] = { x: NX_TO_X(0.41), z: NY_TO_Z(0.52) };
+      defHome[1] = { x: NX_TO_X(0.59), z: NY_TO_Z(0.52) };
+      defHome[2] = { x: NX_TO_X(0.41), z: NY_TO_Z(0.32) };
+      defHome[3] = { x: NX_TO_X(0.59), z: NY_TO_Z(0.32) };
     }
 
-    // Goalie
-    const goalieRig = createGoalieRig(
+    const shadowTex = createSoftShadowTexture(bag);
+
+    // Preload dynamic shot/save poses so jersey color is 100% ready before switching
+    poseLoader.loadPose('skater_sniper', attKit, () => {});
+    poseLoader.loadPose('goalie_butterfly', defKit, () => {});
+
+    // Create REAL 2.5D billboards for all skaters on ice in their exact formation
+    const attRigs: AthleteBillboard[] = [];
+    for (let i = 0; i < attCountOnIce; i++) {
+      const slot = attOrdered[i];
+      if (!slot) continue;
+      const isRusher = i === actIdx;
+      const initPose: AthletePoseId = isRusher
+        ? 'skater_rush'
+        : getAthletePoseId(slot.template);
+      const rig = createAthleteBillboard(
+        bag,
+        shadowTex,
+        poseLoader,
+        attKit,
+        initPose,
+        slot.template.hand === 'R',
+        isRusher ? 2.15 : 1.9,
+        isRusher ? '#22d3ee' : null,
+        isRusher ? `#${slot.template.number} ${slot.template.lastName}` : null
+      );
+      rig.root.position.set(attHome[i].x, 0, attHome[i].z);
+      scene.add(rig.root);
+      attRigs.push(rig);
+    }
+
+    const defRigs: AthleteBillboard[] = [];
+    for (let i = 0; i < defCountOnIce; i++) {
+      const slot = defOrdered[i];
+      if (!slot) continue;
+      const initPose: AthletePoseId = i === 0 ? 'skater_defense' : getAthletePoseId(slot.template);
+      const rig = createAthleteBillboard(
+        bag,
+        shadowTex,
+        poseLoader,
+        defKit,
+        initPose,
+        slot.template.hand === 'R',
+        1.9,
+        i === 0 ? '#f43f5e' : null,
+        null
+      );
+      rig.root.position.set(defHome[i].x, 0, defHome[i].z);
+      scene.add(rig.root);
+      defRigs.push(rig);
+    }
+
+    // Real 2.5D Goalie billboard (ready -> butterfly on shot)
+    const goalieRig = createAthleteBillboard(
       bag,
+      shadowTex,
+      poseLoader,
       defKit,
-      String(topNetGoalie.template.number),
-      '#f43f5e'
+      'goalie_ready',
+      false,
+      1.86,
+      '#f43f5e',
+      `#${topNetGoalie.template.number} G`
     );
-    goalieRig.root.position.set(0, 0, GOAL_Z + 0.95);
+    goalieRig.root.position.set(0, 0, GOAL_Z + 0.92);
     goalieRig.root.visible = !defGoaliePulled;
     scene.add(goalieRig.root);
 
-    // Puck + glowing trail spheres
+    // 3D Puck + glowing trail (scaled up slightly for crisp visibility at diorama distance)
     const puckMat = trackMat(
       bag,
-      new THREE.MeshStandardMaterial({ color: 0x090d16, roughness: 0.28, metalness: 0.35 })
+      new THREE.MeshStandardMaterial({ color: 0x05080f, roughness: 0.2, metalness: 0.5 })
     );
-    const puckMesh = new THREE.Mesh(trackGeo(bag, new THREE.CylinderGeometry(0.14, 0.14, 0.065, 20)), puckMat);
-    puckMesh.castShadow = true;
+    const puckMesh = new THREE.Mesh(
+      trackGeo(bag, new THREE.CylinderGeometry(0.21, 0.21, 0.09, 24)),
+      puckMat
+    );
+    puckMesh.renderOrder = 15;
     scene.add(puckMesh);
 
     const puckRingMat = trackMat(
       bag,
-      new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.72, depthWrite: false })
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.92, depthWrite: false })
     );
-    const puckGlow = new THREE.Mesh(trackGeo(bag, new THREE.RingGeometry(0.16, 0.23, 20)), puckRingMat);
+    const puckGlow = new THREE.Mesh(trackGeo(bag, new THREE.RingGeometry(0.23, 0.34, 24)), puckRingMat);
     puckGlow.rotation.x = -Math.PI / 2;
-    puckGlow.position.y = 0.03;
+    puckGlow.position.y = 0.04;
     puckMesh.add(puckGlow);
 
-    // Puck flight trail beads
     const TRAIL_COUNT = 16;
     const trailNodes: THREE.Mesh[] = [];
-    const trailGeo = trackGeo(bag, new THREE.SphereGeometry(0.085, 8, 8));
+    const trailGeo = trackGeo(bag, new THREE.SphereGeometry(0.09, 8, 8));
     for (let i = 0; i < TRAIL_COUNT; i++) {
       const m = trackMat(
         bag,
@@ -1300,22 +1184,22 @@ export const Match3DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
     }
     const trailHistory: THREE.Vector3[] = [];
 
-    // Preview curved neon-cyan dashed trajectory arc
+    // Preview curved neon-cyan dashed 3D trajectory arc from active rusher to net
+    const rusherHome = attHome[actIdx] ?? attHome[0];
     const arcCurve = new THREE.QuadraticBezierCurve3(
-      new THREE.Vector3(-0.35, 0.35, 2.55),
-      new THREE.Vector3(0.45, 2.35, -0.8),
-      new THREE.Vector3(0.48, 0.72, GOAL_Z + 0.08)
+      new THREE.Vector3(rusherHome.x, 0.35, rusherHome.z - 0.35),
+      new THREE.Vector3(rusherHome.x * 0.4 + 0.6, 2.35, (rusherHome.z + GOAL_Z) * 0.5),
+      new THREE.Vector3(0.42, 0.72, GOAL_Z + 0.08)
     );
-    const arcPts = arcCurve.getPoints(48);
-    const arcGeo = trackGeo(bag, new THREE.BufferGeometry().setFromPoints(arcPts));
+    const arcGeo = trackGeo(bag, new THREE.BufferGeometry().setFromPoints(arcCurve.getPoints(48)));
     const arcMat = trackMat(
       bag,
       new THREE.LineDashedMaterial({
         color: 0x38bdf8,
-        dashSize: 0.36,
+        dashSize: 0.38,
         gapSize: 0.22,
         transparent: true,
-        opacity: 0.92,
+        opacity: 0.94,
       })
     );
     const arcLine = new THREE.Line(arcGeo, arcMat);
@@ -1323,15 +1207,14 @@ export const Match3DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
     arcLine.visible = mode === 'PREVIEW';
     scene.add(arcLine);
 
-    const arcOrbMat = trackMat(
-      bag,
-      new THREE.MeshBasicMaterial({ color: 0xbae6fd, transparent: true, opacity: 0.95 })
+    const arcOrb = new THREE.Mesh(
+      trackGeo(bag, new THREE.SphereGeometry(0.12, 12, 12)),
+      trackMat(bag, new THREE.MeshBasicMaterial({ color: 0xbae6fd }))
     );
-    const arcOrb = new THREE.Mesh(trackGeo(bag, new THREE.SphereGeometry(0.11, 12, 12)), arcOrbMat);
     arcOrb.visible = mode === 'PREVIEW';
     scene.add(arcOrb);
 
-    // Impact shockwave ring on ice/post
+    // Impact shockwave ring
     const shockMat = trackMat(
       bag,
       new THREE.MeshBasicMaterial({
@@ -1342,13 +1225,13 @@ export const Match3DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
         side: THREE.DoubleSide,
       })
     );
-    const shockRing = new THREE.Mesh(trackGeo(bag, new THREE.RingGeometry(0.28, 0.42, 32)), shockMat);
+    const shockRing = new THREE.Mesh(trackGeo(bag, new THREE.RingGeometry(0.3, 0.45, 32)), shockMat);
     shockRing.rotation.x = -Math.PI / 2;
     shockRing.position.y = 0.04;
     shockRing.visible = false;
     scene.add(shockRing);
 
-    const particles = createParticleSystem(bag, 220);
+    const particles = createParticleSystem(bag, 240);
     scene.add(particles.points);
 
     const resize = () => {
@@ -1371,7 +1254,6 @@ export const Match3DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
     let completionTimer: number | null = null;
     let snowAccum = 0;
     let rafId = 0;
-
     const tmpVec = new THREE.Vector3();
 
     const animate = (now: number) => {
@@ -1381,13 +1263,17 @@ export const Match3DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
       const elapsed = now - startTime;
       const t = mode === 'PREVIEW' ? 0 : clamp01(elapsed / TOTAL_DURATION_MS);
 
-      // Camera choreography
+      // Camera: dramatic elevated 3/4 isometric diorama angle
       if (mode === 'PREVIEW') {
-        const sway = Math.sin(now * 0.00055);
-        camera.position.set(sway * 1.15, 9.4 + Math.cos(now * 0.0004) * 0.25, 14.5);
-        camera.lookAt(0, 0.35, -0.5);
+        const sway = Math.sin(now * 0.0005);
+        camera.position.set(
+          -9.6 + sway * 1.2,
+          11.4 + Math.cos(now * 0.0004) * 0.25,
+          14.4 + sway * 0.5
+        );
+        camera.lookAt(0.3, 0.25, -0.4);
       } else {
-        const dolly = easeOutCubic(clamp01(t / 0.85));
+        const dolly = easeOutCubic(clamp01(t / 0.88));
         let shakeX = 0;
         let shakeY = 0;
         if (isPostOutcome && t >= 0.78 && t <= 0.86) {
@@ -1396,109 +1282,116 @@ export const Match3DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
           shakeY = Math.cos(now * 0.11) * mag;
         }
         camera.position.set(
-          lerp(0.6, -1.65, dolly) + shakeX,
-          lerp(9.5, 6.2, dolly) + shakeY,
-          lerp(14.6, 8.8, dolly)
+          lerp(-9.6, -5.8, dolly) + shakeX,
+          lerp(11.4, 7.6, dolly) + shakeY,
+          lerp(14.4, 9.8, dolly)
         );
-        camera.lookAt(lerp(0, 0, dolly), lerp(0.35, 0.55, dolly), lerp(-0.3, -2.55, dolly));
+        camera.lookAt(lerp(0.3, 0.1, dolly), lerp(0.25, 0.5, dolly), lerp(-0.4, -2.2, dolly));
       }
 
-      // Attacker motion (matches 2D breakaway timing: t=0 -> 0.62 rush + deke, then shot finish)
+      // Exact BREAKAWAY motion matching Match2DRinkCanvas.tsx lines 996-1034
       const rush = mode === 'PREVIEW' ? 0 : clamp01(t / 0.62);
-      const deke = rush > 0.48 ? Math.sin((rush - 0.48) * 11.5) * 1.05 : 0;
-      const attStartX = -0.35;
-      const attStartZ = 3.25;
+      const deke = rush > 0.5 ? Math.sin((rush - 0.5) * 12) * 0.92 : 0;
+
       const attEndX = 0 + deke;
-      const attEndZ = GOAL_Z + 3.05; // -1.15
+      const attEndZ = GOAL_Z + 2.5;
+      const rusherRig = attRigs[actIdx];
 
-      const attX = lerp(attStartX, attEndX, rush);
-      const attZ = lerp(attStartZ, attEndZ, rush);
-      attackerRig.root.position.set(attX, 0, attZ);
-
-      // Stride & body lean
-      const strideFreq = mode === 'PREVIEW' ? now * 0.0022 : now * 0.014;
-      const strideAmp = mode === 'PREVIEW' ? 0.06 : t < 0.64 ? 0.42 : 0.14;
-      attackerRig.leftLeg.rotation.x = Math.sin(strideFreq) * strideAmp;
-      attackerRig.rightLeg.rotation.x = -Math.sin(strideFreq) * strideAmp;
-      const leanZ = mode === 'PREVIEW' ? Math.sin(now * 0.0018) * 0.03 : rush > 0.48 ? -deke * 0.12 : 0;
-      attackerRig.body.rotation.z = leanZ;
-      attackerRig.root.rotation.y = Math.atan2(deke * 0.25, 1) * 0.4;
-
-      // Stick follow-through on release
-      if (mode === 'PLAYBACK' && t > 0.6) {
-        const ft = easeOutCubic((t - 0.6) / 0.12);
-        attackerRig.stickPivot.rotation.x = lerp(0, -0.45, ft);
-        attackerRig.stickPivot.rotation.y = lerp(0, 0.38, ft);
-      } else {
-        attackerRig.stickPivot.rotation.x = 0;
-        attackerRig.stickPivot.rotation.y = Math.sin(now * 0.004) * 0.08;
+      for (let i = 0; i < attRigs.length; i++) {
+        const rig = attRigs[i];
+        if (!rig) continue;
+        if (i === actIdx) {
+          const rx = lerp(attHome[i].x, attEndX, rush);
+          const rz = lerp(attHome[i].z, attEndZ, rush);
+          rig.root.position.set(rx, 0, rz);
+          // Switch pose smoothly on shot release!
+          if (mode === 'PLAYBACK' && t >= 0.58) {
+            rig.setPose('skater_sniper', activeAttackerSlot.template.hand === 'R');
+          } else {
+            rig.setPose('skater_rush', activeAttackerSlot.template.hand === 'R');
+          }
+          // Skating lean & subtle bob
+          rig.leanGroup.rotation.z =
+            mode === 'PREVIEW'
+              ? Math.sin(now * 0.002) * 0.02
+              : rush > 0.45
+              ? -deke * 0.1
+              : Math.sin(now * 0.01) * 0.04;
+          rig.leanGroup.position.y = mode === 'PLAYBACK' && t < 0.62 ? Math.abs(Math.sin(now * 0.012)) * 0.08 : 0;
+        } else {
+          // Supporting teammates drift slightly up ice following the breakaway
+          const sx = attHome[i].x + Math.sin(now * 0.003 + i) * 0.08;
+          const sz = attHome[i].z - rush * 0.9;
+          rig.root.position.set(sx, 0, sz);
+        }
+        rig.faceCamera(camera.position);
       }
 
-      // Snow spray during breakaway skating
-      if (mode === 'PLAYBACK' && t < 0.64) {
+      // Chasing defenders matching Match2DRinkCanvas.tsx lines 1013-1019
+      for (let i = 0; i < defRigs.length; i++) {
+        const rig = defRigs[i];
+        if (!rig) continue;
+        const targetX = i % 2 === 0 ? NX_TO_X(0.36) : NX_TO_X(0.64);
+        const targetZ = NY_TO_Z(0.55) + i * 0.42;
+        const dx = lerp(defHome[i].x, targetX, rush * 0.48);
+        const dz = lerp(defHome[i].z, targetZ, rush * 0.55);
+        rig.root.position.set(dx, 0, dz);
+        rig.leanGroup.position.y = mode === 'PLAYBACK' && t < 0.62 ? Math.abs(Math.sin(now * 0.011 + i)) * 0.05 : 0;
+        rig.faceCamera(camera.position);
+      }
+
+      // Snow spray kicking off rusher skates
+      if (mode === 'PLAYBACK' && t < 0.64 && rusherRig) {
         snowAccum += dt;
-        if (snowAccum > 0.045) {
+        if (snowAccum > 0.04) {
           snowAccum = 0;
-          tmpVec.set(attX + (Math.random() - 0.5) * 0.3, 0.06, attZ + 0.22);
-          particles.spawn(tmpVec, 3, 0xe0f2fe, 1.45, 0.85);
+          tmpVec.set(
+            rusherRig.root.position.x + (Math.random() - 0.5) * 0.35,
+            0.08,
+            rusherRig.root.position.z + 0.18
+          );
+          particles.spawn(tmpVec, 4, 0xe0f2fe, 1.55, 0.9);
         }
       }
 
-      // Chasing defenders
-      for (let i = 0; i < defenderRigs.length; i++) {
-        const d = defenderRigs[i];
-        const dx = lerp(d.startX, d.endX, rush * 0.92);
-        const dz = lerp(d.startZ, d.endZ, rush * 0.92);
-        d.rig.root.position.set(dx, 0, dz);
-        const dAmp = mode === 'PREVIEW' ? 0.04 : 0.38;
-        d.rig.leftLeg.rotation.x = Math.sin(strideFreq + i * 1.4) * dAmp;
-        d.rig.rightLeg.rotation.x = -Math.sin(strideFreq + i * 1.4) * dAmp;
-      }
-
-      // Goalie tracking & butterfly save stance
-      let gX = lerp(0, deke * 0.36, rush);
-      let butterfly = 0;
-      let poke = 0;
-
-      // Preview arc animated orb
+      // Preview arc orb pulse
       if (mode === 'PREVIEW') {
         const orbT = (now * 0.00055) % 1;
         arcCurve.getPointAt(orbT, arcOrb.position);
-        const pulse = 0.68 + Math.sin(now * 0.004) * 0.22;
-        attackerRig.haloMat.opacity = pulse;
+        if (rusherRig) rusherRig.haloMat.opacity = 0.72 + Math.sin(now * 0.004) * 0.22;
       }
 
-      // Puck & shot finish
-      let px = attX + (mode === 'PREVIEW' ? 0.08 : deke * 0.14);
-      let py = 0.04;
-      let pz = attZ - 0.82;
+      // Goalie & Puck state
+      let gX = lerp(0, deke * 0.4, rush);
+      let isButterfly = false;
+      const rPos = rusherRig ? rusherRig.root.position : new THREE.Vector3(0, 0, 0);
+      let px = rPos.x + (mode === 'PREVIEW' ? 0.12 : deke * 0.18);
+      let py = 0.05;
+      let pz = rPos.z - 0.62;
 
       if (mode === 'PLAYBACK' && t > 0.62) {
         const sp = clamp01((t - 0.62) / 0.3);
         const shotStartX = attEndX;
-        const shotStartZ = attEndZ - 0.82;
-        const shotStartY = 0.08;
+        const shotStartZ = attEndZ - 0.62;
+        const shotStartY = 0.1;
         const gDir = -postDir;
 
         if (attackerScores) {
-          butterfly = easeOutCubic(clamp01(sp * 1.4));
-          gX = lerp(deke * 0.36, gDir * -0.34, sp);
-          const targetX = gDir * 0.68;
-          const targetY = 0.94;
-          const targetZ = GOAL_Z - 0.56;
-          px = lerp(shotStartX, targetX, sp);
-          pz = lerp(shotStartZ, targetZ, sp);
-          py = lerp(shotStartY, targetY, Math.sin(sp * Math.PI * 0.62));
+          isButterfly = !defGoaliePulled;
+          gX = lerp(deke * 0.4, gDir * -0.36, sp);
+          px = lerp(shotStartX, gDir * 0.72, sp);
+          pz = lerp(shotStartZ, GOAL_Z - 0.58, sp);
+          py = lerp(shotStartY, 0.98, Math.sin(sp * Math.PI * 0.62));
           if (sp > 0.72) {
-            const bulge = Math.sin((sp - 0.72) / 0.28 * Math.PI) * 0.28;
+            const bulge = Math.sin(((sp - 0.72) / 0.28) * Math.PI) * 0.3;
             netBack.position.z = -goalDepth * 0.86 - bulge;
             puckRingMat.color.setHex(0xfbbf24);
           }
         } else if (isPostOutcome) {
-          butterfly = easeOutCubic(clamp01(sp * 1.3));
-          gX = lerp(deke * 0.36, -postDir * 0.42, sp);
+          isButterfly = true;
+          gX = lerp(deke * 0.4, -postDir * 0.45, sp);
           const ironX = postDir * goalHalfW;
-          const ironY = 0.86;
+          const ironY = 0.9;
           const ironZ = GOAL_Z;
           if (sp < 0.54) {
             const p1 = sp / 0.54;
@@ -1511,7 +1404,7 @@ export const Match3DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
               impactSoundPlayed = true;
               if (!mutedRef.current) audio.playPostPing();
               tmpVec.set(ironX, ironY, ironZ);
-              particles.spawn(tmpVec, 34, 0xfbbf24, 3.8, 1.9);
+              particles.spawn(tmpVec, 38, 0xfbbf24, 3.8, 1.9);
             }
             shockRing.visible = true;
             shockRing.position.set(ironX, 0.06, ironZ + 0.12);
@@ -1526,23 +1419,22 @@ export const Match3DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
             puckRingMat.color.setHex(0xf59e0b);
           }
         } else {
-          // GOALIE_SAVE: butterfly + forward poke
-          butterfly = easeOutCubic(clamp01(sp * 1.65));
-          poke = easeOutCubic(clamp01(sp * 1.5));
+          // GOALIE_SAVE: switch goalie to butterfly save pose!
+          isButterfly = true;
           const stopX = Math.max(-0.48, Math.min(0.48, attEndX * 0.28));
-          gX = lerp(deke * 0.36, stopX, sp);
+          gX = lerp(deke * 0.4, stopX, sp);
           if (sp < 0.6) {
             const p1 = sp / 0.6;
             px = lerp(shotStartX, gX, p1);
             pz = lerp(shotStartZ, GOAL_Z + 1.25, p1);
-            py = lerp(shotStartY, 0.28, Math.sin(p1 * Math.PI * 0.5));
+            py = lerp(shotStartY, 0.32, Math.sin(p1 * Math.PI * 0.5));
           } else {
             const p2 = (sp - 0.6) / 0.4;
             if (!impactSoundPlayed) {
               impactSoundPlayed = true;
               if (!mutedRef.current) audio.playGoalieSave();
-              tmpVec.set(gX, 0.24, GOAL_Z + 1.2);
-              particles.spawn(tmpVec, 24, 0xbae6fd, 2.5, 1.3);
+              tmpVec.set(gX, 0.28, GOAL_Z + 1.2);
+              particles.spawn(tmpVec, 26, 0xbae6fd, 2.5, 1.3);
             }
             shockRing.visible = true;
             shockRing.position.set(gX, 0.05, GOAL_Z + 1.15);
@@ -1550,24 +1442,19 @@ export const Match3DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
             shockRing.scale.set(sScale, sScale, 1);
             shockMat.color.setHex(0x38bdf8);
             shockMat.opacity = Math.max(0, 1 - p2);
-
             px = gX;
             pz = GOAL_Z + 1.25;
-            py = 0.14;
+            py = 0.16;
           }
         }
       }
 
-      // Apply goalie butterfly animation
       goalieRig.root.position.x = gX;
-      goalieRig.body.position.y = lerp(0, -0.22, butterfly);
-      goalieRig.leftPad.rotation.z = lerp(0, 1.05, butterfly);
-      goalieRig.leftPad.position.set(lerp(-0.24, -0.44, butterfly), lerp(0.36, 0.26, butterfly), 0.1);
-      goalieRig.rightPad.rotation.z = lerp(0, -1.05, butterfly);
-      goalieRig.rightPad.position.set(lerp(0.24, 0.44, butterfly), lerp(0.36, 0.26, butterfly), 0.1);
-      goalieRig.stickGroup.position.z = lerp(0.22, 0.52, poke);
+      goalieRig.heightWorld = isButterfly ? 1.56 : 1.86;
+      goalieRig.setPose(isButterfly ? 'goalie_butterfly' : 'goalie_ready', false);
+      goalieRig.faceCamera(camera.position);
 
-      // Puck transform & trail
+      // Puck transform & glowing trail
       puckMesh.position.set(px, py, pz);
       if (mode === 'PLAYBACK' && t > 0.6) {
         trailHistory.unshift(new THREE.Vector3(px, py, pz));
@@ -1583,16 +1470,22 @@ export const Match3DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
           node.position.copy(p);
           const frac = 1 - i / TRAIL_COUNT;
           node.scale.setScalar(0.35 + frac * 0.72);
-          mat.color.setHex(attackerScores && t > 0.74 ? 0xfbbf24 : isPostOutcome && t > 0.74 ? 0xf59e0b : 0x38bdf8);
-          mat.opacity = frac * 0.62;
+          mat.color.setHex(
+            attackerScores && t > 0.74
+              ? 0xfbbf24
+              : isPostOutcome && t > 0.74
+              ? 0xf59e0b
+              : 0x38bdf8
+          );
+          mat.opacity = frac * 0.65;
         }
       }
 
-      // Flashing red goal light & celebratory spray on goal
+      // Flashing red goal light & celebratory snow/sparks on goal
       if (attackerScores && t > 0.72) {
         const pulse = Math.abs(Math.sin((t - 0.72) * 30));
-        goalLight.intensity = 6 + pulse * 18;
-        lampBulbMat.emissiveIntensity = 1.2 + pulse * 4.5;
+        goalLight.intensity = 7 + pulse * 19;
+        lampBulbMat.emissiveIntensity = 1.4 + pulse * 4.8;
         lampBulbMat.color.setHex(0xff3344);
         if (Math.random() < 0.25) {
           tmpVec.set(gX, 0.35, GOAL_Z + 0.25);
@@ -1606,7 +1499,7 @@ export const Match3DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
 
       particles.update(dt);
 
-      // Audio cues mirrored 1:1 with Match2DRinkCanvas
+      // Audio cues mirrored 1:1 with Match2DRinkCanvas.tsx
       if (mode === 'PLAYBACK' && t > 0.44 && !slapPlayed) {
         slapPlayed = true;
         if (!mutedRef.current) audio.playStickSlap('wrist');
@@ -1667,6 +1560,7 @@ export const Match3DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
     rafId = requestAnimationFrame(animate);
 
     return () => {
+      poseLoader.markDisposed();
       cancelAnimationFrame(rafId);
       ro.disconnect();
       if (completionTimer !== null) window.clearTimeout(completionTimer);
@@ -1710,12 +1604,12 @@ export const Match3DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
   return (
     <div
       className={`relative w-full ${
-        heightClassName ?? (compact ? 'h-[176px] sm:h-[196px]' : 'h-[236px]')
+        heightClassName ?? (compact ? 'h-[196px] sm:h-[214px]' : 'h-[260px]')
       } rounded-2xl overflow-hidden border border-sky-400/35 bg-[#040a16] shadow-inner select-none`}
     >
       {webglError ? (
         <div className="w-full h-full flex items-center justify-center p-4 text-center text-xs text-slate-300">
-          WebGL 3D kontext není v tomto prohlížeči dostupný. Přepni prosím zpět na 2D náhled.
+          WebGL 2.5D kontext není v tomto prohlížeči dostupný. Přepni prosím zpět na 2D náhled.
         </div>
       ) : (
         <div ref={mountRef} className="w-full h-full" />
@@ -1732,7 +1626,7 @@ export const Match3DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
               : 'bg-cyan-500/25 border-cyan-300/70 text-cyan-100'
           }`}
         >
-          {mode === 'PREVIEW' ? '3D DIORAMA NÁHLED' : '3D DIORAMA ŽIVĚ'}
+          {mode === 'PREVIEW' ? '2.5D DIORAMA NÁHLED' : '2.5D DIORAMA ŽIVĚ'}
         </span>
       </div>
 

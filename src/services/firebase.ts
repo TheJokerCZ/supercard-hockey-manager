@@ -14,4 +14,5 @@ const firebaseConfig = {
 
 export const firebaseApp = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 export const auth = getAuth(firebaseApp);
+auth.languageCode = 'cs';
 export const db = getFirestore(firebaseApp);

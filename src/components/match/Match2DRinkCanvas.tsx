@@ -4,6 +4,8 @@ import {
   AnimationPlayKind,
   KEY_MOMENT_SCENARIOS,
   MomentRoleContext,
+  MomentVisualOutcome,
+  TacticalPlayChoiceId,
 } from '../../engine/matchMoments';
 import { audio } from '../../audio/audioEngine';
 
@@ -17,6 +19,11 @@ export interface Match2DRinkCanvasProps {
   activeUserSlot: MatchRosterSlot;
   secondaryUserSlot?: MatchRosterSlot;
   activeOpponentSlot: MatchRosterSlot;
+  hasExplicitUserSelection?: boolean;
+  playChoiceId?: TacticalPlayChoiceId;
+  visualOutcome?: MomentVisualOutcome;
+  postSide?: 'LEFT' | 'RIGHT';
+  compact?: boolean;
   isPowerPlay?: boolean;
   strengthLabel?: string;
   defGoaliePulled?: boolean;
@@ -87,7 +94,6 @@ function resolveMatchJerseys(
 
   const dist = colorDistance(homePrimary, awayPrimary);
   if (dist < 115) {
-    // Road white/ice jersey with bold club-colored shoulders & helmet!
     const roadBody = hLum > 0.65 ? '#0F172A' : '#F8FAFC';
     const roadText = hLum > 0.65 ? '#F8FAFC' : '#0F172A';
     return {
@@ -117,39 +123,67 @@ const lerp = (a: number, b: number, t: number) => a + (b - a) * Math.max(0, Math
 const easeOutCubic = (t: number) => 1 - Math.pow(1 - Math.max(0, Math.min(1, t)), 3);
 
 /**
- * Sestaví 5 unikátních hráčů v poli z formace tak, aby `primaryActor` byl vždy na indexu 0 (hlavní aktér),
- * a zbývající 4 spoluhráči obsadili podpůrné role bez duplicit!
+ * Deterministic formation order — NEVER reordered by activeUserSlot / secondaryUserSlot!
+ * Slot indices (even strength 5v5):
+ *   0 = C (center), 1 = LW (left wing), 2 = RW (right wing), 3 = LD (left D), 4 = RD (right D), 5 = EXTRA (6v5)
+ * That way clicking cards in PREVIEW NEVER teleports any player on the ice!
  */
-function orderFiveSkaters(
+function buildFormationSkaters(
   line: MatchLineUnit,
-  primaryActor?: MatchRosterSlot,
-  secondaryActor?: MatchRosterSlot,
-  onIceOverride?: MatchRosterSlot[]
+  onIceOverride: MatchRosterSlot[] | undefined,
+  desiredCount: number
 ): MatchRosterSlot[] {
   const source =
     onIceOverride && onIceOverride.length > 0
       ? onIceOverride
-      : [line.lw, line.c, line.rw, line.ld, line.rd];
+      : [line.c, line.lw, line.rw, line.ld, line.rd];
+
+  const unique: MatchRosterSlot[] = [];
   const seen = new Set<string>();
-  const base: MatchRosterSlot[] = [];
   for (const s of source) {
-    if (!s || seen.has(s.template.id)) continue;
+    if (!s || s.template.position === 'G' || seen.has(s.template.id)) continue;
     seen.add(s.template.id);
-    base.push(s);
+    unique.push(s);
   }
 
-  const ordered: MatchRosterSlot[] = [];
-  const pushIfNew = (slot?: MatchRosterSlot) => {
-    if (!slot || slot.template.position === 'G') return;
-    if (ordered.some((s) => s.template.id === slot.template.id)) return;
-    ordered.push(slot);
+  const pickNext = (predicate: (s: MatchRosterSlot) => boolean): MatchRosterSlot | null => {
+    const idx = unique.findIndex(predicate);
+    if (idx < 0) return null;
+    return unique.splice(idx, 1)[0];
   };
-  pushIfNew(primaryActor);
-  pushIfNew(secondaryActor);
-  for (const s of base) {
-    pushIfNew(s);
+
+  const ordered: MatchRosterSlot[] = [];
+  const pushSlot = (s: MatchRosterSlot | null) => {
+    if (s) ordered.push(s);
+  };
+
+  // Fixed hockey formation order: C, LW, RW, LD, RD, then extras
+  pushSlot(pickNext((s) => s.assignedSlot === 'C'));
+  pushSlot(pickNext((s) => s.assignedSlot === 'LW'));
+  pushSlot(pickNext((s) => s.assignedSlot === 'RW'));
+  pushSlot(pickNext((s) => s.assignedSlot === 'LD'));
+  pushSlot(pickNext((s) => s.assignedSlot === 'RD'));
+
+  // Any remaining PP/PK/OT/6v5 players stay deterministically ordered by slot/id
+  unique.sort((a, b) => {
+    const posRank = (s: MatchRosterSlot) => (s.template.position === 'F' ? 0 : 1);
+    return posRank(a) - posRank(b) || a.template.number - b.template.number;
+  });
+  for (const rem of unique) {
+    ordered.push(rem);
   }
-  return ordered;
+
+  return ordered.slice(0, Math.max(1, desiredCount));
+}
+
+function findSkaterIndex(
+  list: MatchRosterSlot[],
+  slot: MatchRosterSlot | undefined,
+  fallback = 0
+): number {
+  if (!slot) return fallback;
+  const idx = list.findIndex((s) => s.template.id === slot.template.id);
+  return idx >= 0 ? idx : fallback;
 }
 
 export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
@@ -162,6 +196,11 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
   activeUserSlot,
   secondaryUserSlot,
   activeOpponentSlot,
+  hasExplicitUserSelection = true,
+  playChoiceId,
+  visualOutcome,
+  postSide,
+  compact = false,
   isPowerPlay = false,
   strengthLabel,
   defGoaliePulled = false,
@@ -182,7 +221,7 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
   const wrapRef = useRef<HTMLDivElement>(null);
   const [resultOverlay, setResultOverlay] = useState<{
     text: string;
-    tone: 'GOAL_USER' | 'GOAL_AI' | 'DEF_WIN' | 'SAVE';
+    tone: 'GOAL_USER' | 'GOAL_AI' | 'DEF_WIN' | 'SAVE' | 'POST';
   } | null>(null);
 
   const outcomeTriggerRef = useRef(onOutcomeTriggered);
@@ -190,9 +229,23 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
   const completeCallbackRef = useRef(onPlaybackComplete);
   completeCallbackRef.current = onPlaybackComplete;
 
+  // Keep live selected player refs for PREVIEW so clicking cards updates halo & arrows without resetting animation
+  const previewSelectionRef = useRef({
+    activeUserSlot,
+    secondaryUserSlot,
+    hasExplicitUserSelection,
+    playChoiceId,
+  });
+  previewSelectionRef.current = {
+    activeUserSlot,
+    secondaryUserSlot,
+    hasExplicitUserSelection,
+    playChoiceId,
+  };
+
   useEffect(() => {
     setResultOverlay(null);
-  }, [mode, playKind, activeUserSlot.template.id]);
+  }, [mode, playKind, visualOutcome, goalScoredBy, hitPost]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -214,62 +267,73 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
           : 'USER_ATTACK'
         : KEY_MOMENT_SCENARIOS[playKind].context;
 
-    // Determine who attacks the top net vs who defends the top net
     const userAttacksTop = context === 'USER_ATTACK';
     const attKit = userAttacksTop ? homeKit : awayKit;
     const defKit = userAttacksTop ? awayKit : homeKit;
-
-    const isAttackSkaterCombo =
-      userAttacksTop &&
-      Boolean(secondaryUserSlot) &&
-      secondaryUserSlot?.template.position !== 'G' &&
-      (playKind === 'COMBO_PASS_ONETIMER' ||
-        playKind === 'COMBO_POINT_TIP' ||
-        playKind === 'COMBO_2ON1_RUSH' ||
-        playKind === 'COMBO_6V5_SIEGE');
-
-    const attOrdered = userAttacksTop
-      ? isAttackSkaterCombo
-        ? orderFiveSkaters(userLine, secondaryUserSlot, activeUserSlot, userOnIce)
-        : orderFiveSkaters(userLine, activeUserSlot, secondaryUserSlot, userOnIce)
-      : orderFiveSkaters(aiLine, activeOpponentSlot, undefined, aiOnIce);
-
-    const defOrdered = userAttacksTop
-      ? orderFiveSkaters(aiLine, activeOpponentSlot, undefined, aiOnIce)
-      : orderFiveSkaters(userLine, activeUserSlot, secondaryUserSlot, userOnIce);
-
     const topNetGoalie = userAttacksTop ? aiTeam.goalie : userTeam.goalie;
 
-    // Number of skaters on ice: respect live skater counts when provided (OT 3v3, 3v5, 4v4, 6v5)
-    const isOneOnZero = playKind === 'SHOOTOUT_ATTEMPT' || playKind === 'PENALTY_SHOT_LIVE';
-    const defCountOnIce = isOneOnZero
-      ? 0
-      : Math.max(
-          3,
-          Math.min(
-            defOrdered.length,
-            defSkaterCount ??
-              (isPowerPlay || playKind === 'GOALIE_PK_STAND' || playKind === 'COMBO_PK_CREASE_CRISIS'
-                ? 4
-                : 5)
-          )
-        );
+    // Resolve single unified visual outcome so animation, sound, and banner NEVER disagree
+    const resolvedOutcome: MomentVisualOutcome =
+      visualOutcome ??
+      (goalScoredBy === 'HOME'
+        ? 'GOAL_HOME'
+        : goalScoredBy === 'AWAY'
+        ? 'GOAL_AWAY'
+        : hitPost && (userAttacksTop || playKind === 'SHOOTOUT_ATTEMPT')
+        ? 'POST_HIT'
+        : !userAttacksTop && userWonDuel
+        ? playKind === 'SHOT_BLOCK'
+          ? 'SKATER_BLOCK'
+          : playKind === 'BOARD_HIT'
+          ? 'BOARD_HIT'
+          : playKind === 'POKE_DEFENSE'
+          ? 'POKE_CHECK'
+          : 'GOALIE_SAVE'
+        : 'GOALIE_SAVE');
 
-    const desiredAttCount = isOneOnZero
+    const isPostOutcome = resolvedOutcome === 'POST_HIT';
+    const attackerScores =
+      mode === 'PLAYBACK' &&
+      ((userAttacksTop && resolvedOutcome === 'GOAL_HOME') ||
+        (!userAttacksTop && resolvedOutcome === 'GOAL_AWAY'));
+    const postDir = (postSide ?? 'RIGHT') === 'LEFT' ? -1 : 1;
+
+    const isOneOnZero = playKind === 'SHOOTOUT_ATTEMPT' || playKind === 'PENALTY_SHOT_LIVE';
+    const rawDefCount = isOneOnZero
+      ? 0
+      : defSkaterCount ??
+        (isPowerPlay || playKind === 'GOALIE_PK_STAND' || playKind === 'COMBO_PK_CREASE_CRISIS'
+          ? 4
+          : 5);
+    const rawAttCount = isOneOnZero
       ? 1
       : attSkaterCount ?? (playKind === 'COMBO_6V5_SIEGE' ? 6 : 5);
-    if (desiredAttCount >= 6 && attOrdered.length < 6) {
-      const extraCand = userTeam.lines[1]?.lw ?? userLine.rw;
+
+    const attOrdered = buildFormationSkaters(
+      userAttacksTop ? userLine : aiLine,
+      userAttacksTop ? userOnIce : aiOnIce,
+      rawAttCount
+    );
+    const defOrdered = buildFormationSkaters(
+      userAttacksTop ? aiLine : userLine,
+      userAttacksTop ? aiOnIce : userOnIce,
+      rawDefCount
+    );
+
+    if (rawAttCount >= 6 && attOrdered.length < 6) {
+      const extraCand = (userAttacksTop ? userTeam : aiTeam).lines[1]?.lw;
       if (extraCand && !attOrdered.some((s) => s.template.id === extraCand.template.id)) {
         attOrdered.push(extraCand);
       }
     }
-    const attCountOnIce = Math.max(1, Math.min(attOrdered.length, desiredAttCount));
+
+    const attCountOnIce = Math.max(1, Math.min(attOrdered.length, rawAttCount));
+    const defCountOnIce = isOneOnZero ? 0 : Math.max(3, Math.min(defOrdered.length, rawDefCount));
 
     const startTime = performance.now();
     const TOTAL_DURATION_MS = 4800;
     let slapPlayed = false;
-    let hitPlayed = false;
+    let impactSoundPlayed = false;
     let outcomeTriggered = false;
     let completionScheduled = false;
     let completionTimer: number | null = null;
@@ -279,7 +343,7 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
       const rect = canvas.getBoundingClientRect();
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const w = Math.max(280, rect.width);
-      const h = Math.max(210, rect.height);
+      const h = Math.max(168, rect.height);
       if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
         canvas.width = Math.floor(w * dpr);
         canvas.height = Math.floor(h * dpr);
@@ -292,20 +356,19 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
       ctx.fillStyle = '#070c17';
       ctx.fillRect(0, 0, w, h);
 
-      const pad = 8;
+      const pad = 7;
       const rw = w - pad * 2;
       const rh = h - pad * 2;
       const cx = pad + rw * 0.5;
-      const goalY = pad + 34;
-      const blueY = pad + rh - 30;
-      const foY = pad + rh * 0.43;
+      const goalY = pad + (compact ? 26 : 34);
+      const blueY = pad + rh - (compact ? 22 : 30);
+      const foY = pad + rh * 0.44;
 
       ctx.save();
       ctx.beginPath();
-      ctx.roundRect(pad, pad, rw, rh, [36, 36, 10, 10]);
+      ctx.roundRect(pad, pad, rw, rh, [34, 34, 10, 10]);
       ctx.clip();
 
-      // Crisp Ice Surface with stadium lighting sheen
       const iceGrad = ctx.createLinearGradient(0, pad, 0, pad + rh);
       iceGrad.addColorStop(0, '#e5f0fb');
       iceGrad.addColorStop(0.45, '#f8fbff');
@@ -313,7 +376,6 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
       ctx.fillStyle = iceGrad;
       ctx.fillRect(pad, pad, rw, rh);
 
-      // Subtle ice skate scratch arcs
       ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
       ctx.lineWidth = 1;
       ctx.beginPath();
@@ -322,7 +384,7 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
 
       // Trapezoid behind goal line
       ctx.strokeStyle = 'rgba(220, 38, 38, 0.4)';
-      ctx.lineWidth = 1.4;
+      ctx.lineWidth = 1.3;
       ctx.beginPath();
       ctx.moveTo(cx - 28, goalY);
       ctx.lineTo(cx - 38, pad);
@@ -334,68 +396,65 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
       ctx.fillStyle = 'rgba(220, 38, 38, 0.72)';
       ctx.fillRect(pad, goalY, rw, 2);
 
-      // Blue Line + Neutral zone entry strip at bottom
+      // Blue Line
       ctx.fillStyle = 'rgba(37, 99, 235, 0.76)';
-      ctx.fillRect(pad, blueY, rw, 4.5);
+      ctx.fillRect(pad, blueY, rw, 4);
 
-      // Neutral zone offside dots below blue line
+      // Neutral zone dots
       [pad + rw * 0.24, pad + rw * 0.76].forEach((dx) => {
         ctx.fillStyle = 'rgba(220, 38, 38, 0.65)';
         ctx.beginPath();
-        ctx.arc(dx, blueY + 13, 2.5, 0, Math.PI * 2);
+        ctx.arc(dx, blueY + 11, 2.3, 0, Math.PI * 2);
         ctx.fill();
       });
 
-      // Left & Right Offensive Faceoff Circles with Hashmarks & L-lines
-      const foR = Math.min(rw * 0.175, 42);
+      // Offensive Faceoff Circles
+      const foR = Math.min(rw * 0.165, rh * 0.185, 40);
       [pad + rw * 0.23, pad + rw * 0.77].forEach((fx) => {
-        ctx.strokeStyle = 'rgba(220, 38, 38, 0.52)';
-        ctx.lineWidth = 1.6;
+        ctx.strokeStyle = 'rgba(220, 38, 38, 0.5)';
+        ctx.lineWidth = 1.5;
         ctx.beginPath();
         ctx.arc(fx, foY, foR, 0, Math.PI * 2);
         ctx.stroke();
 
-        // Hashmarks on outer sides of circle
         ctx.beginPath();
-        ctx.moveTo(fx - foR - 4, foY - 5);
-        ctx.lineTo(fx - foR, foY - 5);
-        ctx.moveTo(fx - foR - 4, foY + 5);
-        ctx.lineTo(fx - foR, foY + 5);
-        ctx.moveTo(fx + foR, foY - 5);
-        ctx.lineTo(fx + foR + 4, foY - 5);
-        ctx.moveTo(fx + foR, foY + 5);
-        ctx.lineTo(fx + foR + 4, foY + 5);
+        ctx.moveTo(fx - foR - 4, foY - 4);
+        ctx.lineTo(fx - foR, foY - 4);
+        ctx.moveTo(fx - foR - 4, foY + 4);
+        ctx.lineTo(fx - foR, foY + 4);
+        ctx.moveTo(fx + foR, foY - 4);
+        ctx.lineTo(fx + foR + 4, foY - 4);
+        ctx.moveTo(fx + foR, foY + 4);
+        ctx.lineTo(fx + foR + 4, foY + 4);
         ctx.stroke();
 
-        // Faceoff Dot
         ctx.fillStyle = '#dc2626';
         ctx.beginPath();
-        ctx.arc(fx, foY, 3, 0, Math.PI * 2);
+        ctx.arc(fx, foY, 2.8, 0, Math.PI * 2);
         ctx.fill();
       });
 
-      // High-slot center watermark
+      // Watermark
       ctx.fillStyle = 'rgba(15, 23, 42, 0.045)';
-      ctx.font = '900 11px sans-serif';
+      ctx.font = '900 10px sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText('PRIME ICE LEAGUE', cx, blueY - 8);
+      ctx.fillText('PRIME ICE LEAGUE', cx, blueY - 7);
 
-      // Blue Goal Crease (6ft NHL semi-circle)
+      // Goal Crease
       ctx.fillStyle = 'rgba(56, 189, 248, 0.44)';
       ctx.strokeStyle = '#dc2626';
-      ctx.lineWidth = 1.6;
+      ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.arc(cx, goalY, 21, 0, Math.PI, false);
+      ctx.arc(cx, goalY, 20, 0, Math.PI, false);
       ctx.fill();
       ctx.stroke();
 
-      // Goal Netting & Red Frame
+      // Goal Netting & Red Frame (posts sit cleanly at cx - 19 and cx + 19!)
       const netW = 38;
-      const netH = 13;
+      const netH = 12;
       ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
       ctx.fillRect(cx - netW / 2, goalY - netH, netW, netH);
 
-      // Net mesh grid
       ctx.strokeStyle = 'rgba(148, 163, 184, 0.48)';
       ctx.lineWidth = 0.8;
       ctx.beginPath();
@@ -413,7 +472,7 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
       ctx.lineWidth = 2.4;
       ctx.strokeRect(cx - netW / 2, goalY - netH, netW, netH);
 
-      // Flashing Red Goal Lamp behind net!
+      // Goal Lamp ONLY on actual goals
       if (lampAlpha > 0) {
         const glow = ctx.createRadialGradient(cx, goalY - 6, 3, cx, goalY - 6, 95);
         glow.addColorStop(0, `rgba(239, 68, 68, ${lampAlpha})`);
@@ -426,11 +485,10 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
 
       ctx.restore();
 
-      // Rink Boards & Yellow Kickplate Border
       ctx.strokeStyle = '#334155';
-      ctx.lineWidth = 3;
+      ctx.lineWidth = 2.8;
       ctx.beginPath();
-      ctx.roundRect(pad, pad, rw, rh, [36, 36, 10, 10]);
+      ctx.roundRect(pad, pad, rw, rh, [34, 34, 10, 10]);
       ctx.stroke();
 
       return { pad, rw, rh, cx, goalY, blueY, foY };
@@ -442,16 +500,15 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
       slot: MatchRosterSlot,
       kit: JerseyPalette,
       stickAngle: number,
-      opts?: { isStar?: boolean; kneeling?: boolean }
+      opts?: { isStar?: boolean; kneeling?: boolean; labelPrefix?: string }
     ) => {
       const isStar = Boolean(opts?.isStar);
       const kneeling = Boolean(opts?.kneeling);
 
-      // Spotlight Halo under selected player on ice
       if (isStar) {
         ctx.save();
         const halo = ctx.createRadialGradient(x, y, 4, x, y, 22);
-        halo.addColorStop(0, 'rgba(245, 158, 11, 0.38)');
+        halo.addColorStop(0, 'rgba(245, 158, 11, 0.44)');
         halo.addColorStop(1, 'rgba(245, 158, 11, 0)');
         ctx.fillStyle = halo;
         ctx.beginPath();
@@ -459,27 +516,26 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
         ctx.fill();
 
         ctx.strokeStyle = '#f59e0b';
-        ctx.lineWidth = 2;
+        ctx.lineWidth = 2.1;
         ctx.setLineDash([4, 3]);
         ctx.beginPath();
-        ctx.arc(x, y, 15.5, 0, Math.PI * 2);
+        ctx.arc(x, y, 15, 0, Math.PI * 2);
         ctx.stroke();
         ctx.restore();
       }
 
-      // Hockey Stick + Curved Blade
-      const bx = x + Math.cos(stickAngle) * 16.5;
-      const by = y + Math.sin(stickAngle) * 16.5;
+      // Stick + Blade
+      const bx = x + Math.cos(stickAngle) * 16;
+      const by = y + Math.sin(stickAngle) * 16;
       ctx.strokeStyle = '#1e293b';
-      ctx.lineWidth = 2.1;
+      ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.moveTo(x + Math.cos(stickAngle + 1.1) * 4, y + Math.sin(stickAngle + 1.1) * 4);
       ctx.lineTo(bx, by);
       ctx.stroke();
 
-      // Taped blade tip
       ctx.strokeStyle = '#0f172a';
-      ctx.lineWidth = 2.6;
+      ctx.lineWidth = 2.5;
       ctx.beginPath();
       ctx.moveTo(bx, by);
       ctx.lineTo(
@@ -488,50 +544,43 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
       );
       ctx.stroke();
 
-      // Ice drop shadow
       ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
       ctx.beginPath();
-      ctx.ellipse(x, y + 8.5, kneeling ? 13 : 9.5, 3.8, 0, 0, Math.PI * 2);
+      ctx.ellipse(x, y + 8, kneeling ? 12.5 : 9, 3.6, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Skater Shoulders / Jersey Body
       ctx.fillStyle = kit.body;
       ctx.beginPath();
       if (kneeling) {
-        ctx.roundRect(x - 12.5, y - 6.5, 25, 13, 6.5);
+        ctx.roundRect(x - 12.5, y - 6, 25, 12, 6);
       } else {
-        ctx.arc(x, y, 10, 0, Math.PI * 2);
+        ctx.arc(x, y, 9.6, 0, Math.PI * 2);
       }
       ctx.fill();
 
-      // Jersey Shoulder Trim Ring
       ctx.strokeStyle = kit.trim;
-      ctx.lineWidth = 2.2;
+      ctx.lineWidth = 2.1;
       ctx.stroke();
-
-      // Outer Crisp Edge so white road jerseys pop on white ice
       ctx.strokeStyle = 'rgba(15, 23, 42, 0.55)';
-      ctx.lineWidth = 0.9;
+      ctx.lineWidth = 0.8;
       ctx.stroke();
 
-      // Jersey Number
       ctx.fillStyle = kit.text;
-      ctx.font = '800 9px monospace';
+      ctx.font = '800 8.5px monospace';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(String(slot.template.number), x, y + 0.5);
 
-      // Nameplate Tag for the highlighted card actor
       if (isStar) {
-        const label = slot.template.lastName;
-        ctx.font = '700 9px sans-serif';
+        const label = `${opts?.labelPrefix ?? ''}${slot.template.lastName}`;
+        ctx.font = '700 8.5px sans-serif';
         const tw = ctx.measureText(label).width + 8;
-        ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
         ctx.beginPath();
-        ctx.roundRect(x - tw / 2, y + 12.5, tw, 12.5, 4);
+        ctx.roundRect(x - tw / 2, y + 11.5, tw, 11.5, 3.5);
         ctx.fill();
         ctx.fillStyle = '#fde68a';
-        ctx.fillText(label, x, y + 19);
+        ctx.fillText(label, x, y + 17.5);
       }
     };
 
@@ -549,36 +598,33 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
       if (isStar) {
         ctx.save();
         ctx.strokeStyle = '#f59e0b';
-        ctx.lineWidth = 2.2;
+        ctx.lineWidth = 2.1;
         ctx.setLineDash([4, 3]);
         ctx.beginPath();
-        ctx.arc(x, y, 18, 0, Math.PI * 2);
+        ctx.arc(x, y, 17, 0, Math.PI * 2);
         ctx.stroke();
         ctx.restore();
       }
 
-      // Goalie Leg Pads (wide butterfly split vs ready stance)
-      const padSpan = butterfly ? 16.5 : 10.5;
+      const padSpan = butterfly ? 15.5 : 10;
       ctx.fillStyle = '#ffffff';
       ctx.strokeStyle = kit.trim === '#FFFFFF' ? kit.body : kit.trim;
       ctx.lineWidth = 1.6;
       ctx.beginPath();
-      ctx.roundRect(x - padSpan, y - 3, padSpan * 2, 6.5, 2.5);
+      ctx.roundRect(x - padSpan, y - 3, padSpan * 2, 6, 2.5);
       ctx.fill();
       ctx.stroke();
 
-      // Goalie Stick / Active Poke-check
       ctx.strokeStyle = '#f59e0b';
-      ctx.lineWidth = 2.6;
+      ctx.lineWidth = 2.5;
       ctx.beginPath();
       ctx.moveTo(x - 4, y + 3);
-      ctx.lineTo(x + (poke > 0 ? 0 : 7), y + 8 + poke * 17);
+      ctx.lineTo(x + (poke > 0 ? 0 : 7), y + 8 + poke * 15);
       ctx.stroke();
 
-      // Goalie Torso
       ctx.fillStyle = kit.body;
       ctx.beginPath();
-      ctx.arc(x, y, 9.8, 0, Math.PI * 2);
+      ctx.arc(x, y, 9.4, 0, Math.PI * 2);
       ctx.fill();
       ctx.strokeStyle = kit.trim;
       ctx.lineWidth = 2;
@@ -588,7 +634,7 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
       ctx.stroke();
 
       ctx.fillStyle = kit.text;
-      ctx.font = '800 8.5px monospace';
+      ctx.font = '800 8px monospace';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(String(slot.template.number), x, y + 0.5);
@@ -597,7 +643,7 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
     const drawImpactRing = (x: number, y: number, color: string, r: number) => {
       ctx.save();
       ctx.strokeStyle = color;
-      ctx.lineWidth = 2.4;
+      ctx.lineWidth = 2.3;
       ctx.beginPath();
       ctx.arc(x, y, Math.max(2, r), 0, Math.PI * 2);
       ctx.stroke();
@@ -630,10 +676,23 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
       const elapsed = now - startTime;
       const t = mode === 'PREVIEW' ? 0 : Math.min(1, elapsed / TOTAL_DURATION_MS);
 
-      const attackerScores =
-        mode === 'PLAYBACK' &&
-        ((userAttacksTop && goalScoredBy === 'HOME') ||
-          (!userAttacksTop && goalScoredBy === 'AWAY'));
+      const sel = previewSelectionRef.current;
+      const curPrimary = mode === 'PREVIEW' ? sel.activeUserSlot : activeUserSlot;
+      const curSecondary = mode === 'PREVIEW' ? sel.secondaryUserSlot : secondaryUserSlot;
+      const showStarHighlight = mode === 'PLAYBACK' || sel.hasExplicitUserSelection;
+
+      const userPrimaryIdx = userAttacksTop
+        ? findSkaterIndex(attOrdered, curPrimary, 0)
+        : findSkaterIndex(defOrdered, curPrimary, 0);
+      const userSecondaryIdx =
+        curSecondary && curSecondary.template.position !== 'G'
+          ? userAttacksTop
+            ? findSkaterIndex(attOrdered, curSecondary, -1)
+            : findSkaterIndex(defOrdered, curSecondary, -1)
+          : -1;
+      const oppPrimaryIdx = userAttacksTop
+        ? findSkaterIndex(defOrdered, activeOpponentSlot, 0)
+        : findSkaterIndex(attOrdered, activeOpponentSlot, 0);
 
       const lampAlpha =
         attackerScores && t > 0.72 ? Math.abs(Math.sin((t - 0.72) * 30)) * 0.7 : 0;
@@ -646,382 +705,468 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
       const SX = (nx: number) => X(isLeft ? 1 - nx : nx);
       const SD = (dx: number) => (isLeft ? -dx : dx);
 
-      // Gentle alive breathing sway for all skaters on ice
-      const sw = (seed: number, amp = 2.2) => Math.sin(now * 0.004 + seed * 1.7) * amp;
-      const cw = (seed: number, amp = 2.0) => Math.cos(now * 0.0036 + seed * 2.1) * amp;
+      const sw = (seed: number, amp = 1.6) => Math.sin(now * 0.004 + seed * 1.7) * amp;
+      const cw = (seed: number, amp = 1.4) => Math.cos(now * 0.0036 + seed * 2.1) * amp;
 
-      // Default positions for up to 6 Attackers (attPos[0] = primary attacker actor)
-      // and 5 Defenders (defPos[0] = primary defender actor)
-      const attPos: Array<{ x: number; y: number; stick: number; kneel?: boolean }> = [
-        { x: X(0.32), y: Y(0.54), stick: 0.3 },
-        { x: X(0.22), y: Y(0.46), stick: 0.2 },
-        { x: X(0.52), y: Y(0.31), stick: -0.5 },
-        { x: X(0.76), y: Y(0.48), stick: 2.6 },
-        { x: X(0.34), y: Y(0.80), stick: -1.4 },
-        { x: X(0.68), y: Y(0.78), stick: -1.6 },
+      // Fixed Formation Home Positions (NEVER rearranged when user clicks different cards!)
+      // Slot indices: 0 = C, 1 = LW, 2 = RW, 3 = LD, 4 = RD, 5 = Extra(6v5)
+      const attHome: Array<{ x: number; y: number; stick: number }> = [
+        { x: X(0.50), y: Y(0.37), stick: -1.4 }, // C - high slot / crease
+        { x: X(0.22), y: Y(0.50), stick: 0.2 }, // LW - left circle
+        { x: X(0.78), y: Y(0.50), stick: 2.7 }, // RW - right circle
+        { x: X(0.34), y: Y(0.79), stick: -1.4 }, // LD - left point
+        { x: X(0.66), y: Y(0.79), stick: -1.7 }, // RD - right point
+        { x: X(0.50), y: Y(0.64), stick: -1.5 }, // 6th extra attacker
       ];
 
-      const defPos: Array<{ x: number; y: number; stick: number; kneel?: boolean }> = [
-        { x: X(0.44), y: Y(0.38), stick: 1.6 },
-        { x: X(0.57), y: Y(0.31), stick: 1.8 },
-        { x: X(0.43), y: Y(0.29), stick: 1.4 },
-        { x: X(0.30), y: Y(0.50), stick: 2.1 },
-        { x: X(0.68), y: Y(0.52), stick: 1.1 },
+      const defHome: Array<{ x: number; y: number; stick: number }> = [
+        { x: X(0.50), y: Y(0.49), stick: 1.6 }, // C - slot coverage
+        { x: X(0.28), y: Y(0.55), stick: 2.1 }, // LW - left wing/point
+        { x: X(0.72), y: Y(0.55), stick: 1.0 }, // RW - right wing/point
+        { x: X(0.41), y: Y(0.30), stick: 1.3 }, // LD - left crease
+        { x: X(0.59), y: Y(0.30), stick: 1.9 }, // RD - right crease
       ];
+
+      // Special 4-man PK box home positions when defending 4v5
+      if (defCountOnIce === 4) {
+        defHome[0] = { x: X(0.41), y: Y(0.52), stick: 2.1 };
+        defHome[1] = { x: X(0.59), y: Y(0.52), stick: 1.0 };
+        defHome[2] = { x: X(0.41), y: Y(0.32), stick: 1.4 };
+        defHome[3] = { x: X(0.59), y: Y(0.32), stick: 1.8 };
+      }
+
+      const attPos: Array<{ x: number; y: number; stick: number; kneel?: boolean }> = attHome.map(
+        (p, i) => ({ x: p.x + sw(i), y: p.y + cw(i), stick: p.stick })
+      );
+      const defPos: Array<{ x: number; y: number; stick: number; kneel?: boolean }> = defHome.map(
+        (p, i) => ({ x: p.x + sw(i + 6), y: p.y + cw(i + 6), stick: p.stick })
+      );
 
       let gX = cx;
-      let gY = goalY + 12;
+      let gY = goalY + 11;
       let gButterfly = false;
       let gPoke = 0;
       let pX = cx;
       let pY = Y(0.5);
       let shotTrailFrom: { x: number; y: number } | null = null;
+      let postRingActive = false;
+      let saveRingActive = false;
+
+      /**
+       * Unified shot finish helper — guarantees 100% visual agreement between
+       * GOAL_HOME / GOAL_AWAY, POST_HIT, GOALIE_SAVE, and SKATER_BLOCK across ALL 17 play types!
+       */
+      const applyShotFinish = (
+        fromX: number,
+        fromY: number,
+        shotProgress: number,
+        opts?: { goalSideDir?: number; blockerIdx?: number; pokeOnSave?: boolean }
+      ) => {
+        const sp = Math.max(0, Math.min(1, shotProgress));
+        shotTrailFrom = { x: fromX, y: fromY };
+        const postX = cx + postDir * 19;
+        const postY = goalY;
+
+        if (attackerScores) {
+          gButterfly = !defGoaliePulled;
+          const gDir = opts?.goalSideDir ?? -postDir;
+          if (!defGoaliePulled) gX = lerp(cx, cx + gDir * -6, sp);
+          pX = lerp(fromX, cx + gDir * 11, sp);
+          pY = lerp(fromY, goalY - 6, sp);
+        } else if (isPostOutcome) {
+          // Goalie is beat laterally on the wrong side -> puck rings cleanly off the exposed iron post!
+          gButterfly = true;
+          gX = lerp(cx, cx - postDir * 9, sp);
+          if (sp < 0.56) {
+            const p1 = sp / 0.56;
+            pX = lerp(fromX, postX, p1);
+            pY = lerp(fromY, postY, p1);
+          } else {
+            const p2 = (sp - 0.56) / 0.44;
+            postRingActive = true;
+            if (!impactSoundPlayed && mode === 'PLAYBACK') {
+              impactSoundPlayed = true;
+              audio.playPostPing();
+            }
+            pX = lerp(postX, cx + postDir * rw * 0.34, p2);
+            pY = lerp(postY, Y(0.28), p2);
+          }
+        } else if (resolvedOutcome === 'SKATER_BLOCK' && opts?.blockerIdx !== undefined && opts.blockerIdx >= 0) {
+          const blk = defPos[opts.blockerIdx] ?? defPos[0];
+          if (sp < 0.5) {
+            const p1 = sp / 0.5;
+            pX = lerp(fromX, blk.x, p1);
+            pY = lerp(fromY, blk.y + 2, p1);
+          } else {
+            const p2 = (sp - 0.5) / 0.5;
+            if (!impactSoundPlayed && mode === 'PLAYBACK') {
+              impactSoundPlayed = true;
+              audio.playBoardHit(false);
+            }
+            drawImpactRing(blk.x, blk.y, '#38bdf8', 7 + p2 * 20);
+            pX = lerp(blk.x, SX(0.18), p2);
+            pY = lerp(blk.y, Y(0.36), p2);
+          }
+        } else {
+          // GOALIE_SAVE: goalie squares up, drops into butterfly, and holds/freezes puck cleanly!
+          // NEVER flashes a post ring and NEVER ricochets to the corner boards.
+          gButterfly = true;
+          const stopX = Math.max(cx - 10, Math.min(cx + 10, fromX > cx ? cx + 3 : cx - 3));
+          gX = lerp(cx, stopX, Math.min(1, sp * 1.4));
+          if (opts?.pokeOnSave) {
+            gPoke = Math.min(1, sp * 1.5);
+          }
+          if (sp < 0.62) {
+            const p1 = sp / 0.62;
+            pX = lerp(fromX, gX, p1);
+            pY = lerp(fromY, opts?.pokeOnSave ? gY + 8 : gY + 2, p1);
+          } else {
+            saveRingActive = true;
+            if (!impactSoundPlayed && mode === 'PLAYBACK') {
+              impactSoundPlayed = true;
+              audio.playGoalieSave();
+            }
+            pX = gX;
+            pY = opts?.pokeOnSave ? gY + 8 : gY + 2;
+          }
+        }
+      };
+
+      const actIdx = userAttacksTop ? userPrimaryIdx : oppPrimaryIdx;
+      const secIdx = userAttacksTop ? userSecondaryIdx : -1;
 
       // =========================================================================
-      // CHOREOGRAPHY FOR ALL 11 FULL-FORMATION SCENARIOS
+      // CHOREOGRAPHY — Selected player ALWAYS skates from his own formation post!
       // =========================================================================
       if (playKind === 'WRIST_SLOT') {
-        // 5v5: Passer [1] feeds Actor [0] cutting across high slot; [2] screens crease, [3] RW back-post, [4] Point D!
-        const cut = easeOutCubic(Math.min(1, t / 0.52));
-        attPos[1] = { x: X(0.18) + sw(1), y: Y(0.58) + cw(1), stick: -0.2 }; // Left boards passer
-        attPos[0] = {
-          x: lerp(X(0.34), X(0.50), cut) + sw(0, 1.2),
-          y: lerp(Y(0.62), Y(0.45), cut),
-          stick: t > 0.56 ? -1.55 : 0.35,
-        };
-        attPos[2] = { x: cx - 8 + sw(2), y: Y(0.28) + cw(2, 1.2), stick: 0.4 }; // Net-front screen
-        attPos[3] = { x: X(0.78) + sw(3), y: Y(0.47) + cw(3), stick: 2.5 }; // Right wing threat
-        attPos[4] = { x: X(0.62) + sw(4), y: Y(0.81) + cw(4, 1.2), stick: -1.6 }; // Blue-line D
+        const shooterIdx = actIdx;
+        const passerIdx = attOrdered.findIndex((_, i) => i !== shooterIdx && i !== secIdx);
+        const safePasser = passerIdx >= 0 ? passerIdx : 0;
+        const cut = mode === 'PREVIEW' ? 0 : easeOutCubic(Math.min(1, t / 0.52));
 
-        // All 5 defenders track the play!
-        defPos[0] = { x: lerp(X(0.45), X(0.52), cut) + sw(5), y: lerp(Y(0.46), Y(0.39), cut), stick: 1.7 }; // Center chasing slot
-        defPos[1] = { x: cx + 7 + sw(6, 1.2), y: Y(0.27), stick: 2.1 }; // Crease RD
-        defPos[2] = { x: cx - 15 + sw(7, 1.2), y: Y(0.29), stick: 1.2 }; // Crease LD
-        defPos[3] = { x: X(0.27) + sw(8), y: Y(0.53) + cw(8), stick: 2.3 }; // Wing covering boards
-        defPos[4] = { x: X(0.69) + sw(9), y: Y(0.54) + cw(9), stick: 1.0 }; // Wing covering point/circle
+        attPos[shooterIdx] = {
+          x: lerp(attHome[shooterIdx].x, cx + SD(2), cut),
+          y: lerp(attHome[shooterIdx].y, Y(0.45), cut),
+          stick: t > 0.56 ? -1.55 : attHome[shooterIdx].stick,
+        };
+        if (defCountOnIce > 0) {
+          defPos[0] = {
+            x: lerp(defHome[0].x, cx + SD(4), cut * 0.7),
+            y: lerp(defHome[0].y, Y(0.39), cut * 0.7),
+            stick: 1.7,
+          };
+        }
 
         if (t < 0.24) {
           const pt = t / 0.24;
-          pX = lerp(attPos[1].x + 6, attPos[0].x - 4, pt);
-          pY = lerp(attPos[1].y - 3, attPos[0].y + 2, pt);
+          pX = lerp(attPos[safePasser].x, attPos[shooterIdx].x, pt);
+          pY = lerp(attPos[safePasser].y, attPos[shooterIdx].y, pt);
         } else if (t < 0.56) {
-          pX = attPos[0].x + 6;
-          pY = attPos[0].y - 7;
+          pX = attPos[shooterIdx].x + SD(4);
+          pY = attPos[shooterIdx].y - 7;
         } else {
-          const st = Math.min(1, (t - 0.56) / 0.22);
-          gButterfly = true;
-          gX = attackerScores ? cx + 5 : cx - 4;
-          shotTrailFrom = { x: attPos[0].x, y: attPos[0].y - 7 };
-          pX = lerp(attPos[0].x + 4, attackerScores ? cx - 12 : gX, st);
-          pY = lerp(attPos[0].y - 8, attackerScores ? goalY - 6 : gY + 3, st);
+          applyShotFinish(attPos[shooterIdx].x, attPos[shooterIdx].y - 7, (t - 0.56) / 0.34);
         }
       } else if (playKind === 'ONE_TIMER' || playKind === 'COMBO_PASS_ONETIMER') {
-        // 5v4 Power-Play Umbrella (or 5v5): Point [4] -> Passer [1] -> Cross-ice saucer to Circle Actor [0]!
-        attPos[4] = { x: cx + sw(4), y: Y(0.81) + cw(4, 1.2), stick: 2.2 }; // Umbrella Point
-        attPos[1] = { x: SX(0.21) + sw(1), y: Y(0.47) + cw(1), stick: isLeft ? 2.6 : 0.1 }; // Weak-side circle QB
-        attPos[0] = {
-          x: lerp(SX(0.80), SX(0.76), Math.min(1, t / 0.5)) + sw(0, 1.2),
-          y: lerp(Y(0.50), Y(0.44), Math.min(1, t / 0.5)),
-          stick: t > 0.52 ? (isLeft ? -1.3 : -1.85) : isLeft ? 0.3 : 2.6,
-        }; // Strong-side circle sniper
-        attPos[2] = { x: cx + SD(-3) + sw(2), y: Y(0.27) + cw(2, 1.2), stick: 0.5 }; // Net-front screen
-        attPos[3] = { x: cx + SD(-4) + sw(3), y: Y(0.53) + cw(3), stick: -1.5 }; // Slot bumper
+        const isDualCombo = playKind === 'COMBO_PASS_ONETIMER' && secIdx >= 0;
+        const shooterIdx = isDualCombo ? secIdx : actIdx;
+        const passerIdx = isDualCombo
+          ? actIdx
+          : attOrdered.findIndex((_, i) => i !== shooterIdx);
+        const safePasser = passerIdx >= 0 ? passerIdx : 1;
 
-        // 4-man PK Box (or 5th defender) shifting across!
-        const boxShift = t > 0.24 ? easeOutCubic(Math.min(1, (t - 0.24) / 0.42)) * SD(18) : SD(-6);
-        defPos[0] = { x: SX(0.41) + boxShift + sw(5, 1.2), y: Y(0.32), stick: 1.5 };
-        defPos[1] = { x: SX(0.57) + boxShift * 0.85 + sw(6, 1.2), y: Y(0.32), stick: 1.6 };
-        defPos[2] = { x: SX(0.39) + boxShift + sw(7, 1.2), y: Y(0.53), stick: 2.2 };
-        defPos[3] = { x: SX(0.58) + boxShift * 0.9 + sw(8, 1.2), y: Y(0.53), stick: 0.9 };
-        defPos[4] = { x: cx + sw(9), y: Y(0.67), stick: -1.5 };
+        const slide = mode === 'PREVIEW' ? 0 : easeOutCubic(Math.min(1, t / 0.48));
+        attPos[shooterIdx] = {
+          x: lerp(attHome[shooterIdx].x, SX(0.74), slide),
+          y: lerp(attHome[shooterIdx].y, Y(0.44), slide),
+          stick: t > 0.52 ? (isLeft ? -1.3 : -1.85) : attHome[shooterIdx].stick,
+        };
+        attPos[safePasser] = {
+          x: lerp(attHome[safePasser].x, SX(0.24), slide * 0.6),
+          y: lerp(attHome[safePasser].y, Y(0.49), slide * 0.6),
+          stick: isLeft ? 2.6 : 0.1,
+        };
 
-        if (t < 0.2) {
-          const pt1 = t / 0.2;
-          pX = lerp(attPos[4].x, attPos[1].x + SD(7), pt1);
-          pY = lerp(attPos[4].y - 6, attPos[1].y, pt1);
-          gX = lerp(cx, cx + SD(-7), pt1);
-        } else if (t < 0.5) {
-          const pt2 = (t - 0.2) / 0.3;
-          pX = lerp(attPos[1].x + SD(7), attPos[0].x + SD(-7), pt2);
-          pY = lerp(attPos[1].y, attPos[0].y, pt2);
-          gX = lerp(cx + SD(-7), cx + SD(1), pt2);
+        const boxShift = t > 0.2 ? easeOutCubic(Math.min(1, (t - 0.2) / 0.42)) * SD(12) : 0;
+        for (let i = 0; i < defCountOnIce; i++) {
+          defPos[i].x = defHome[i].x + boxShift * 0.75;
+        }
+
+        if (t < 0.22) {
+          pX = attPos[safePasser].x + SD(6);
+          pY = attPos[safePasser].y;
+        } else if (t < 0.52) {
+          const pt = (t - 0.22) / 0.3;
+          pX = lerp(attPos[safePasser].x + SD(6), attPos[shooterIdx].x + SD(-6), pt);
+          pY = lerp(attPos[safePasser].y, attPos[shooterIdx].y, pt);
+          gX = lerp(cx + SD(-6), cx + SD(1), pt);
         } else {
-          const st = Math.min(1, (t - 0.5) / 0.22);
-          gButterfly = true;
-          gX = lerp(cx + SD(1), attackerScores ? cx + SD(4) : cx + SD(10), st);
-          shotTrailFrom = { x: attPos[0].x + SD(-6), y: attPos[0].y };
-          pX = lerp(attPos[0].x + SD(-6), attackerScores ? cx + SD(12) : gX, st);
-          pY = lerp(attPos[0].y - 4, attackerScores ? goalY - 6 : gY + 2, st);
+          applyShotFinish(
+            attPos[shooterIdx].x + SD(-6),
+            attPos[shooterIdx].y - 3,
+            (t - 0.52) / 0.36
+          );
         }
       } else if (playKind === 'POINT_DEFLECTION' || playKind === 'COMBO_POINT_TIP') {
-        // 5v5 Full Zone Traffic: D-to-D pass along blue line -> bomb through traffic -> deflection in front of crease!
-        const isPointTipCombo = playKind === 'COMBO_POINT_TIP' && Boolean(secondaryUserSlot);
-        const actorIsD =
-          activeUserSlot.assignedSlot === 'LD' || activeUserSlot.assignedSlot === 'RD';
-        const dPasserIdx = 4;
-        const dShooterIdx = isPointTipCombo ? 1 : actorIsD ? 0 : 3;
-        const tipperIdx = isPointTipCombo ? 0 : actorIsD ? 2 : 0;
-        const wing1Idx = isPointTipCombo ? 2 : 1;
-        const wing2Idx = isPointTipCombo ? 3 : actorIsD ? 3 : 2;
+        const isDualCombo = playKind === 'COMBO_POINT_TIP' && secIdx >= 0;
+        const pointIdx = isDualCombo
+          ? actIdx
+          : attOrdered.findIndex((s) => s.template.position === 'D') >= 0 &&
+            attOrdered[actIdx]?.template.position !== 'D'
+          ? attOrdered.findIndex((s) => s.template.position === 'D')
+          : actIdx;
+        const tipperIdx = isDualCombo
+          ? secIdx
+          : actIdx !== pointIdx
+          ? actIdx
+          : 0;
+        const move = mode === 'PREVIEW' ? 0 : easeOutCubic(Math.min(1, t / 0.46));
 
-        attPos[dPasserIdx] = { x: X(0.32) + sw(4), y: Y(0.81), stick: 0.1 };
-        attPos[dShooterIdx] = {
-          x: X(0.60) + sw(3, 1),
-          y: Y(0.80),
-          stick: t > 0.3 ? -1.65 : 2.9,
+        attPos[pointIdx] = {
+          x: lerp(attHome[pointIdx].x, SX(0.58), move),
+          y: lerp(attHome[pointIdx].y, Y(0.79), move),
+          stick: t > 0.28 ? -1.6 : attHome[pointIdx].stick,
         };
-        attPos[tipperIdx] = { x: cx + 2 + sw(0, 1.5), y: Y(0.31), stick: t > 0.52 ? -0.9 : 0.4 };
-        attPos[wing1Idx] = { x: X(0.22) + sw(1), y: Y(0.50) + cw(1), stick: 0.3 };
-        attPos[wing2Idx] = { x: X(0.79) + sw(2), y: Y(0.52) + cw(2), stick: 2.5 };
+        attPos[tipperIdx] = {
+          x: lerp(attHome[tipperIdx].x, cx + SD(2), move),
+          y: lerp(attHome[tipperIdx].y, Y(0.31), move),
+          stick: t > 0.5 ? -0.9 : 0.4,
+        };
 
-        // All 5 defenders: 2 battling at crease, 1 in slot, 2 rushing out to point!
-        const rushOut = Math.min(1, t / 0.5) * 18;
-        defPos[0] = { x: cx - 8 + sw(5, 1.3), y: Y(0.29), stick: 1.5 };
-        defPos[1] = { x: cx + 12 + sw(6, 1.3), y: Y(0.28), stick: 2.0 };
-        defPos[2] = { x: cx + 3 + sw(7), y: Y(0.47), stick: 1.6 };
-        defPos[3] = { x: X(0.35) + sw(8), y: Y(0.66) + rushOut * 0.4, stick: -1.6 };
-        defPos[4] = { x: X(0.58) + sw(9), y: Y(0.64) + rushOut, stick: -1.5 };
-
-        const shooterPt = attPos[dShooterIdx];
-        const tipPt = attPos[tipperIdx];
-
-        if (t < 0.26) {
-          const pt = t / 0.26;
-          pX = lerp(attPos[dPasserIdx].x + 6, shooterPt.x - 5, pt);
-          pY = lerp(attPos[dPasserIdx].y, shooterPt.y, pt);
+        if (t < 0.28) {
+          pX = attPos[pointIdx].x;
+          pY = attPos[pointIdx].y - 6;
         } else if (t < 0.52) {
-          const st1 = (t - 0.26) / 0.26;
-          shotTrailFrom = { x: shooterPt.x, y: shooterPt.y - 6 };
-          pX = lerp(shooterPt.x, tipPt.x, st1);
-          pY = lerp(shooterPt.y - 6, tipPt.y, st1);
+          const st1 = (t - 0.28) / 0.24;
+          shotTrailFrom = { x: attPos[pointIdx].x, y: attPos[pointIdx].y - 6 };
+          pX = lerp(attPos[pointIdx].x, attPos[tipperIdx].x, st1);
+          pY = lerp(attPos[pointIdx].y - 6, attPos[tipperIdx].y, st1);
         } else {
-          const st2 = Math.min(1, (t - 0.52) / 0.22);
-          gButterfly = true;
-          if (st2 < 0.55) drawImpactRing(tipPt.x, tipPt.y, '#f59e0b', 7 + st2 * 18);
-          pX = lerp(tipPt.x, attackerScores ? cx - 12 : cx + 1, st2);
-          pY = lerp(tipPt.y, attackerScores ? goalY - 6 : gY + 3, st2);
+          // Subtle deflection ring (sky-blue so it's never confused with a gold post ping!)
+          if (t < 0.63) {
+            drawImpactRing(
+              attPos[tipperIdx].x,
+              attPos[tipperIdx].y,
+              'rgba(56, 189, 248, 0.7)',
+              6 + ((t - 0.52) / 0.11) * 12
+            );
+          }
+          applyShotFinish(attPos[tipperIdx].x, attPos[tipperIdx].y, (t - 0.52) / 0.36);
         }
       } else if (playKind === 'CREASE_REBOUND' || playKind === 'COMBO_6V5_SIEGE') {
-        // 5v5 Net-Front Scramble: Initial shot from right point [4], pad kick rebound, all front players crash the crease, Actor [0] buries rebound!
-        const crash = easeOutCubic(Math.min(1, Math.max(0, (t - 0.22) / 0.36)));
-        const rebSpotX = cx - 15;
-        const rebSpotY = goalY + 31;
+        const isDualCombo = playKind === 'COMBO_6V5_SIEGE' && secIdx >= 0;
+        const crasherIdx = isDualCombo ? secIdx : actIdx;
+        const pointIdx = isDualCombo
+          ? actIdx
+          : attOrdered.findIndex((_, i) => i !== crasherIdx && attOrdered[i]?.template.position === 'D');
+        const safePoint = pointIdx >= 0 ? pointIdx : Math.min(attCountOnIce - 1, 3);
+        const crash = mode === 'PREVIEW' ? 0 : easeOutCubic(Math.min(1, Math.max(0, (t - 0.18) / 0.38)));
+        const rebSpotX = cx + SD(-12);
+        const rebSpotY = goalY + 29;
 
-        attPos[4] = { x: X(0.71) + sw(4), y: Y(0.74), stick: t > 0.1 ? -1.9 : 2.5 }; // Point shooter
-        attPos[3] = { x: X(0.32) + sw(3), y: Y(0.78), stick: -1.3 }; // Left point D
-        attPos[0] = {
-          x: lerp(X(0.28), rebSpotX - 3, crash),
-          y: lerp(Y(0.50), rebSpotY + 6, crash),
-          stick: t > 0.6 ? -1.3 : -0.4,
-        }; // Rebound crasher!
-        attPos[1] = { x: lerp(X(0.53), cx + 9, crash) + sw(1, 1), y: lerp(Y(0.36), Y(0.28), crash), stick: -1.7 };
-        attPos[2] = { x: X(0.77) + sw(2), y: Y(0.47) + cw(2), stick: 2.5 };
-
-        defPos[0] = { x: lerp(X(0.40), rebSpotX + 8, crash * 0.85), y: lerp(Y(0.33), rebSpotY - 3, crash * 0.85), stick: 1.9 };
-        defPos[1] = { x: cx + 14 + sw(6, 1.2), y: Y(0.28), stick: 1.7 };
-        defPos[2] = { x: cx + 2 + sw(7), y: Y(0.44), stick: 1.5 };
-        defPos[3] = { x: X(0.26) + sw(8), y: Y(0.58), stick: 2.1 };
-        defPos[4] = { x: X(0.66) + sw(9), y: Y(0.56), stick: -1.8 };
+        attPos[crasherIdx] = {
+          x: lerp(attHome[crasherIdx].x, rebSpotX, crash),
+          y: lerp(attHome[crasherIdx].y, rebSpotY + 6, crash),
+          stick: t > 0.58 ? -1.3 : -0.4,
+        };
 
         if (t < 0.28) {
           const st1 = t / 0.28;
-          shotTrailFrom = { x: attPos[4].x, y: attPos[4].y - 6 };
-          pX = lerp(attPos[4].x, cx + 4, st1);
-          pY = lerp(attPos[4].y - 6, gY + 3, st1);
-        } else if (t < 0.58) {
-          const rt = (t - 0.28) / 0.3;
-          gButterfly = true;
-          pX = lerp(cx + 4, rebSpotX, rt);
+          shotTrailFrom = { x: attPos[safePoint].x, y: attPos[safePoint].y - 6 };
+          pX = lerp(attPos[safePoint].x, cx, st1);
+          pY = lerp(attPos[safePoint].y - 6, gY + 3, st1);
+        } else if (t < 0.56) {
+          const rt = (t - 0.28) / 0.28;
+          gButterfly = !defGoaliePulled;
+          pX = lerp(cx, rebSpotX, rt);
           pY = lerp(gY + 3, rebSpotY, rt);
         } else {
-          const st2 = Math.min(1, (t - 0.58) / 0.2);
-          gButterfly = true;
-          gX = lerp(cx, attackerScores ? cx + 3 : cx - 10, st2);
-          pX = lerp(rebSpotX, attackerScores ? cx - 12 : gX, st2);
-          pY = lerp(rebSpotY, attackerScores ? goalY - 6 : gY + 2, st2);
+          applyShotFinish(rebSpotX, rebSpotY, (t - 0.56) / 0.34, {
+            blockerIdx: resolvedOutcome === 'SKATER_BLOCK' ? 0 : undefined,
+          });
         }
       } else if (playKind === 'BREAKAWAY' || playKind === 'COMBO_2ON1_RUSH') {
-        // Full 5v5 Transition Rush: Actor [0] breaks in alone from blue line, 2 defenders sprint hard behind him, remaining teammates & opponents trail across the blue line!
-        const rush = Math.min(1, t / 0.66);
-        const deke = rush > 0.54 ? Math.sin((rush - 0.54) * 14) * 18 : 0;
+        const isDualCombo = playKind === 'COMBO_2ON1_RUSH' && secIdx >= 0;
+        const rusherIdx = isDualCombo ? secIdx : actIdx;
+        const helperIdx = isDualCombo ? actIdx : -1;
+        const rush = mode === 'PREVIEW' ? 0 : Math.min(1, t / 0.62);
+        const deke = rush > 0.5 ? Math.sin((rush - 0.5) * 12) * 14 : 0;
 
-        attPos[0] = {
-          x: cx + deke,
-          y: lerp(Y(0.84), goalY + 28, rush),
+        attPos[rusherIdx] = {
+          x: lerp(attHome[rusherIdx].x, cx + deke, rush),
+          y: lerp(attHome[rusherIdx].y, goalY + 29, rush),
           stick: deke >= 0 ? 0.25 : -2.2,
         };
-        // Trailing wave of 4 teammates entering across the blue line
-        attPos[1] = { x: X(0.24) + sw(1), y: lerp(Y(0.95), Y(0.68), rush), stick: -1.4 };
-        attPos[2] = { x: X(0.77) + sw(2), y: lerp(Y(0.96), Y(0.70), rush), stick: -1.7 };
-        attPos[3] = { x: X(0.35) + sw(3), y: lerp(Y(0.99), Y(0.86), rush), stick: -1.5 };
-        attPos[4] = { x: X(0.65) + sw(4), y: lerp(Y(0.99), Y(0.88), rush), stick: -1.5 };
+        if (helperIdx >= 0 && helperIdx !== rusherIdx) {
+          attPos[helperIdx] = {
+            x: lerp(attHome[helperIdx].x, cx - SD(36), rush),
+            y: lerp(attHome[helperIdx].y, Y(0.45), rush),
+            stick: -1.4,
+          };
+        }
+        // Chasing defenders
+        for (let i = 0; i < defCountOnIce; i++) {
+          defPos[i] = {
+            x: lerp(defHome[i].x, cx + (i % 2 === 0 ? -24 : 24), rush * 0.4),
+            y: lerp(defHome[i].y, Y(0.55) + i * 10, rush * 0.5),
+            stick: -1.5,
+          };
+        }
 
-        // 2 Chasing Defenders in full desperation backcheck + 3 trailing backcheckers!
-        defPos[0] = { x: cx - 18, y: lerp(Y(0.91), Y(0.47), rush), stick: -1.3 };
-        defPos[1] = { x: cx + 21, y: lerp(Y(0.93), Y(0.50), rush), stick: -1.8 };
-        defPos[2] = { x: X(0.20), y: lerp(Y(0.97), Y(0.75), rush), stick: -1.5 };
-        defPos[3] = { x: X(0.81), y: lerp(Y(0.97), Y(0.77), rush), stick: -1.6 };
-        defPos[4] = { x: cx + 3, y: lerp(Y(0.99), Y(0.83), rush), stick: -1.5 };
-
-        if (t < 0.66) {
-          pX = attPos[0].x + deke * 0.35;
-          pY = attPos[0].y - 10;
-          gX = cx + deke * 0.45;
-          if (!attackerScores && t > 0.52) gPoke = (t - 0.52) / 0.14;
+        if (helperIdx >= 0 && helperIdx !== rusherIdx && t < 0.34) {
+          const pt = t / 0.34;
+          pX = lerp(attPos[helperIdx].x, attPos[rusherIdx].x, pt);
+          pY = lerp(attPos[helperIdx].y, attPos[rusherIdx].y - 6, pt);
+        } else if (t < 0.62) {
+          pX = attPos[rusherIdx].x + deke * 0.25;
+          pY = attPos[rusherIdx].y - 9;
+          gX = cx + deke * 0.4;
         } else {
-          const st = Math.min(1, (t - 0.66) / 0.18);
-          gButterfly = true;
-          if (attackerScores) {
-            gX = cx - 8;
-            pX = lerp(attPos[0].x, cx + 11, st);
-            pY = lerp(attPos[0].y - 10, goalY - 6, st);
-          } else {
-            gPoke = 1;
-            pX = lerp(attPos[0].x, X(0.16), st);
-            pY = lerp(attPos[0].y - 10, Y(0.27), st);
-          }
+          applyShotFinish(attPos[rusherIdx].x, attPos[rusherIdx].y - 9, (t - 0.62) / 0.3, {
+            pokeOnSave: true,
+          });
         }
       } else if (playKind === 'FACEOFF_PLAY') {
-        // Authentic 5v5 Offensive-Zone Circle Faceoff (all 10 skaters lined up properly!)
         const isRight = faceoffSide === 'RIGHT';
         const dotX = isRight ? X(0.77) : X(0.23);
         const sign = isRight ? 1 : -1;
-        const move = easeOutCubic(Math.min(1, Math.max(0, (t - 0.18) / 0.45)));
+        const move = mode === 'PREVIEW' ? 0 : easeOutCubic(Math.min(1, Math.max(0, (t - 0.16) / 0.42)));
+        const actorIdx = actIdx;
+        const centerIdx = Math.max(0, attOrdered.findIndex((s) => s.assignedSlot === 'C'));
 
-        // If user selected Center, Center wins draw & slides to slot while Wing shoots; otherwise Actor takes the set-play shot!
-        const actorIsCenter = activeUserSlot.assignedSlot === 'C';
-        const centerIdx = actorIsCenter ? 0 : 1;
-        const shooterIdx = actorIsCenter ? 1 : 0;
+        if (mode === 'PLAYBACK') {
+          attPos[centerIdx] = {
+            x: lerp(dotX, dotX - sign * 14, move),
+            y: lerp(foY + 10, foY - 6, move),
+            stick: -1.6,
+          };
+          if (actorIdx !== centerIdx) {
+            attPos[actorIdx] = {
+              x: lerp(attHome[actorIdx].x, dotX - sign * 22, move),
+              y: lerp(attHome[actorIdx].y, foY + 30, move),
+              stick: t > 0.44 ? -1.65 : -0.6,
+            };
+          }
+          if (defCountOnIce > 0) {
+            defPos[0] = { x: dotX, y: lerp(foY - 11, foY - 2, move), stick: 1.6 };
+          }
+        }
 
-        attPos[centerIdx] = {
-          x: lerp(dotX, dotX - sign * 12, move),
-          y: lerp(foY + 11, foY - 6, move),
-          stick: -1.6,
-        };
-        attPos[shooterIdx] = {
-          x: lerp(dotX - sign * 24, dotX - sign * 20, move),
-          y: foY + 34,
-          stick: t > 0.45 ? -1.65 : -0.6,
-        };
-        attPos[2] = {
-          x: lerp(dotX - sign * 42, cx, move),
-          y: lerp(foY + 4, Y(0.29), move),
-          stick: -1.4,
-        }; // Slot wing crashing net for screen!
-        attPos[3] = { x: dotX + sign * 28, y: foY + 8, stick: 2.2 }; // Boards wing
-        attPos[4] = { x: cx - sign * 35 + sw(4), y: Y(0.81), stick: -1.5 }; // Far blue-line D
-
-        // 5 Defending players around faceoff circle & crease
-        defPos[0] = { x: dotX, y: lerp(foY - 11, foY - 4, move), stick: 1.6 }; // Defending C
-        defPos[1] = { x: lerp(dotX - sign * 22, dotX - sign * 19, move), y: lerp(foY - 16, foY + 12, move), stick: 1.5 }; // Rusher to shooter!
-        defPos[2] = { x: cx + sign * 8, y: Y(0.28), stick: 1.8 }; // Crease D
-        defPos[3] = { x: cx - sign * 16, y: Y(0.32), stick: 1.4 }; // Weak-side D
-        defPos[4] = { x: dotX + sign * 26, y: foY - 12, stick: 1.9 }; // Boards W
-
-        const shPt = attPos[shooterIdx];
+        const shooterPt = attPos[actorIdx];
         if (t < 0.18) {
           pX = dotX;
           pY = foY;
         } else if (t < 0.44) {
           const pt = (t - 0.18) / 0.26;
-          pX = lerp(dotX, shPt.x, pt);
-          pY = lerp(foY, shPt.y - 7, pt);
+          pX = lerp(dotX, shooterPt.x, pt);
+          pY = lerp(foY, shooterPt.y - 7, pt);
         } else {
-          const st = Math.min(1, (t - 0.44) / 0.24);
-          gButterfly = true;
-          shotTrailFrom = { x: shPt.x, y: shPt.y - 7 };
-          pX = lerp(shPt.x, attackerScores ? cx - sign * 10 : cx, st);
-          pY = lerp(shPt.y - 7, attackerScores ? goalY - 6 : gY + 3, st);
+          applyShotFinish(shooterPt.x, shooterPt.y - 7, (t - 0.44) / 0.36);
         }
       } else if (playKind === 'SHOT_BLOCK') {
-        // 5v5 in OUR Defensive Zone: AI 5-man unit sets up point/high-slot slapshot [0], OUR Actor (defPos[0]) steps into lane and drops to knee!
-        const slide = easeOutCubic(Math.min(1, t / 0.42));
-        attPos[1] = { x: SX(0.22) + sw(1), y: Y(0.55), stick: isLeft ? 2.8 : -0.2 }; // AI passer on weak wing
-        attPos[0] = { x: SX(0.58), y: Y(0.71), stick: t > 0.38 ? -1.6 : isLeft ? 0.4 : 2.5 }; // AI cannon shooter
-        attPos[2] = { x: cx + SD(-10) + sw(2), y: Y(0.30), stick: 0.4 };
-        attPos[3] = { x: SX(0.78) + sw(3), y: Y(0.52), stick: isLeft ? 0.3 : 2.5 };
-        attPos[4] = { x: SX(0.33) + sw(4), y: Y(0.80), stick: -1.4 };
+        // OUR CHOSEN BLOCKER (defPos[userPrimaryIdx]) skates smoothly from his REAL formation spot into the exact shooting lane!
+        const aiShooterIdx = oppPrimaryIdx;
+        const blockerIdx = userPrimaryIdx;
+        const shooterTargetX = SX(0.56);
+        const shooterTargetY = Y(0.72);
 
-        // Our 5 defenders: defPos[0] is our chosen blocker!
-        defPos[0] = {
-          x: lerp(SX(0.46), SX(0.55), slide),
-          y: lerp(Y(0.48), Y(0.45), slide),
-          stick: isLeft ? 3.0 : 0.1,
-          kneel: t > 0.35,
+        // Compute the exact shooting-lane block point (~44% from net to shooter)
+        const laneBlockX = lerp(cx, shooterTargetX, 0.48);
+        const laneBlockY = lerp(goalY + 6, shooterTargetY, 0.48);
+
+        const move = mode === 'PREVIEW' ? 0 : easeOutCubic(Math.min(1, t / 0.40));
+        attPos[aiShooterIdx] = {
+          x: lerp(attHome[aiShooterIdx].x, shooterTargetX, move * 0.65),
+          y: lerp(attHome[aiShooterIdx].y, shooterTargetY, move * 0.65),
+          stick: t > 0.38 ? -1.6 : attHome[aiShooterIdx].stick,
         };
-        defPos[1] = { x: cx + SD(10) + sw(6, 1.2), y: Y(0.28), stick: 1.8 };
-        defPos[2] = { x: cx + SD(-14) + sw(7, 1.2), y: Y(0.29), stick: 1.3 };
-        defPos[3] = { x: SX(0.29) + sw(8), y: Y(0.52), stick: 2.2 };
-        defPos[4] = { x: SX(0.68) + sw(9), y: Y(0.53), stick: 1.0 };
 
-        if (t < 0.22) {
-          const pt = t / 0.22;
-          pX = lerp(attPos[1].x + SD(6), attPos[0].x + SD(-5), pt);
-          pY = lerp(attPos[1].y, attPos[0].y, pt);
-        } else if (t < 0.38) {
-          pX = attPos[0].x + SD(-2);
-          pY = attPos[0].y - 8;
-        } else if (userWonDuel) {
-          // Blocked cleanly off shin pads to teammate defPos[3]!
-          if (t < 0.54) {
-            const st = (t - 0.38) / 0.16;
-            shotTrailFrom = { x: attPos[0].x, y: attPos[0].y - 8 };
-            pX = lerp(attPos[0].x, defPos[0].x, st);
-            pY = lerp(attPos[0].y - 8, defPos[0].y + 2, st);
+        // ONLY the chosen blocker skates into the shooting lane & drops to kneel!
+        if (defPos[blockerIdx]) {
+          defPos[blockerIdx] = {
+            x: lerp(defHome[blockerIdx].x, laneBlockX, move),
+            y: lerp(defHome[blockerIdx].y, laneBlockY, move),
+            stick: isLeft ? 3.0 : 0.1,
+            kneel: mode === 'PLAYBACK' && t > 0.34,
+          };
+        }
+
+        if (t < 0.38) {
+          pX = attPos[aiShooterIdx].x + SD(-2);
+          pY = attPos[aiShooterIdx].y - 8;
+        } else if (resolvedOutcome === 'SKATER_BLOCK' && defPos[blockerIdx]) {
+          const blk = defPos[blockerIdx];
+          if (t < 0.56) {
+            const st = (t - 0.38) / 0.18;
+            shotTrailFrom = { x: attPos[aiShooterIdx].x, y: attPos[aiShooterIdx].y - 8 };
+            pX = lerp(attPos[aiShooterIdx].x, blk.x, st);
+            pY = lerp(attPos[aiShooterIdx].y - 8, blk.y + 2, st);
           } else {
-            const bt = Math.min(1, (t - 0.54) / 0.3);
-            if (!hitPlayed && mode === 'PLAYBACK') {
-              hitPlayed = true;
+            const bt = Math.min(1, (t - 0.56) / 0.3);
+            if (!impactSoundPlayed && mode === 'PLAYBACK') {
+              impactSoundPlayed = true;
               audio.playBoardHit(false);
             }
-            if (bt < 0.55) drawImpactRing(defPos[0].x, defPos[0].y, '#38bdf8', 8 + bt * 22);
-            pX = lerp(defPos[0].x, defPos[3].x + SD(-8), bt);
-            pY = lerp(defPos[0].y, defPos[3].y + 12, bt);
+            if (bt < 0.55) drawImpactRing(blk.x, blk.y, '#38bdf8', 7 + bt * 22);
+            pX = lerp(blk.x, SX(0.22), bt);
+            pY = lerp(blk.y, Y(0.46), bt);
           }
+        } else if (resolvedOutcome === 'BOARD_HIT' && defPos[blockerIdx]) {
+          const target = attPos[aiShooterIdx];
+          const ht = Math.min(1, (t - 0.38) / 0.32);
+          defPos[blockerIdx].x = lerp(laneBlockX, target.x, ht);
+          defPos[blockerIdx].y = lerp(laneBlockY, target.y - 4, ht);
+          defPos[blockerIdx].kneel = false;
+          if (!impactSoundPlayed && mode === 'PLAYBACK') {
+            impactSoundPlayed = true;
+            audio.playBoardHit(true);
+          }
+          if (ht < 0.65) drawImpactRing(target.x, target.y, '#f59e0b', 8 + ht * 20);
+          pX = lerp(target.x, SX(0.2), ht);
+          pY = lerp(target.y, Y(0.55), ht);
+        } else if (resolvedOutcome === 'POKE_CHECK' && defPos[blockerIdx]) {
+          const pt = Math.min(1, (t - 0.38) / 0.3);
+          if (pt < 0.5) drawImpactRing(defPos[blockerIdx].x, defPos[blockerIdx].y, '#10b981', 7 + pt * 18);
+          pX = lerp(attPos[aiShooterIdx].x, SX(0.18), pt);
+          pY = lerp(attPos[aiShooterIdx].y - 8, Y(0.66), pt);
+        } else if (resolvedOutcome === 'PENALTY_FOUL' && defPos[blockerIdx]) {
+          const ft = Math.min(1, (t - 0.38) / 0.3);
+          drawImpactRing(defPos[blockerIdx].x, defPos[blockerIdx].y, '#f59e0b', 8 + ft * 16);
+          pX = lerp(attPos[aiShooterIdx].x, SX(0.76), ft);
+          pY = lerp(attPos[aiShooterIdx].y, Y(0.68), ft);
         } else {
-          // Shot slips past the kneeling block toward our net!
-          const st = Math.min(1, (t - 0.38) / 0.28);
-          gButterfly = true;
-          shotTrailFrom = { x: attPos[0].x, y: attPos[0].y - 8 };
-          pX = lerp(attPos[0].x, attackerScores ? cx + SD(11) : cx, st);
-          pY = lerp(attPos[0].y - 8, attackerScores ? goalY - 6 : gY + 3, st);
+          // Shot slipped past blocker -> goalie save or goal away!
+          applyShotFinish(attPos[aiShooterIdx].x, attPos[aiShooterIdx].y - 8, (t - 0.38) / 0.38);
         }
       } else if (playKind === 'BOARD_HIT') {
-        // 5v5 Forecheck / Defensive Board Crunch: Opponent carrier [0] along side boards gets leveled by our Actor (defPos[0]), teammate scoops loose puck!
-        const charge = easeOutCubic(Math.min(1, t / 0.48));
+        const aiCarrierIdx = oppPrimaryIdx;
+        const hitterIdx = userPrimaryIdx;
         const boardX = SX(0.88);
-        const hitY = Y(0.50);
+        const hitY = Y(0.52);
+        const charge = mode === 'PREVIEW' ? 0 : easeOutCubic(Math.min(1, t / 0.48));
 
-        attPos[0] = {
-          x: boardX + SD(t > 0.48 && userWonDuel ? -1 : -7),
-          y: hitY + (t > 0.48 && userWonDuel ? -4 : 0),
+        attPos[aiCarrierIdx] = {
+          x: lerp(attHome[aiCarrierIdx].x, boardX + SD(-5), charge),
+          y: lerp(attHome[aiCarrierIdx].y, hitY, charge),
           stick: isLeft ? 1.2 : 1.9,
-        }; // Opponent puck carrier on boards
-        attPos[1] = { x: SX(0.62) + sw(1), y: Y(0.66), stick: -1.6 };
-        attPos[2] = { x: SX(0.45) + sw(2), y: Y(0.42), stick: 0.4 };
-        attPos[3] = { x: SX(0.24) + sw(3), y: Y(0.54), stick: 0.2 };
-        attPos[4] = { x: SX(0.36) + sw(4), y: Y(0.80), stick: -1.4 };
-
-        // Our 5 skaters: defPos[0] delivers the crushing bodycheck!
-        defPos[0] = {
-          x: lerp(SX(0.62), boardX + SD(-11), charge),
-          y: lerp(Y(0.58), hitY + 3, charge),
-          stick: isLeft ? -2.8 : -0.3,
         };
-        defPos[1] = { x: cx + SD(-10) + sw(6), y: Y(0.30), stick: 1.6 };
-        defPos[2] = { x: cx + SD(10) + sw(7), y: Y(0.30), stick: 1.7 };
-        defPos[3] = { x: lerp(SX(0.56), SX(0.66), Math.min(1, Math.max(0, (t - 0.4) / 0.35))), y: Y(0.50), stick: 0.5 }; // Support teammate scooping puck!
-        defPos[4] = { x: SX(0.30) + sw(9), y: Y(0.48), stick: 1.9 };
+        if (defPos[hitterIdx]) {
+          defPos[hitterIdx] = {
+            x: lerp(defHome[hitterIdx].x, boardX + SD(-12), charge),
+            y: lerp(defHome[hitterIdx].y, hitY + 3, charge),
+            stick: isLeft ? -2.8 : -0.3,
+          };
+        }
 
         if (t < 0.48) {
-          pX = attPos[0].x + SD(-5);
-          pY = attPos[0].y + 6;
-        } else {
-          const pt = Math.min(1, (t - 0.48) / 0.35);
-          if (userWonDuel) {
-            if (!hitPlayed && mode === 'PLAYBACK') {
-              hitPlayed = true;
-              audio.playBoardHit(true);
+          pX = attPos[aiCarrierIdx].x + SD(-4);
+          pY = attPos[aiCarrierIdx].y + 5;
+        } else if (resolvedOutcome === 'BOARD_HIT' || resolvedOutcome === 'SKATER_BLOCK' || resolvedOutcome === 'POKE_CHECK') {
+          const pt = Math.min(1, (t - 0.48) / 0.34);
+          if (!impactSoundPlayed && mode === 'PLAYBACK') {
+            impactSoundPlayed = true;
+            audio.playBoardHit(resolvedOutcome === 'BOARD_HIT');
+            if (resolvedOutcome === 'BOARD_HIT') {
               wrapRef.current?.animate(
                 [
                   { transform: 'translate(0,0)' },
@@ -1032,198 +1177,194 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
                 { duration: 240 }
               );
             }
-            if (pt < 0.55) drawImpactRing(boardX + SD(-4), hitY, '#f59e0b', 9 + pt * 25);
-            pX = lerp(boardX + SD(-9), defPos[3].x, pt);
-            pY = lerp(hitY, defPos[3].y + 8, pt);
-          } else {
-            // Opponent slips check and passes to slot shooter attPos[2]!
-            if (pt < 0.45) {
-              const p1 = pt / 0.45;
-              pX = lerp(attPos[0].x + SD(-6), attPos[2].x, p1);
-              pY = lerp(attPos[0].y, attPos[2].y, p1);
-            } else {
-              const p2 = (pt - 0.45) / 0.55;
-              gButterfly = true;
-              pX = lerp(attPos[2].x, attackerScores ? cx + SD(-10) : cx, p2);
-              pY = lerp(attPos[2].y - 6, attackerScores ? goalY - 6 : gY + 3, p2);
-            }
           }
+          if (pt < 0.55) {
+            drawImpactRing(
+              boardX + SD(-4),
+              hitY,
+              resolvedOutcome === 'BOARD_HIT' ? '#f59e0b' : '#38bdf8',
+              8 + pt * 22
+            );
+          }
+          pX = lerp(boardX + SD(-8), SX(0.55), pt);
+          pY = lerp(hitY, Y(0.62), pt);
+        } else if (resolvedOutcome === 'PENALTY_FOUL') {
+          const pt = Math.min(1, (t - 0.48) / 0.32);
+          drawImpactRing(boardX + SD(-6), hitY, '#f59e0b', 8 + pt * 18);
+          pX = lerp(boardX + SD(-6), SX(0.75), pt);
+          pY = lerp(hitY, Y(0.68), pt);
+        } else {
+          // Opponent escaped check and fired a shot
+          applyShotFinish(attPos[aiCarrierIdx].x, attPos[aiCarrierIdx].y, (t - 0.48) / 0.36);
         }
       } else if (playKind === 'POKE_DEFENSE' || playKind === 'COMBO_DEFEND_2ON1') {
-        // 5v5 Zone-Entry 1-on-1 Deke vs Defensive Gap & Stick Poke-Check!
-        const entry = Math.min(1, t / 0.52);
-        attPos[0] = {
-          x: cx + Math.sin(entry * 7) * 14,
-          y: lerp(Y(0.84), Y(0.48), entry),
-          stick: -1.4,
-        }; // AI star rushing middle
-        attPos[1] = { x: X(0.22) + sw(1), y: lerp(Y(0.88), Y(0.54), entry), stick: -1.3 };
-        attPos[2] = { x: X(0.79) + sw(2), y: lerp(Y(0.89), Y(0.55), entry), stick: -1.8 };
-        attPos[3] = { x: X(0.35) + sw(3), y: Y(0.85), stick: -1.5 };
-        attPos[4] = { x: X(0.66) + sw(4), y: Y(0.85), stick: -1.5 };
+        const aiRusherIdx = oppPrimaryIdx;
+        const defenderIdx = userPrimaryIdx;
+        const entry = mode === 'PREVIEW' ? 0 : easeOutCubic(Math.min(1, t / 0.5));
 
-        // Our 5 defenders skating backward maintaining defensive gap
-        defPos[0] = {
-          x: lerp(cx - 4, cx + 2, entry),
-          y: lerp(Y(0.60), Y(0.38), entry),
-          stick: t > 0.46 && userWonDuel ? 1.55 : 1.9,
+        attPos[aiRusherIdx] = {
+          x: lerp(attHome[aiRusherIdx].x, cx + Math.sin(entry * 6) * 12, entry),
+          y: lerp(attHome[aiRusherIdx].y, Y(0.47), entry),
+          stick: -1.4,
         };
-        defPos[1] = { x: cx + 18 + sw(6, 1), y: lerp(Y(0.56), Y(0.33), entry), stick: 1.7 };
-        defPos[2] = { x: X(0.25) + sw(7), y: lerp(Y(0.65), Y(0.45), entry), stick: 1.8 };
-        defPos[3] = { x: X(0.75) + sw(8), y: lerp(Y(0.65), Y(0.46), entry), stick: 1.3 };
-        defPos[4] = { x: cx - 18 + sw(9), y: lerp(Y(0.72), Y(0.52), entry), stick: 1.5 };
+        if (defPos[defenderIdx]) {
+          defPos[defenderIdx] = {
+            x: lerp(defHome[defenderIdx].x, cx + 2, entry),
+            y: lerp(defHome[defenderIdx].y, Y(0.37), entry),
+            stick: t > 0.46 && userWonDuel ? 1.55 : 1.9,
+          };
+        }
 
         if (t < 0.5) {
-          pX = attPos[0].x + 3;
-          pY = attPos[0].y - 9;
-        } else if (userWonDuel) {
+          pX = attPos[aiRusherIdx].x + 3;
+          pY = attPos[aiRusherIdx].y - 8;
+        } else if (resolvedOutcome === 'POKE_CHECK' || resolvedOutcome === 'SKATER_BLOCK' || resolvedOutcome === 'BOARD_HIT') {
           const pt = Math.min(1, (t - 0.5) / 0.34);
-          if (pt < 0.5) drawImpactRing(defPos[0].x, defPos[0].y + 10, '#10b981', 7 + pt * 18);
-          pX = lerp(attPos[0].x, X(0.16), pt);
-          pY = lerp(attPos[0].y - 9, Y(0.68), pt);
+          if (!impactSoundPlayed && mode === 'PLAYBACK') {
+            impactSoundPlayed = true;
+            audio.playBoardHit(resolvedOutcome === 'BOARD_HIT');
+          }
+          if (pt < 0.5) {
+            drawImpactRing(
+              defPos[defenderIdx].x,
+              defPos[defenderIdx].y + 8,
+              resolvedOutcome === 'POKE_CHECK' ? '#10b981' : resolvedOutcome === 'BOARD_HIT' ? '#f59e0b' : '#38bdf8',
+              7 + pt * 18
+            );
+          }
+          pX = lerp(attPos[aiRusherIdx].x, X(0.16), pt);
+          pY = lerp(attPos[aiRusherIdx].y - 8, Y(0.68), pt);
+        } else if (resolvedOutcome === 'PENALTY_FOUL') {
+          const pt = Math.min(1, (t - 0.5) / 0.32);
+          drawImpactRing(defPos[defenderIdx].x, defPos[defenderIdx].y + 6, '#f59e0b', 8 + pt * 16);
+          pX = lerp(attPos[aiRusherIdx].x, X(0.75), pt);
+          pY = lerp(attPos[aiRusherIdx].y - 8, Y(0.62), pt);
         } else {
-          const st = Math.min(1, (t - 0.5) / 0.25);
-          gButterfly = true;
-          shotTrailFrom = { x: attPos[0].x, y: attPos[0].y - 9 };
-          pX = lerp(attPos[0].x, attackerScores ? cx + 11 : cx, st);
-          pY = lerp(attPos[0].y - 9, attackerScores ? goalY - 6 : gY + 3, st);
+          applyShotFinish(attPos[aiRusherIdx].x, attPos[aiRusherIdx].y - 8, (t - 0.5) / 0.34);
         }
       } else if (playKind === 'GOALIE_PK_STAND' || playKind === 'COMBO_PK_CREASE_CRISIS') {
-        // 4v5 Penalty Kill! 5 AI attackers in PP umbrella vs OUR 4 PK defenders in box + OUR Goalie making desperate post-to-post save!
-        attPos[4] = { x: cx + sw(4), y: Y(0.81), stick: 1.6 };
-        attPos[1] = { x: X(0.20) + sw(1), y: Y(0.46), stick: 0.2 }; // Left circle passer
-        attPos[0] = { x: X(0.78) + sw(0, 1), y: Y(0.42), stick: t > 0.52 ? -1.9 : 2.6 }; // Back-door AI sniper!
-        attPos[2] = { x: cx - 5 + sw(2), y: Y(0.28), stick: 0.4 };
-        attPos[3] = { x: cx + 4 + sw(3), y: Y(0.52), stick: -1.5 };
+        const aiShooterIdx = oppPrimaryIdx;
+        const aiPasserIdx = attOrdered.findIndex((_, i) => i !== aiShooterIdx);
+        const safePasser = aiPasserIdx >= 0 ? aiPasserIdx : 1;
+        const cleanerIdx = userPrimaryIdx;
+        const move = mode === 'PREVIEW' ? 0 : easeOutCubic(Math.min(1, t / 0.42));
 
-        // Our 4 Penalty Killers in tight diamond/box
-        const shift = t > 0.22 ? easeOutCubic(Math.min(1, (t - 0.22) / 0.4)) * 14 : -5;
-        defPos[0] = { x: X(0.42) + shift, y: Y(0.32), stick: 1.5 };
-        defPos[1] = { x: X(0.58) + shift, y: Y(0.32), stick: 1.7 };
-        defPos[2] = { x: X(0.40) + shift, y: Y(0.52), stick: 2.1 };
-        defPos[3] = { x: X(0.59) + shift, y: Y(0.52), stick: 1.0 };
+        attPos[aiShooterIdx] = {
+          x: lerp(attHome[aiShooterIdx].x, X(0.76), move),
+          y: lerp(attHome[aiShooterIdx].y, Y(0.42), move),
+          stick: t > 0.52 ? -1.9 : 2.6,
+        };
+        if (playKind === 'COMBO_PK_CREASE_CRISIS' && defPos[cleanerIdx]) {
+          defPos[cleanerIdx] = {
+            x: lerp(defHome[cleanerIdx].x, cx + 6, move),
+            y: lerp(defHome[cleanerIdx].y, Y(0.31), move),
+            stick: 1.6,
+          };
+        }
 
         if (t < 0.22) {
-          pX = attPos[1].x + 7;
-          pY = attPos[1].y;
-          gX = cx - 8;
+          pX = attPos[safePasser].x + 6;
+          pY = attPos[safePasser].y;
+          gX = cx - 7;
         } else if (t < 0.52) {
           const pt = (t - 0.22) / 0.3;
-          pX = lerp(attPos[1].x + 7, attPos[0].x - 7, pt);
-          pY = lerp(attPos[1].y, attPos[0].y, pt);
-          gX = lerp(cx - 8, cx + 1, pt);
+          pX = lerp(attPos[safePasser].x + 6, attPos[aiShooterIdx].x - 6, pt);
+          pY = lerp(attPos[safePasser].y, attPos[aiShooterIdx].y, pt);
+          gX = lerp(cx - 7, cx + 1, pt);
         } else {
-          const st = Math.min(1, (t - 0.52) / 0.22);
-          gButterfly = true;
-          shotTrailFrom = { x: attPos[0].x - 6, y: attPos[0].y };
-          if (userWonDuel) {
-            // Desperation lateral push right across the crease to rob the one-timer!
-            gX = lerp(cx + 1, cx + 11, easeOutCubic(st));
-            pX = lerp(attPos[0].x - 6, gX, st);
-            pY = lerp(attPos[0].y - 4, gY + 2, st);
-            if (st > 0.85) drawImpactRing(gX, gY, '#38bdf8', 15);
-          } else {
-            gX = lerp(cx + 1, cx + 4, st);
-            pX = lerp(attPos[0].x - 6, cx + 12, st);
-            pY = lerp(attPos[0].y - 4, goalY - 6, st);
-          }
+          applyShotFinish(attPos[aiShooterIdx].x - 6, attPos[aiShooterIdx].y - 3, (t - 0.52) / 0.34);
         }
       } else {
-        // SHOOTOUT_ATTEMPT / PENALTY_SHOT_LIVE: Official 1-on-0 Penalty Shot
-        const rush = Math.min(1, t / 0.64);
-        const deke = rush > 0.5 ? Math.sin((rush - 0.5) * 14) * 18 : 0;
+        // SHOOTOUT_ATTEMPT / PENALTY_SHOT_LIVE: Official 1-on-0
+        const rush = mode === 'PREVIEW' ? 0 : Math.min(1, t / 0.62);
+        const deke = rush > 0.5 ? Math.sin((rush - 0.5) * 14) * 16 : 0;
         attPos[0] = {
           x: cx + deke,
-          y: lerp(Y(0.88), goalY + 28, rush),
+          y: lerp(Y(0.86), goalY + 28, rush),
           stick: deke >= 0 ? 0.25 : -2.2,
         };
-        if (t < 0.64) {
-          pX = attPos[0].x + deke * 0.35;
+        if (t < 0.62) {
+          pX = attPos[0].x + deke * 0.3;
           pY = attPos[0].y - 10;
           gX = cx + deke * 0.45;
-          if (!attackerScores && !hitPost && t > 0.52) gPoke = (t - 0.52) / 0.12;
         } else {
-          const st = Math.min(1, (t - 0.64) / 0.14);
-          gButterfly = true;
-          if (attackerScores) {
-            gX = cx - 7;
-            pX = lerp(attPos[0].x, cx + 11, st);
-            pY = lerp(attPos[0].y - 10, goalY - 6, st);
-          } else if (hitPost) {
-            gX = cx - 5;
-            if (t < 0.74) {
-              const pt = (t - 0.64) / 0.1;
-              pX = lerp(attPos[0].x, cx + 18, pt);
-              pY = lerp(attPos[0].y - 10, goalY, pt);
-            } else {
-              const rt = Math.min(1, (t - 0.74) / 0.2);
-              pX = lerp(cx + 18, X(0.84), rt);
-              pY = lerp(goalY, Y(0.24), rt);
-            }
-          } else {
-            gPoke = 1;
-            pX = lerp(attPos[0].x, X(0.16), st);
-            pY = lerp(attPos[0].y - 10, Y(0.27), st);
-          }
+          applyShotFinish(attPos[0].x, attPos[0].y - 10, (t - 0.62) / 0.3, {
+            pokeOnSave: !attackerScores && !isPostOutcome,
+          });
         }
       }
 
-      // Trigger stick slap sound once at moment of shot in PLAYBACK
-      if (mode === 'PLAYBACK' && t > 0.46 && !slapPlayed) {
+      // Stick slap audio on release
+      if (mode === 'PLAYBACK' && t > 0.44 && !slapPlayed) {
         slapPlayed = true;
         audio.playStickSlap(
           playKind === 'ONE_TIMER' || playKind === 'POINT_DEFLECTION' ? 'slap' : 'wrist'
         );
       }
 
-      // Trigger Goal Horn / Save Whistle & Banner at climax of PLAYBACK
-      if (mode === 'PLAYBACK' && t > 0.75 && !outcomeTriggered) {
+      // Outcome Trigger Banner & Audio (100% synced with resolvedOutcome!)
+      if (mode === 'PLAYBACK' && t > 0.74 && !outcomeTriggered) {
         outcomeTriggered = true;
         outcomeTriggerRef.current?.();
-        if (goalScoredBy === 'HOME') {
-          const scorerSlot =
-            isAttackSkaterCombo && secondaryUserSlot ? secondaryUserSlot : activeUserSlot;
+        const scorerActor =
+          secIdx >= 0 && userAttacksTop ? attOrdered[secIdx] ?? activeUserSlot : activeUserSlot;
+
+        if (resolvedOutcome === 'GOAL_HOME') {
           audio.playGoalHorn(userGoalHornId, { withCrowd: true });
           setResultOverlay({
-            text: `GÓÓÓL! #${scorerSlot.template.number} ${scorerSlot.template.lastName}!`,
+            text: `GÓÓÓL! #${scorerActor.template.number} ${scorerActor.template.lastName}!`,
             tone: 'GOAL_USER',
           });
-        } else if (goalScoredBy === 'AWAY') {
+        } else if (resolvedOutcome === 'GOAL_AWAY') {
           audio.playGoalHorn(aiTeam.clubId ?? aiTeam.shortCode, { withCrowd: true, isAway: true });
           setResultOverlay({
             text: `GÓL SOUPEŘE (${aiTeam.shortCode})!`,
             tone: 'GOAL_AI',
           });
-        } else if (hitPost && (context === 'USER_ATTACK' || playKind === 'SHOOTOUT_ATTEMPT')) {
-          audio.playPostPing();
+        } else if (resolvedOutcome === 'POST_HIT') {
+          if (!impactSoundPlayed) {
+            impactSoundPlayed = true;
+            audio.playPostPing();
+          }
           setResultOverlay({
             text: `TYČKA! Zazvonila branková konstrukce!`,
-            tone: 'SAVE',
+            tone: 'POST',
           });
-        } else if (context !== 'USER_ATTACK' && userWonDuel) {
-          if (playKind === 'GOALIE_PK_STAND' || playKind === 'COMBO_PK_CREASE_CRISIS' || playKind === 'COMBO_DEFEND_2ON1') {
+        } else if (resolvedOutcome === 'SKATER_BLOCK') {
+          setResultOverlay({
+            text: defGoaliePulled
+              ? `ZBLOKOVÁNO PŘED PRÁZDNOU!`
+              : `ZBLOKOVÁNO! #${activeUserSlot.template.number} ${activeUserSlot.template.lastName}!`,
+            tone: 'DEF_WIN',
+          });
+        } else if (resolvedOutcome === 'BOARD_HIT') {
+          setResultOverlay({
+            text: `DRTIVÝ HIT! #${activeUserSlot.template.number} ${activeUserSlot.template.lastName}!`,
+            tone: 'DEF_WIN',
+          });
+        } else if (resolvedOutcome === 'POKE_CHECK') {
+          audio.playConfirm();
+          setResultOverlay({
+            text: `VYPÍCHNUTO! #${activeUserSlot.template.number} ${activeUserSlot.template.lastName}!`,
+            tone: 'DEF_WIN',
+          });
+        } else if (resolvedOutcome === 'PENALTY_FOUL') {
+          audio.playWhistle('stoppage');
+          setResultOverlay({
+            text: `FAUL! 2 min oslabení (${activeUserSlot.template.lastName})`,
+            tone: 'POST',
+          });
+        } else {
+          if (!impactSoundPlayed) {
+            impactSoundPlayed = true;
             audio.playGoalieSave();
-          } else {
-            audio.playConfirm();
           }
           setResultOverlay({
             text:
-              playKind === 'COMBO_DEFEND_2ON1' || playKind === 'COMBO_PK_CREASE_CRISIS'
-                ? `UBRÁNĚNO (KOMBO)! ${activeUserSlot.template.lastName} & ${userTeam.goalie.template.lastName}!`
-                : playKind === 'SHOT_BLOCK'
-                ? `ZBLOKOVÁNO! #${activeUserSlot.template.number} ${activeUserSlot.template.lastName}!`
-                : playKind === 'BOARD_HIT'
-                ? `DRTIVÝ HIT! #${activeUserSlot.template.number} ${activeUserSlot.template.lastName}!`
-                : playKind === 'GOALIE_PK_STAND'
-                ? `ZÁZRAČNÝ ZÁKROK! ${userTeam.goalie.template.lastName}!`
-                : `UBRÁNĚNO! #${activeUserSlot.template.number} ${activeUserSlot.template.lastName}!`,
-            tone: 'DEF_WIN',
-          });
-        } else {
-          audio.playGoalieSave();
-          setResultOverlay({
-            text: `ZÁKROK BRANKÁŘE (${topNetGoalie.template.lastName})!`,
-            tone: 'SAVE',
+              !userAttacksTop && userWonDuel
+                ? `ZÁKROK! ${userTeam.goalie.template.lastName} podržel tým!`
+                : `ZÁKROK BRANKÁŘE (${topNetGoalie.template.lastName})!`,
+            tone: !userAttacksTop && userWonDuel ? 'DEF_WIN' : 'SAVE',
           });
         }
       }
@@ -1232,42 +1373,63 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
         completionScheduled = true;
         completionTimer = window.setTimeout(() => {
           completeCallbackRef.current?.();
-        }, 1650);
+        }, 1600);
       }
 
-      // Draw Tactical Preview Trajectory Arrows in PREVIEW mode!
+      // Draw Tactical Preview Arrows (from SELECTED player's real formation position!)
       if (mode === 'PREVIEW') {
         if (userAttacksTop) {
-          if (playKind === 'ONE_TIMER' || playKind === 'COMBO_PASS_ONETIMER') {
-            drawTacticalArrow(attPos[1].x + SD(8), attPos[1].y, attPos[0].x + SD(-8), attPos[0].y, 'rgba(245, 158, 11, 0.85)');
-            drawTacticalArrow(attPos[0].x + SD(-4), attPos[0].y - 8, cx + SD(10), goalY + 2, 'rgba(239, 68, 68, 0.85)');
-          } else if (playKind === 'POINT_DEFLECTION' || playKind === 'COMBO_POINT_TIP') {
-            const isPointTipCombo = playKind === 'COMBO_POINT_TIP' && Boolean(secondaryUserSlot);
-            const actorIsD =
-              activeUserSlot.assignedSlot === 'LD' || activeUserSlot.assignedSlot === 'RD';
-            const sh = attPos[isPointTipCombo ? 1 : actorIsD ? 0 : 3];
-            const tp = attPos[isPointTipCombo ? 0 : actorIsD ? 2 : 0];
-            drawTacticalArrow(sh.x, sh.y - 10, tp.x, tp.y + 6, 'rgba(245, 158, 11, 0.85)');
-            drawTacticalArrow(tp.x, tp.y - 6, cx - 10, goalY + 2, 'rgba(239, 68, 68, 0.85)');
+          const pFrom = attPos[userPrimaryIdx];
+          if (showStarHighlight && pFrom) {
+            if (curSecondary && userSecondaryIdx >= 0 && attPos[userSecondaryIdx]) {
+              const pSec = attPos[userSecondaryIdx];
+              drawTacticalArrow(pFrom.x, pFrom.y, pSec.x, pSec.y, 'rgba(245, 158, 11, 0.88)');
+              drawTacticalArrow(pSec.x, pSec.y - 6, cx, goalY + 4, 'rgba(239, 68, 68, 0.88)');
+            } else {
+              drawTacticalArrow(pFrom.x, pFrom.y - 6, cx, goalY + 4, 'rgba(245, 158, 11, 0.88)');
+            }
           } else {
-            drawTacticalArrow(attPos[0].x, attPos[0].y - 12, cx, goalY + 6, 'rgba(245, 158, 11, 0.85)');
+            drawTacticalArrow(cx, Y(0.55), cx, goalY + 6, 'rgba(245, 158, 11, 0.5)');
           }
         } else if (playKind === 'GOALIE_PK_STAND' || playKind === 'COMBO_PK_CREASE_CRISIS') {
-          drawTacticalArrow(attPos[1].x + 8, attPos[1].y, attPos[0].x - 8, attPos[0].y, 'rgba(239, 68, 68, 0.75)');
-          drawTacticalArrow(cx - 8, gY + 4, cx + 11, gY + 4, 'rgba(56, 189, 248, 0.9)');
+          const aiSh = attPos[oppPrimaryIdx] ?? attPos[0];
+          drawTacticalArrow(aiSh.x, aiSh.y, cx, goalY + 8, 'rgba(239, 68, 68, 0.72)');
+          if (showStarHighlight && defPos[userPrimaryIdx] && playKind === 'COMBO_PK_CREASE_CRISIS') {
+            drawTacticalArrow(defPos[userPrimaryIdx].x, defPos[userPrimaryIdx].y, cx + 6, Y(0.31), 'rgba(56, 189, 248, 0.9)');
+          }
+        } else if (showStarHighlight && defPos[userPrimaryIdx]) {
+          const myDef = defPos[userPrimaryIdx];
+          const aiSh = attPos[oppPrimaryIdx] ?? attPos[0];
+          if (playKind === 'SHOT_BLOCK') {
+            // Red arrow showing AI shot vector, blue arrow showing SELECTED player skating into the lane!
+            const targetX = lerp(cx, SX(0.56), 0.48);
+            const targetY = lerp(goalY + 6, Y(0.72), 0.48);
+            drawTacticalArrow(aiSh.x, aiSh.y, cx, goalY + 8, 'rgba(239, 68, 68, 0.55)');
+            drawTacticalArrow(myDef.x, myDef.y, targetX, targetY, 'rgba(56, 189, 248, 0.95)');
+          } else {
+            drawTacticalArrow(myDef.x, myDef.y, aiSh.x, aiSh.y, 'rgba(56, 189, 248, 0.92)');
+          }
         } else {
-          drawTacticalArrow(defPos[0].x, defPos[0].y, attPos[0].x, attPos[0].y, 'rgba(56, 189, 248, 0.88)');
+          const aiSh = attPos[oppPrimaryIdx] ?? attPos[0];
+          drawTacticalArrow(aiSh.x, aiSh.y, cx, goalY + 8, 'rgba(239, 68, 68, 0.55)');
         }
       }
 
-      // Draw Shot Speed Trail
+      // Shot Speed Trail
       if (shotTrailFrom && mode === 'PLAYBACK') {
         ctx.save();
         const trailGrad = ctx.createLinearGradient(shotTrailFrom.x, shotTrailFrom.y, pX, pY);
         trailGrad.addColorStop(0, 'rgba(251, 191, 36, 0)');
-        trailGrad.addColorStop(1, attackerScores ? 'rgba(251, 191, 36, 0.85)' : 'rgba(56, 189, 248, 0.8)');
+        trailGrad.addColorStop(
+          1,
+          attackerScores
+            ? 'rgba(251, 191, 36, 0.85)'
+            : isPostOutcome
+            ? 'rgba(251, 191, 36, 0.9)'
+            : 'rgba(56, 189, 248, 0.8)'
+        );
         ctx.strokeStyle = trailGrad;
-        ctx.lineWidth = 3.2;
+        ctx.lineWidth = 3;
         ctx.beginPath();
         ctx.moveTo(shotTrailFrom.x, shotTrailFrom.y);
         ctx.lineTo(pX, pY);
@@ -1275,53 +1437,61 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
         ctx.restore();
       }
 
-      // 1. Render Top-Net Goalie (hidden if empty net!)
+      // 1. Top-Net Goalie (hidden if empty net!)
       if (!defGoaliePulled) {
+        const goalieIsStar =
+          showStarHighlight &&
+          (topNetGoalie.template.id === curPrimary.template.id ||
+            topNetGoalie.template.id === curSecondary?.template.id);
         drawGoalie(gX, gY, topNetGoalie, defKit, {
           butterfly: gButterfly,
           pokeProgress: gPoke,
-          isStar:
-            topNetGoalie.template.id === activeUserSlot.template.id ||
-            topNetGoalie.template.id === secondaryUserSlot?.template.id,
+          isStar: goalieIsStar,
         });
       }
 
-      if (hitPost && mode === 'PLAYBACK' && t > 0.7 && t < 0.94) {
-        drawImpactRing(cx + 19, goalY, '#fbbf24', 7 + (t - 0.7) * 58);
+      // Crisp Outcome Rings — NEVER mix post ring with save ring!
+      if (postRingActive && mode === 'PLAYBACK') {
+        drawImpactRing(cx + postDir * 19, goalY, '#fbbf24', 9 + Math.sin(elapsed * 0.025) * 4);
+      } else if (saveRingActive && mode === 'PLAYBACK') {
+        drawImpactRing(gX, gY + 2, '#38bdf8', 13);
       }
 
-      // 2. Render All Defending Skaters on Ice (4 on PK, 5 on Even Strength)
+      // 2. Defending Skaters
       for (let i = 0; i < defCountOnIce; i++) {
         const slot = defOrdered[i];
         const pt = defPos[i];
         if (!slot || !pt) continue;
+        const isStar =
+          showStarHighlight &&
+          !userAttacksTop &&
+          (slot.template.id === curPrimary.template.id ||
+            slot.template.id === curSecondary?.template.id);
         drawSkater(pt.x, pt.y, slot, defKit, pt.stick, {
-          isStar:
-            !userAttacksTop &&
-            (slot.template.id === activeUserSlot.template.id ||
-              slot.template.id === secondaryUserSlot?.template.id),
+          isStar,
           kneeling: pt.kneel,
         });
       }
 
-      // 3. Render All Attacking Skaters on Ice (6 on 6v5, 5 on 5v5/5v4, 1 on Shootout)
+      // 3. Attacking Skaters
       for (let i = 0; i < attCountOnIce; i++) {
         const slot = attOrdered[i];
         const pt = attPos[i];
         if (!slot || !pt) continue;
+        const isPrimary = slot.template.id === curPrimary.template.id;
+        const isSecondary = slot.template.id === curSecondary?.template.id;
+        const isStar = showStarHighlight && userAttacksTop && (isPrimary || isSecondary);
         drawSkater(pt.x, pt.y, slot, attKit, pt.stick, {
-          isStar:
-            userAttacksTop &&
-            (slot.template.id === activeUserSlot.template.id ||
-              slot.template.id === secondaryUserSlot?.template.id),
+          isStar,
           kneeling: pt.kneel,
+          labelPrefix: curSecondary ? (isPrimary ? '1.' : '2.') : '',
         });
       }
 
-      // 4. Render Puck
+      // 4. Puck
       ctx.fillStyle = '#090d16';
       ctx.beginPath();
-      ctx.arc(pX, pY, 3.8, 0, Math.PI * 2);
+      ctx.arc(pX, pY, 3.6, 0, Math.PI * 2);
       ctx.fill();
       ctx.strokeStyle = '#ffffff';
       ctx.lineWidth = 1;
@@ -1343,9 +1513,10 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
     aiTeam,
     userLine,
     aiLine,
-    activeUserSlot,
-    secondaryUserSlot,
     activeOpponentSlot,
+    visualOutcome,
+    postSide,
+    compact,
     isPowerPlay,
     defGoaliePulled,
     hitPost,
@@ -1358,6 +1529,10 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
     userWonDuel,
     goalScoredBy,
     userGoalHornId,
+    // In PLAYBACK keep actor deps active; in PREVIEW previewSelectionRef prevents teleport/reset!
+    mode === 'PLAYBACK' ? activeUserSlot.template.id : '',
+    mode === 'PLAYBACK' ? secondaryUserSlot?.template.id ?? '' : '',
+    mode === 'PLAYBACK' ? playChoiceId ?? '' : '',
   ]);
 
   const formationTag =
@@ -1375,17 +1550,18 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
   return (
     <div
       ref={wrapRef}
-      className="relative w-full h-[236px] rounded-2xl overflow-hidden border border-[var(--border-strong)] bg-slate-950 shadow-inner select-none"
+      className={`relative w-full ${
+        compact ? 'h-[176px] sm:h-[196px]' : 'h-[236px]'
+      } rounded-2xl overflow-hidden border border-[var(--border-strong)] bg-slate-950 shadow-inner select-none`}
     >
       <canvas ref={canvasRef} className="w-full h-full block" />
 
-      {/* Top Formation & Mode Pill */}
       <div className="absolute top-2 left-2.5 right-2.5 flex items-center justify-between pointer-events-none">
-        <span className="px-2 py-0.5 rounded-md bg-slate-950/85 border border-white/15 text-[10px] font-mono-num font-bold text-slate-200">
+        <span className="px-2 py-0.5 rounded-md bg-slate-950/85 border border-white/15 text-[9.5px] font-mono-num font-bold text-slate-200">
           {formationTag} · {userLine.lineNumber}. LAJNA
         </span>
         <span
-          className={`px-2 py-0.5 rounded-md text-[10px] font-mono-num font-extrabold border ${
+          className={`px-2 py-0.5 rounded-md text-[9.5px] font-mono-num font-extrabold border ${
             mode === 'PREVIEW'
               ? 'bg-amber-500/25 border-amber-400/60 text-amber-200'
               : 'bg-emerald-500/25 border-emerald-400/60 text-emerald-200'
@@ -1395,7 +1571,6 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
         </span>
       </div>
 
-      {/* Outcome Celebration Banner */}
       {resultOverlay && (
         <div className="absolute inset-x-3 bottom-2.5 flex justify-center pointer-events-none animate-subtle-pop">
           <div
@@ -1406,6 +1581,8 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
                 ? 'bg-rose-600 border-rose-300 text-white'
                 : resultOverlay.tone === 'DEF_WIN'
                 ? 'bg-emerald-500 border-emerald-200 text-slate-950'
+                : resultOverlay.tone === 'POST'
+                ? 'bg-amber-500 border-yellow-200 text-slate-950'
                 : 'bg-slate-900/95 border-sky-400 text-sky-200'
             }`}
           >

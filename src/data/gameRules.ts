@@ -236,15 +236,15 @@ export const MATCH_MECHANICS_RULES: RuleEntry[] = [
     ],
   },
   {
-    title: 'Akční nabití karet a Cooldown (❄️ Střídá)',
+    title: 'Akční nabití karet a Cooldown (❄️ Střídá — 4 tahy)',
     badge: 'LIMITY',
     description:
-      'Aby nešlo celý zápas točit jedinou hvězdu v lajně, má každý hráč v poli omezený počet plných nasazení podle délky zápasu a po odehrání momentu si musí odpočinout:',
+      'Aby nešlo celý zápas točit jedinou hvězdu, má každý hráč v poli omezený počet plných nasazení podle délky zápasu a po odehrání momentu si musí odpočinout po dobu dalších 4 klíčových tahů (událostí):',
     bullets: [
       'Základní počet nabití na zápas: Rychlý (2), Standardní (3), Plný přenos (4).',
       'Bonusové nabití: +1 při výdrži VÝD ≥ 85 a +1 u PRO ★ karty (strop 3 / 4 / 5 dle režimu). Brankáři nejsou nabitími ani cooldownem omezeni.',
-      'Cooldown (❄️ Střídá): odehraná karta v poli je v dalším 1 klíčovém momentu své formace zamčená. Konec třetiny všechny cooldowny nuluje (nabití zůstávají).',
-      'Nouzové Přetížení (−6): pokud by ve formaci nebyl dostatek dostupných karet (včetně 2-karetních komb), hra automaticky odemkne vyčerpanou kartu s postihem −6 a extra ztrátou staminy.',
+      'Cooldown (❄️ Střídá — 4 tahy): odehraná karta v poli je globálně zamčená na další 4 klíčové momenty (4 → 3 → 2 → 1 → 0) a přenáší se i přes přestávku třetin.',
+      'Nouzové Přetížení (−5 / −6): pokud by na ledě nebyl dostatek dostupných karet (včetně 2-karetních komb), hra automaticky odemkne kartu s nejmenší zbývající pauzou s postihem −5 (−6 bez nabití) a extra ztrátou staminy.',
     ],
   },
   {
@@ -301,7 +301,7 @@ export const MATCH_MECHANICS_RULES: RuleEntry[] = [
     description:
       'Během živého zápasu můžeš kdykoli otevřít Střídačku a reagovat na vývoj:',
     bullets: [
-      'Oddechový čas (1× za zápas): zastaví tlak soupeře, zruší zakázané uvolnění, doplní +28 % staminy všem hráčům v poli (+18 % brankáři), vrátí +1 akční nabití všem kartám, zruší cooldowny a zvedne Momentum o +22.',
+      'Oddechový čas (1× za zápas): zastaví tlak soupeře, zruší zakázané uvolnění, doplní +28 % staminy všem hráčům v poli (+18 % brankáři), vrátí +1 akční nabití všem kartám, zkrátí cooldowny o 1 tah a zvedne Momentum o +22.',
       'Hra bez brankáře (6v5): můžeš odvolat brankáře do pole pro extra útočníka — hrozí však gól do prázdné branky (EMPTY_NET). V prodloužení 3v3 se gólman automaticky vrací.',
       'Střídání brankářů: kdykoli přepneš mezi 1. brankářem a náhradníkem (+10 Momentum). AI soupeře střídá gólmana automaticky, pokud inkasuje 4+ góly v prvních dvou třetinách.',
       'Změna taktiky za běhu: upravíš riziko, styl střelby, fyzický důraz i vytížení lajn.',
@@ -462,7 +462,7 @@ export const PRO_TIPS: string[] = [
   'Šetři akční nabití svých hvězd (2–4 na zápas podle délky) na přesilovky, 2-karetní kombo momenty a vyrovnanou 3. třetinu — a čti slabiny soupeře ve scoutingu!',
   'Oba Boost žetony si schovávej na vyrovnanou 3. třetinu, přesilovku nebo 2-karetní kombo momenty — právě tam nejčastěji rozhodují zápas.',
   'V kombo momentech páruj hráče ze stejného klubu (+2), národa (+1) nebo doplňkových rolí (PLM+SNP, OFD+PWF) — až +4 zdarma do obou duelů.',
-  'Po dlouhé šňůře bez přerušení nebo před klíčovým momentem 3. třetiny použij Oddechový čas (1× za zápas) — vrátí +28 % staminy, +1 akční nabití všem kartám, zruší cooldowny a přidá +22 Momentum.',
+  'Po dlouhé šňůře bez přerušení nebo před klíčovým momentem 3. třetiny použij Oddechový čas (1× za zápas) — vrátí +28 % staminy, +1 akční nabití všem kartám, zkrátí cooldowny o 1 tah a přidá +22 Momentum.',
   'Nechat unaveného hráče (<45 % energie) při tvrdé taktice výrazně zvyšuje riziko zranění po bodyčeku. Sleduj kondici a střídej 4 lajny!',
   'Vyplatí se šetřit na Authentic Patch Box (500 mincí): dává garanci 82+ OVR a 20% šanci na vrcholnou kartu Immortal ★.',
   'Zápas proti soupeři v „Plné síle PIL“ vynese +45 mincí navíc při výhře, a mód „Plný přenos“ přidá dalších +35 mincí i víc příležitostí pro sběr XP.',

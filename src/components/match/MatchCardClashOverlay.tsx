@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Check, Link2, Sparkles, Swords, X, Zap } from 'lucide-react';
 import { HockeyCard } from '../card/HockeyCard';
-import { CardOptionEvaluation } from '../../engine/matchMoments';
+import { CardOptionEvaluation, MomentVisualOutcome } from '../../engine/matchMoments';
 import { audio } from '../../audio/audioEngine';
 
 type ClashPhase = 'ENTER' | 'COMPARE' | 'IMPACT' | 'VERDICT';
@@ -12,6 +12,7 @@ interface MatchCardClashOverlayProps {
   scenarioTitle: string;
   playChoiceLabel?: string;
   userWonDuel: boolean;
+  visualOutcome?: MomentVisualOutcome;
   legsWon?: 0 | 1 | 2;
   specialEffectLabel?: string | null;
   usedCardToken: boolean;
@@ -86,6 +87,7 @@ export const MatchCardClashOverlay: React.FC<MatchCardClashOverlayProps> = ({
   scenarioTitle,
   playChoiceLabel,
   userWonDuel,
+  visualOutcome,
   legsWon,
   specialEffectLabel = null,
   usedCardToken,
@@ -114,8 +116,19 @@ export const MatchCardClashOverlay: React.FC<MatchCardClashOverlayProps> = ({
     }, 1400);
 
     const t3 = window.setTimeout(() => {
-      if (userWonDuel) audio.playConfirm();
-      else audio.playGoalieSave();
+      if (userWonDuel) {
+        audio.playConfirm();
+      } else if (visualOutcome === 'POST_HIT') {
+        audio.playPostPing();
+      } else if (
+        visualOutcome === 'SKATER_BLOCK' ||
+        visualOutcome === 'BOARD_HIT' ||
+        visualOutcome === 'PENALTY_FOUL'
+      ) {
+        audio.playBoardHit(visualOutcome === 'BOARD_HIT');
+      } else {
+        audio.playGoalieSave();
+      }
       setPhase('VERDICT');
     }, 1950);
 
@@ -129,7 +142,7 @@ export const MatchCardClashOverlay: React.FC<MatchCardClashOverlayProps> = ({
       window.clearTimeout(t3);
       window.clearTimeout(t4);
     };
-  }, [anyBoost, comboSynergyBonus, isDual, onClashComplete, userWonDuel]);
+  }, [anyBoost, comboSynergyBonus, isDual, onClashComplete, userWonDuel, visualOutcome]);
 
   // Smooth score count-up from baseScore to finalUserScore during COMPARE phase
   useEffect(() => {

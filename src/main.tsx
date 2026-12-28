@@ -1,6 +1,7 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App';
+import { EffectsShowcasePreview } from './components/preview/EffectsShowcasePreview';
 import { AppErrorBoundary } from './components/safety/AppErrorBoundary';
 import './index.css';
 
@@ -12,10 +13,14 @@ if (typeof window !== 'undefined' && 'serviceWorker' in navigator && import.meta
   });
 }
 
+const isFxPreview =
+  typeof window !== 'undefined' &&
+  new URLSearchParams(window.location.search).get('preview') === 'fx';
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <AppErrorBoundary>
-      <App />
+      {isFxPreview ? <EffectsShowcasePreview /> : <App />}
     </AppErrorBoundary>
   </StrictMode>
 );

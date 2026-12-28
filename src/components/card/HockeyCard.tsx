@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { Star } from 'lucide-react';
 import {
   CardRarity,
@@ -24,6 +24,12 @@ import {
 import { ClubCrest } from '../club/ClubCrest';
 import { AthletePortrait } from './AthletePortrait';
 import { CardBackPillarBlock, HockeyCardBack } from './HockeyCardBack';
+import { CardEffectPreset } from './cardEffects';
+import {
+  CardBackdropEffects,
+  CardSurfaceEffects,
+  getCardOuterAuraStyle,
+} from './CardEffectOverlay';
 import { audio } from '../../audio/audioEngine';
 
 export type HockeyCardSize = 'slot' | 'grid' | 'hero';
@@ -36,6 +42,8 @@ interface HockeyCardProps {
   isFlipped?: boolean;
   interactiveTilt?: boolean;
   allowTapFlip?: boolean;
+  effectPreset?: CardEffectPreset;
+  autoOrbit?: boolean;
   overrideRarity?: CardRarity;
   overrideOvr?: number;
   seriesOverride?: CardSeriesId;
@@ -63,7 +71,18 @@ const FabricPatchSwatch: React.FC<{
   secondaryColor: string;
   goldBezel?: boolean;
   compact?: boolean;
-}> = ({ primaryColor, secondaryColor, goldBezel = false, compact = false }) => {
+  glareX?: number;
+  glareY?: number;
+  enableSheen?: boolean;
+}> = ({
+  primaryColor,
+  secondaryColor,
+  goldBezel = false,
+  compact = false,
+  glareX = 50,
+  glareY = 35,
+  enableSheen = false,
+}) => {
   const stripe =
     secondaryColor.toLowerCase() === primaryColor.toLowerCase() ? '#F8FAFC' : secondaryColor;
 
@@ -87,6 +106,14 @@ const FabricPatchSwatch: React.FC<{
             'repeating-linear-gradient(45deg, rgba(0,0,0,0.45) 0px, rgba(0,0,0,0.45) 1px, transparent 1px, transparent 3px), repeating-linear-gradient(-45deg, rgba(255,255,255,0.22) 0px, rgba(255,255,255,0.22) 1px, transparent 1px, transparent 3px)',
         }}
       />
+      {enableSheen && (
+        <div
+          className="absolute inset-0 pointer-events-none mix-blend-soft-light"
+          style={{
+            background: `radial-gradient(circle at ${glareX}% ${glareY}%, rgba(255,255,255,0.85) 0%, rgba(255,255,255,0.18) 45%, transparent 78%)`,
+          }}
+        />
+      )}
       {/* Recessed inner vignette */}
       <div className="absolute inset-0 shadow-[inset_0_0_10px_rgba(0,0,0,0.65)] pointer-events-none" />
     </div>
@@ -101,6 +128,8 @@ export const HockeyCard: React.FC<HockeyCardProps> = ({
   isFlipped: controlledFlip,
   interactiveTilt = false,
   allowTapFlip = false,
+  effectPreset = 'legacy',
+  autoOrbit = false,
   overrideRarity,
   overrideOvr,
   seriesOverride,
@@ -125,16 +154,58 @@ export const HockeyCard: React.FC<HockeyCardProps> = ({
   const isFlipped = controlledFlip !== undefined ? controlledFlip : internalFlip;
 
   const cardRef = useRef<HTMLDivElement>(null);
+  const svgUid = useId().replace(/:/g, '');
+  const wingGradId = `wing-${seriesId}-${svgUid}`;
+  const trimGradId = `trim-${seriesId}-${svgUid}`;
   const [tilt, setTilt] = useState({ rx: 0, ry: 0, gx: 50, gy: 35, active: false });
+  const pointerActiveRef = useRef(false);
+
+  const maxRx =
+    effectPreset === 'holo-prism'
+      ? 24
+      : effectPreset === 'legacy'
+      ? 14
+      : 18;
+  const maxRy =
+    effectPreset === 'holo-prism'
+      ? 28
+      : effectPreset === 'legacy'
+      ? 16
+      : 22;
+
+  useEffect(() => {
+    if (!autoOrbit) return;
+    let raf = 0;
+    const phase = (template.number % 17) * 0.41;
+    const start = performance.now();
+
+    const tick = (now: number) => {
+      if (!pointerActiveRef.current) {
+        const t = (now - start) / 1000 + phase;
+        const nx = Math.sin(t * 0.92);
+        const ny = Math.cos(t * 0.67);
+        const rx = -ny * (maxRx * 0.38);
+        const ry = nx * (maxRy * 0.42);
+        const gx = 50 + nx * 36;
+        const gy = 48 + ny * 34;
+        setTilt({ rx, ry, gx, gy, active: false });
+      }
+      raf = requestAnimationFrame(tick);
+    };
+
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [autoOrbit, maxRx, maxRy, template.number]);
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!interactiveTilt || !cardRef.current) return;
+    pointerActiveRef.current = true;
     const rect = cardRef.current.getBoundingClientRect();
-    const px = (e.clientX - rect.left) / rect.width;
-    const py = (e.clientY - rect.top) / rect.height;
+    const px = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    const py = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
     setTilt({
-      rx: (0.5 - py) * 14,
-      ry: (px - 0.5) * 16,
+      rx: (0.5 - py) * maxRx,
+      ry: (px - 0.5) * maxRy,
       gx: px * 100,
       gy: py * 100,
       active: true,
@@ -142,8 +213,13 @@ export const HockeyCard: React.FC<HockeyCardProps> = ({
   };
 
   const handlePointerLeave = () => {
+    pointerActiveRef.current = false;
     if (!interactiveTilt) return;
-    setTilt({ rx: 0, ry: 0, gx: 50, gy: 35, active: false });
+    if (!autoOrbit) {
+      setTilt({ rx: 0, ry: 0, gx: 50, gy: 35, active: false });
+    } else {
+      setTilt((prev) => ({ ...prev, active: false }));
+    }
   };
 
   const handleClick = () => {
@@ -172,11 +248,59 @@ export const HockeyCard: React.FC<HockeyCardProps> = ({
     ? 'w-[296px] sm:w-[314px] aspect-[2.5/3.5]'
     : 'w-full aspect-[2.5/3.5]';
 
-  const tiltTransform = interactiveTilt
-    ? `rotateX(${tilt.rx}deg) rotateY(${tilt.ry + (isFlipped ? 180 : 0)}deg)`
-    : isFlipped
-    ? 'rotateY(180deg)'
-    : 'rotateY(0deg)';
+  const tiltTransform =
+    interactiveTilt || autoOrbit
+      ? `rotateX(${tilt.rx}deg) rotateY(${tilt.ry + (isFlipped ? 180 : 0)}deg)`
+      : isFlipped
+      ? 'rotateY(180deg)'
+      : 'rotateY(0deg)';
+
+  const portraitParallaxStyle: React.CSSProperties | undefined =
+    effectPreset !== 'legacy' && isHero
+      ? {
+          transform: `translate3d(${((tilt.gx - 50) * -0.14).toFixed(2)}px, ${((tilt.gy - 50) * -0.11).toFixed(2)}px, 0) scale(${
+            effectPreset === 'holo-prism' ? 1.03 : 1.015
+          })`,
+          transition: tilt.active ? 'transform 60ms linear' : 'transform 220ms ease-out',
+        }
+      : undefined;
+
+  const hasAbility = Boolean(template.ability);
+  const outerAuraStyle = getCardOuterAuraStyle(
+    effectPreset,
+    seriesId,
+    primaryColor,
+    hasAbility,
+    isSlot
+  );
+
+  const backdropFx = (
+    <CardBackdropEffects
+      preset={effectPreset}
+      seriesId={seriesId}
+      primaryColor={primaryColor}
+      secondaryColor={secondaryColor}
+      gx={tilt.gx}
+      gy={tilt.gy}
+      hasAbility={hasAbility}
+      isHero={isHero}
+      isSlot={isSlot}
+    />
+  );
+
+  const surfaceFx = (
+    <CardSurfaceEffects
+      preset={effectPreset}
+      seriesId={seriesId}
+      primaryColor={primaryColor}
+      secondaryColor={secondaryColor}
+      gx={tilt.gx}
+      gy={tilt.gy}
+      hasAbility={hasAbility}
+      isHero={isHero}
+      isSlot={isSlot}
+    />
+  );
 
   const boostedSubSet = new Set(getAbilityTargetSubStats(template));
   const standouts = computePlayerStandoutAttributes(template, eff, eff.ovr);
@@ -222,14 +346,15 @@ export const HockeyCard: React.FC<HockeyCardProps> = ({
         }))
       : [];
 
-  const glareOverlay = interactiveTilt && tilt.active && (
-    <div
-      className="absolute inset-0 pointer-events-none mix-blend-overlay z-40"
-      style={{
-        background: `radial-gradient(circle at ${tilt.gx}% ${tilt.gy}%, rgba(255,255,255,0.6) 0%, transparent 55%)`,
-      }}
-    />
-  );
+  const glareOverlay =
+    effectPreset === 'legacy' && interactiveTilt && tilt.active ? (
+      <div
+        className="absolute inset-0 pointer-events-none mix-blend-overlay z-40"
+        style={{
+          background: `radial-gradient(circle at ${tilt.gx}% ${tilt.gy}%, rgba(255,255,255,0.6) 0%, transparent 55%)`,
+        }}
+      />
+    ) : null;
 
   const rosterTag = isInLineup && isGrid ? (
     <span className="rounded bg-emerald-500 text-slate-950 px-1 py-[1px] font-mono-num text-[7px] font-extrabold uppercase leading-none shadow">
@@ -263,6 +388,7 @@ export const HockeyCard: React.FC<HockeyCardProps> = ({
                 'repeating-linear-gradient(90deg, rgba(255,255,255,0.25) 0px, rgba(255,255,255,0.25) 1px, transparent 1px, transparent 3px)',
             }}
           />
+          {backdropFx}
           {glareOverlay}
 
           {/* Inset Arena Rink Photo Window (offset right & above bottom copper bar) */}
@@ -282,17 +408,20 @@ export const HockeyCard: React.FC<HockeyCardProps> = ({
             <div className="absolute inset-x-0 top-0 h-[28%] bg-gradient-to-b from-slate-900/75 to-slate-800/35" />
             <div className="absolute inset-x-0 top-[30%] h-[3px] bg-amber-400/75" />
             <div className="absolute inset-x-0 bottom-[14%] h-[2px] bg-sky-400/35" />
+            {backdropFx}
 
             {/* Real Photorealistic Athlete Cutout */}
-            <AthletePortrait
-              template={template}
-              primaryColor={primaryColor}
-              secondaryColor={secondaryColor}
-              accentColor={club?.accentColor}
-              crest={club?.crest}
-              jerseyPattern={club?.jerseyPattern}
-              className="absolute inset-x-0 bottom-0 top-[4%] z-10 px-1"
-            />
+            <div className="absolute inset-x-0 bottom-0 top-[4%] z-10 px-1" style={portraitParallaxStyle}>
+              <AthletePortrait
+                template={template}
+                primaryColor={primaryColor}
+                secondaryColor={secondaryColor}
+                accentColor={club?.accentColor}
+                crest={club?.crest}
+                jerseyPattern={club?.jerseyPattern}
+                className="w-full h-full"
+              />
+            </div>
 
             {/* Top-Right Victory-Style OVR Ribbon */}
             <div
@@ -399,6 +528,7 @@ export const HockeyCard: React.FC<HockeyCardProps> = ({
               {template.lastName}
             </p>
           </div>
+          {surfaceFx}
         </div>
       );
     }
@@ -443,6 +573,7 @@ export const HockeyCard: React.FC<HockeyCardProps> = ({
             />
           </svg>
 
+          {backdropFx}
           {glareOverlay}
 
           {/* Left Vertical Series Spine ("PRIME AUTHENTICS") */}
@@ -521,13 +652,7 @@ export const HockeyCard: React.FC<HockeyCardProps> = ({
           </div>
 
           {/* Real Photorealistic Athlete Cutout */}
-          <AthletePortrait
-            template={template}
-            primaryColor={primaryColor}
-            secondaryColor={secondaryColor}
-            accentColor={club?.accentColor}
-            crest={club?.crest}
-            jerseyPattern={club?.jerseyPattern}
+          <div
             className={`absolute z-10 inset-x-0 ${
               isHero
                 ? 'top-[14px] bottom-[34px] pl-6 pr-3'
@@ -535,7 +660,18 @@ export const HockeyCard: React.FC<HockeyCardProps> = ({
                 ? 'top-[10px] bottom-[22px] pl-3.5 pr-2'
                 : 'top-[6px] bottom-[15px] px-1'
             }`}
-          />
+            style={portraitParallaxStyle}
+          >
+            <AthletePortrait
+              template={template}
+              primaryColor={primaryColor}
+              secondaryColor={secondaryColor}
+              accentColor={club?.accentColor}
+              crest={club?.crest}
+              jerseyPattern={club?.jerseyPattern}
+              className="w-full h-full"
+            />
+          </div>
 
           {/* Bottom Curved Arch White Nameplate */}
           <div
@@ -566,6 +702,7 @@ export const HockeyCard: React.FC<HockeyCardProps> = ({
               </p>
             )}
           </div>
+          {surfaceFx}
         </div>
       );
     }
@@ -601,6 +738,7 @@ export const HockeyCard: React.FC<HockeyCardProps> = ({
               WebkitMaskImage: 'linear-gradient(90deg, black 0%, transparent 18%, transparent 82%, black 100%)',
             }}
           />
+          {backdropFx}
           {glareOverlay}
 
           {/* Dark Circular / Arch Cutout Portal Behind Player */}
@@ -688,13 +826,7 @@ export const HockeyCard: React.FC<HockeyCardProps> = ({
           )}
 
           {/* Real Photorealistic Athlete Cutout Breaking Out Over Arch */}
-          <AthletePortrait
-            template={template}
-            primaryColor={primaryColor}
-            secondaryColor={secondaryColor}
-            accentColor={club?.accentColor}
-            crest={club?.crest}
-            jerseyPattern={club?.jerseyPattern}
+          <div
             className={`absolute z-20 inset-x-0 ${
               isHero
                 ? 'top-[18px] bottom-[34px] px-4'
@@ -702,7 +834,18 @@ export const HockeyCard: React.FC<HockeyCardProps> = ({
                 ? 'top-[12px] bottom-[22px] px-2.5'
                 : 'top-[8px] bottom-[15px] px-1'
             }`}
-          />
+            style={portraitParallaxStyle}
+          >
+            <AthletePortrait
+              template={template}
+              primaryColor={primaryColor}
+              secondaryColor={secondaryColor}
+              accentColor={club?.accentColor}
+              crest={club?.crest}
+              jerseyPattern={club?.jerseyPattern}
+              className="w-full h-full"
+            />
+          </div>
 
           {/* Bottom-Left Hollow Position Letter */}
           {!isSlot && (
@@ -742,6 +885,7 @@ export const HockeyCard: React.FC<HockeyCardProps> = ({
               </p>
             )}
           </div>
+          {surfaceFx}
         </div>
       );
     }
@@ -766,19 +910,13 @@ export const HockeyCard: React.FC<HockeyCardProps> = ({
               : `radial-gradient(circle at 50% 40%, rgba(226,232,240,0.35) 0%, ${primaryColor}35 48%, #0F172A 90%)`,
           }}
         />
-        {isImmortal && (
+        {isImmortal && effectPreset === 'legacy' && (
           <div className="absolute inset-0 pointer-events-none mix-blend-screen opacity-55 foil-sheen-legend" />
         )}
         {glareOverlay}
 
         {/* Real Photorealistic Athlete Cutout (framed cleanly above patch pedestal) */}
-        <AthletePortrait
-          template={template}
-          primaryColor={primaryColor}
-          secondaryColor={secondaryColor}
-          accentColor={club?.accentColor}
-          crest={club?.crest}
-          jerseyPattern={club?.jerseyPattern}
+        <div
           className={`absolute z-10 inset-x-0 ${
             isHero
               ? 'top-[28px] bottom-[54px] px-4'
@@ -786,7 +924,18 @@ export const HockeyCard: React.FC<HockeyCardProps> = ({
               ? 'top-[18px] bottom-[34px] px-2.5'
               : 'top-[13px] bottom-[22px] px-1'
           }`}
-        />
+          style={portraitParallaxStyle}
+        >
+          <AthletePortrait
+            template={template}
+            primaryColor={primaryColor}
+            secondaryColor={secondaryColor}
+            accentColor={club?.accentColor}
+            crest={club?.crest}
+            jerseyPattern={club?.jerseyPattern}
+            className="w-full h-full"
+          />
+        </div>
 
         {/* Symmetrical Sweeping Brushed Titanium / 24K Gold Curved Side Wings + Pedestal Arch */}
         <svg
@@ -796,7 +945,7 @@ export const HockeyCard: React.FC<HockeyCardProps> = ({
           aria-hidden="true"
         >
           <defs>
-            <linearGradient id={`wing-${seriesId}`} x1="0" y1="0" x2="1" y2="1">
+            <linearGradient id={wingGradId} x1="0" y1="0" x2="1" y2="1">
               {isImmortal ? (
                 <>
                   <stop offset="0%" stopColor="#1E1910" />
@@ -812,7 +961,7 @@ export const HockeyCard: React.FC<HockeyCardProps> = ({
                 </>
               )}
             </linearGradient>
-            <linearGradient id={`trim-${seriesId}`} x1="0" y1="0" x2="0" y2="1">
+            <linearGradient id={trimGradId} x1="0" y1="0" x2="0" y2="1">
               {isImmortal ? (
                 <>
                   <stop offset="0%" stopColor="#FCE694" />
@@ -842,20 +991,20 @@ export const HockeyCard: React.FC<HockeyCardProps> = ({
           {/* Left Sweeping Curved Wing */}
           <path
             d="M0 32 C34 105 34 225 0 322 L0 350 L20 350 C52 248 52 102 20 32 Z"
-            fill={`url(#wing-${seriesId})`}
-            stroke={`url(#trim-${seriesId})`}
+            fill={`url(#${wingGradId})`}
+            stroke={`url(#${trimGradId})`}
             strokeWidth="2.2"
           />
           {/* Right Sweeping Curved Wing */}
           <path
             d="M250 32 C216 105 216 225 250 322 L250 350 L230 350 C198 248 198 102 230 32 Z"
-            fill={`url(#wing-${seriesId})`}
-            stroke={`url(#trim-${seriesId})`}
+            fill={`url(#${wingGradId})`}
+            stroke={`url(#${trimGradId})`}
             strokeWidth="2.2"
           />
 
           {/* Etched metallic ruler tick marks along both wings */}
-          <g stroke={`url(#trim-${seriesId})`} strokeWidth="1.2" opacity="0.65">
+          <g stroke={`url(#${trimGradId})`} strokeWidth="1.2" opacity="0.65">
             {Array.from({ length: 14 }).map((_, i) => {
               const y = 100 + i * 11;
               return (
@@ -870,8 +1019,8 @@ export const HockeyCard: React.FC<HockeyCardProps> = ({
           {/* Center-Bottom Sculpted Patch Pedestal Arch */}
           <path
             d="M28 350 L62 242 Q72 224 92 224 L158 224 Q178 224 188 242 L222 350 Z"
-            fill={`url(#wing-${seriesId})`}
-            stroke={`url(#trim-${seriesId})`}
+            fill={`url(#${wingGradId})`}
+            stroke={`url(#${trimGradId})`}
             strokeWidth="2.6"
           />
         </svg>
@@ -959,6 +1108,9 @@ export const HockeyCard: React.FC<HockeyCardProps> = ({
             secondaryColor={secondaryColor}
             goldBezel={isImmortal}
             compact={!isHero}
+            glareX={tilt.gx}
+            glareY={tilt.gy}
+            enableSheen={effectPreset !== 'legacy'}
           />
 
           {isHero ? (
@@ -984,6 +1136,7 @@ export const HockeyCard: React.FC<HockeyCardProps> = ({
             </p>
           )}
         </div>
+        {surfaceFx}
       </div>
     );
   };
@@ -1003,10 +1156,13 @@ export const HockeyCard: React.FC<HockeyCardProps> = ({
       } ${sizeClass} ${className}`}
     >
       <div
-        className={`relative w-full h-full transform-style-3d transition-transform ${
-          tilt.active ? 'duration-75' : 'duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]'
+        className={`relative w-full h-full transform-style-3d rounded-[12px] transition-transform ${
+          tilt.active ? 'duration-75' : autoOrbit ? 'duration-75' : 'duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]'
         }`}
-        style={{ transform: tiltTransform }}
+        style={{
+          transform: tiltTransform,
+          ...outerAuraStyle,
+        }}
       >
         {renderFrontFace()}
 

@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { Suspense } from 'react';
 import {
+  Box,
   Check,
   ChevronRight,
   Link2,
@@ -30,9 +31,16 @@ import { HockeyCard } from '../card/HockeyCard';
 import { Match2DRinkCanvas } from './Match2DRinkCanvas';
 import { MatchCardClashOverlay } from './MatchCardClashOverlay';
 import { audio } from '../../audio/audioEngine';
+import {
+  isPlayKindSupportedIn3D,
+  useAdmin3DPreference,
+} from '../../hooks/useAdmin3DPreference';
+
+const LazyMatch3DRinkCanvas = React.lazy(() => import('./Match3DRinkCanvas'));
 
 interface MatchKeyMomentModalProps {
   stage: 'MOMENT_SELECT' | 'MOMENT_CLASH' | 'MOMENT_PLAYBACK';
+  isAdmin?: boolean;
   liveCtrl: LiveMatchController;
   activeMoment: ScheduledKeyMoment;
   activeResolution: KeyMomentResolution | null;
@@ -102,6 +110,7 @@ function formatCooldownLabel(turns: number): string {
 
 export const MatchKeyMomentModal: React.FC<MatchKeyMomentModalProps> = ({
   stage,
+  isAdmin = false,
   liveCtrl,
   activeMoment,
   activeResolution,
@@ -139,6 +148,9 @@ export const MatchKeyMomentModal: React.FC<MatchKeyMomentModalProps> = ({
   onPlaybackComplete,
 }) => {
   const momentMeta = KEY_MOMENT_SCENARIOS[activeMoment.kind];
+  const admin3D = useAdmin3DPreference(isAdmin);
+  const canUse3D = isAdmin && isPlayKindSupportedIn3D(activeMoment.kind);
+  const use3DCanvas = canUse3D && admin3D.enabled;
   const isDualMoment = momentMeta.cardCount === 2;
   const activeChoiceMeta =
     playChoices.find((c) => c.id === selectedPlayChoice) ?? playChoices[0];
@@ -323,51 +335,86 @@ export const MatchKeyMomentModal: React.FC<MatchKeyMomentModalProps> = ({
                 </div>
               </div>
 
-              {/* Compact 2D Rink Preview + Docked 1-Row Scouting Bar */}
+              {/* Compact Rink Preview (+ Admin 2D/3D Toggle) + Docked 1-Row Scouting Bar */}
               <div className="space-y-1">
-                <Match2DRinkCanvas
-                  mode="PREVIEW"
-                  compact
-                  playKind={activeMoment.kind}
-                  userTeam={liveCtrl.homeTeam}
-                  aiTeam={liveCtrl.awayTeam}
-                  userLine={
-                    liveCtrl.homeTeam.lines[activeMoment.userLineNumber - 1] ??
-                    liveCtrl.homeTeam.lines[0]
-                  }
-                  aiLine={
-                    liveCtrl.awayTeam.lines[activeMoment.aiLineNumber - 1] ??
-                    liveCtrl.awayTeam.lines[0]
-                  }
-                  activeUserSlot={previewRinkFallbackSlot1}
-                  secondaryUserSlot={selectedSlot2 ?? undefined}
-                  activeOpponentSlot={
-                    scoutingReport?.opponentSlot ?? liveCtrl.awayTeam.goalie
-                  }
-                  hasExplicitUserSelection={Boolean(selectedSlot1)}
-                  playChoiceId={selectedPlayChoice}
-                  isPowerPlay={activeMoment.isPowerPlay}
-                  strengthLabel={`${activeMoment.strengthBadge} · ${activeMoment.userLineNumber}.L`}
-                  defGoaliePulled={
-                    momentMeta.context === 'USER_ATTACK'
-                      ? liveCtrl.awayTeam.isGoaliePulled
-                      : liveCtrl.homeTeam.isGoaliePulled
-                  }
-                  faceoffSide={activeMoment.faceoffSide}
-                  playSide={activeMoment.playSide}
-                  attSkaterCount={
-                    momentMeta.context === 'USER_ATTACK'
-                      ? activeMoment.homeSkatersCount
-                      : activeMoment.awaySkatersCount
-                  }
-                  defSkaterCount={
-                    momentMeta.context === 'USER_ATTACK'
-                      ? activeMoment.awaySkatersCount
-                      : activeMoment.homeSkatersCount
-                  }
-                  userOnIce={momentUserOnIce}
-                  aiOnIce={momentAiOnIce}
-                />
+                {canUse3D && (
+                  <div className="flex items-center justify-end">
+                    <div className="inline-flex items-center gap-1 rounded-full border border-sky-400/45 bg-slate-950/90 p-0.5 text-[9px] font-mono-num font-extrabold">
+                      <span className="inline-flex items-center gap-1 px-1.5 text-sky-300">
+                        <Box className="w-2.5 h-2.5" /> ADMIN
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => admin3D.setEnabled(false)}
+                        className={`rounded-full px-2 py-0.5 transition ${
+                          !admin3D.enabled
+                            ? 'bg-amber-400 text-slate-950'
+                            : 'text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        2D
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => admin3D.setEnabled(true)}
+                        className={`rounded-full px-2 py-0.5 transition ${
+                          admin3D.enabled
+                            ? 'bg-cyan-400 text-slate-950'
+                            : 'text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        3D
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {(() => {
+                  const previewRinkProps = {
+                    mode: 'PREVIEW' as const,
+                    compact: true,
+                    playKind: activeMoment.kind,
+                    userTeam: liveCtrl.homeTeam,
+                    aiTeam: liveCtrl.awayTeam,
+                    userLine:
+                      liveCtrl.homeTeam.lines[activeMoment.userLineNumber - 1] ??
+                      liveCtrl.homeTeam.lines[0],
+                    aiLine:
+                      liveCtrl.awayTeam.lines[activeMoment.aiLineNumber - 1] ??
+                      liveCtrl.awayTeam.lines[0],
+                    activeUserSlot: previewRinkFallbackSlot1,
+                    secondaryUserSlot: selectedSlot2 ?? undefined,
+                    activeOpponentSlot:
+                      scoutingReport?.opponentSlot ?? liveCtrl.awayTeam.goalie,
+                    hasExplicitUserSelection: Boolean(selectedSlot1),
+                    playChoiceId: selectedPlayChoice,
+                    isPowerPlay: activeMoment.isPowerPlay,
+                    strengthLabel: `${activeMoment.strengthBadge} · ${activeMoment.userLineNumber}.L`,
+                    defGoaliePulled:
+                      momentMeta.context === 'USER_ATTACK'
+                        ? liveCtrl.awayTeam.isGoaliePulled
+                        : liveCtrl.homeTeam.isGoaliePulled,
+                    faceoffSide: activeMoment.faceoffSide,
+                    playSide: activeMoment.playSide,
+                    attSkaterCount:
+                      momentMeta.context === 'USER_ATTACK'
+                        ? activeMoment.homeSkatersCount
+                        : activeMoment.awaySkatersCount,
+                    defSkaterCount:
+                      momentMeta.context === 'USER_ATTACK'
+                        ? activeMoment.awaySkatersCount
+                        : activeMoment.homeSkatersCount,
+                    userOnIce: momentUserOnIce,
+                    aiOnIce: momentAiOnIce,
+                  };
+                  return use3DCanvas ? (
+                    <Suspense fallback={<Match2DRinkCanvas {...previewRinkProps} />}>
+                      <LazyMatch3DRinkCanvas {...previewRinkProps} />
+                    </Suspense>
+                  ) : (
+                    <Match2DRinkCanvas {...previewRinkProps} />
+                  );
+                })()}
 
                 {scoutingReport && (
                   <div className="rounded-lg border border-sky-400/35 bg-sky-950/45 px-2.5 py-1.5 flex items-center justify-between gap-2 text-[9px]">
@@ -825,49 +872,86 @@ export const MatchKeyMomentModal: React.FC<MatchKeyMomentModalProps> = ({
                 )}
               </div>
 
-              <Match2DRinkCanvas
-                mode="PLAYBACK"
-                playKind={activeMoment.kind}
-                userTeam={liveCtrl.homeTeam}
-                aiTeam={liveCtrl.awayTeam}
-                userLine={
-                  liveCtrl.homeTeam.lines[activeMoment.userLineNumber - 1] ??
-                  liveCtrl.homeTeam.lines[0]
-                }
-                aiLine={
-                  liveCtrl.awayTeam.lines[activeMoment.aiLineNumber - 1] ??
-                  liveCtrl.awayTeam.lines[0]
-                }
-                activeUserSlot={activeResolution.evalResult.slot}
-                secondaryUserSlot={activeResolution.secondaryEvalResult?.slot}
-                activeOpponentSlot={activeResolution.evalResult.opponentSlot}
-                playChoiceId={activeResolution.playChoiceId}
-                visualOutcome={activeResolution.visualOutcome}
-                postSide={activeResolution.postSide}
-                isPowerPlay={activeMoment.isPowerPlay}
-                strengthLabel={`${activeMoment.strengthBadge} · ${activeMoment.userLineNumber}.L`}
-                defGoaliePulled={activeResolution.defendingGoaliePulled}
-                hitPost={Boolean(activeResolution.hitPost)}
-                faceoffSide={activeMoment.faceoffSide}
-                playSide={activeMoment.playSide}
-                attSkaterCount={
-                  momentMeta.context === 'USER_ATTACK'
-                    ? activeMoment.homeSkatersCount
-                    : activeMoment.awaySkatersCount
-                }
-                defSkaterCount={
-                  momentMeta.context === 'USER_ATTACK'
-                    ? activeMoment.awaySkatersCount
-                    : activeMoment.homeSkatersCount
-                }
-                userOnIce={momentUserOnIce}
-                aiOnIce={momentAiOnIce}
-                userWonDuel={activeResolution.userWonDuel}
-                goalScoredBy={activeResolution.goalScoredBy}
-                userGoalHornId={userGoalHornId}
-                onOutcomeTriggered={onOutcomeTriggered}
-                onPlaybackComplete={onPlaybackComplete}
-              />
+              {canUse3D && (
+                <div className="flex items-center justify-end">
+                  <div className="inline-flex items-center gap-1 rounded-full border border-sky-400/45 bg-slate-950/90 p-0.5 text-[9px] font-mono-num font-extrabold">
+                    <span className="inline-flex items-center gap-1 px-1.5 text-sky-300">
+                      <Box className="w-2.5 h-2.5" /> ADMIN
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => admin3D.setEnabled(false)}
+                      className={`rounded-full px-2 py-0.5 transition ${
+                        !admin3D.enabled
+                          ? 'bg-amber-400 text-slate-950'
+                          : 'text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      2D
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => admin3D.setEnabled(true)}
+                      className={`rounded-full px-2 py-0.5 transition ${
+                        admin3D.enabled
+                          ? 'bg-cyan-400 text-slate-950'
+                          : 'text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      3D
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {(() => {
+                const playbackRinkProps = {
+                  mode: 'PLAYBACK' as const,
+                  playKind: activeMoment.kind,
+                  userTeam: liveCtrl.homeTeam,
+                  aiTeam: liveCtrl.awayTeam,
+                  userLine:
+                    liveCtrl.homeTeam.lines[activeMoment.userLineNumber - 1] ??
+                    liveCtrl.homeTeam.lines[0],
+                  aiLine:
+                    liveCtrl.awayTeam.lines[activeMoment.aiLineNumber - 1] ??
+                    liveCtrl.awayTeam.lines[0],
+                  activeUserSlot: activeResolution.evalResult.slot,
+                  secondaryUserSlot: activeResolution.secondaryEvalResult?.slot,
+                  activeOpponentSlot: activeResolution.evalResult.opponentSlot,
+                  playChoiceId: activeResolution.playChoiceId,
+                  visualOutcome: activeResolution.visualOutcome,
+                  postSide: activeResolution.postSide,
+                  isPowerPlay: activeMoment.isPowerPlay,
+                  strengthLabel: `${activeMoment.strengthBadge} · ${activeMoment.userLineNumber}.L`,
+                  defGoaliePulled: activeResolution.defendingGoaliePulled,
+                  hitPost: Boolean(activeResolution.hitPost),
+                  faceoffSide: activeMoment.faceoffSide,
+                  playSide: activeMoment.playSide,
+                  attSkaterCount:
+                    momentMeta.context === 'USER_ATTACK'
+                      ? activeMoment.homeSkatersCount
+                      : activeMoment.awaySkatersCount,
+                  defSkaterCount:
+                    momentMeta.context === 'USER_ATTACK'
+                      ? activeMoment.awaySkatersCount
+                      : activeMoment.homeSkatersCount,
+                  userOnIce: momentUserOnIce,
+                  aiOnIce: momentAiOnIce,
+                  userWonDuel: activeResolution.userWonDuel,
+                  goalScoredBy: activeResolution.goalScoredBy,
+                  userGoalHornId,
+                  onOutcomeTriggered,
+                  onPlaybackComplete,
+                };
+                return use3DCanvas ? (
+                  <Suspense fallback={<Match2DRinkCanvas {...playbackRinkProps} />}>
+                    <LazyMatch3DRinkCanvas {...playbackRinkProps} />
+                  </Suspense>
+                ) : (
+                  <Match2DRinkCanvas {...playbackRinkProps} />
+                );
+              })()}
 
               <div className="t-panel-inset p-2.5 space-y-0.5">
                 {momentOutcomeRevealed ? (

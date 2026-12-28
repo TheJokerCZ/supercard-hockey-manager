@@ -351,6 +351,7 @@ function AppInner() {
             <HomeScreen
               profile={profile}
               power={power}
+              isAdmin={account.isAdmin}
               onNavigate={setTab}
               onClaimTestCupStarterBonus={claimTestCupStarterBonus}
               onRecordMatchResult={recordMatchResult}

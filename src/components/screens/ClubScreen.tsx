@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   BookOpen,
+  Box,
   CheckCircle2,
   Cloud,
   CloudOff,
@@ -30,7 +31,9 @@ import { ALL_CREST_OPTIONS, ClubCrest } from '../club/ClubCrest';
 import { JERSEY_DESIGN_LIST, PlayerKitGraphic } from '../card/PlayerKitGraphic';
 import { CardDetailModal, InspectableCardItem } from '../card/CardDetailModal';
 import { MatchDetailModal } from '../match/MatchDetailModal';
+import { Admin3DCompareModal } from '../match/Admin3DCompareModal';
 import { GameRulesModal } from '../rules/GameRulesModal';
+import { useAdmin3DPreference } from '../../hooks/useAdmin3DPreference';
 import { CLUB_PALETTES } from './OnboardingScreen';
 import { GoalHornPicker } from '../audio/GoalHornPicker';
 import { AudioSettingsPanel } from '../audio/AudioSettingsPanel';
@@ -74,6 +77,8 @@ export const ClubScreen: React.FC<ClubScreenProps> = ({
   const [inspectIndex, setInspectIndex] = useState<number | null>(null);
   const [inspectedMatch, setInspectedMatch] = useState<MatchHistoryEntry | null>(null);
   const [rulesOpen, setRulesOpen] = useState(false);
+  const [compare3DOpen, setCompare3DOpen] = useState(false);
+  const admin3D = useAdmin3DPreference(Boolean(account?.isAdmin));
 
   const divisionClubs = useMemo(() => {
     return CLUBS.filter((c) => c.division === activeDivision)
@@ -880,6 +885,55 @@ export const ClubScreen: React.FC<ClubScreenProps> = ({
 
           <AudioSettingsPanel />
 
+          {account?.isAdmin && (
+            <div className="rounded-xl border border-sky-400/35 bg-sky-950/30 p-3 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <Box className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+                    <span className="font-heading text-xs font-extrabold text-white truncate">
+                      3D Lab — Taktické diorama
+                    </span>
+                  </div>
+                  <p className="text-[10.5px] text-slate-300/80 mt-0.5 leading-snug">
+                    Experimentální 3D animace pro <code className="text-sky-300">BREAKAWAY</code> (jen pro tvůj admin účet).
+                  </p>
+                </div>
+                <span className="shrink-0 rounded-full border border-sky-400/50 bg-sky-500/20 px-2 py-0.5 text-[9px] font-mono-num font-extrabold text-sky-200">
+                  ADMIN ONLY
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    audio.playConfirm();
+                    admin3D.toggle();
+                  }}
+                  className={`rounded-lg border py-2 px-2 text-[11px] font-bold transition flex items-center justify-center gap-1.5 ${
+                    admin3D.enabled
+                      ? 'bg-cyan-400 border-cyan-200 text-slate-950'
+                      : 'bg-slate-900/70 border-white/15 text-slate-200 hover:bg-slate-800/80'
+                  }`}
+                >
+                  <Box className="w-3.5 h-3.5" />
+                  3D v zápase: {admin3D.enabled ? 'ZAP' : 'VYP'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    audio.playConfirm();
+                    setCompare3DOpen(true);
+                  }}
+                  className="rounded-lg border border-sky-400/50 bg-sky-500/20 hover:bg-sky-500/30 text-sky-100 py-2 px-2 text-[11px] font-bold transition flex items-center justify-center gap-1"
+                >
+                  Porovnat 2D vs 3D
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className={account?.isAdmin ? 'grid grid-cols-2 gap-2' : 'grid grid-cols-1'}>
             {account?.isAdmin && (
               <button
@@ -1025,6 +1079,15 @@ export const ClubScreen: React.FC<ClubScreenProps> = ({
       )}
 
       {rulesOpen && <GameRulesModal onClose={() => setRulesOpen(false)} />}
+
+      {account?.isAdmin && compare3DOpen && (
+        <Admin3DCompareModal
+          profile={profile}
+          admin3DEnabled={admin3D.enabled}
+          onToggleAdmin3D={admin3D.setEnabled}
+          onClose={() => setCompare3DOpen(false)}
+        />
+      )}
     </div>
   );
 };

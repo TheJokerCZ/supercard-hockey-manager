@@ -916,6 +916,261 @@ class AudioEngine {
     noise.stop(now + dur + 0.02);
   }
 
+  public playFoilTearTick(progress01: number): void {
+    const p = clamp(progress01, 0, 1);
+    this.haptic(6);
+    if (!this.canPlay('packsAndCards')) return;
+    const ctx = this.ensureGraph();
+    if (!ctx || !this.masterGain || !this.noiseBuffer) return;
+
+    const now = ctx.currentTime;
+    const dur = 0.068;
+
+    const noise = ctx.createBufferSource();
+    noise.buffer = this.noiseBuffer;
+
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    const center = 1600 + p * 3000;
+    bp.frequency.setValueAtTime(center, now);
+    bp.frequency.exponentialRampToValueAtTime(center * 1.18, now + dur);
+    bp.Q.value = 2.4;
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(0.07 + p * 0.055, now + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+    noise.connect(bp);
+    bp.connect(gain);
+    gain.connect(this.masterGain);
+    noise.start(now, Math.random() * 1.8);
+    noise.stop(now + dur + 0.015);
+  }
+
+  public playSuspenseRiser(durationSec = 3.0): () => void {
+    const dur = Math.max(0.4, durationSec);
+    // Compute accelerating heartbeat offsets spanning [0, dur - 0.08]
+    const beatTimes: number[] = [];
+    let cursor = 0;
+    let gap = Math.max(0.32, Math.min(0.62, dur * 0.21));
+    while (cursor < dur - 0.08) {
+      beatTimes.push(cursor);
+      const progress = cursor / dur;
+      gap = Math.max(0.13, gap * (0.82 - progress * 0.06));
+      cursor += gap;
+    }
+
+    const hapticPattern: number[] = [];
+    beatTimes.forEach((t, idx) => {
+      const pulseMs = Math.min(72, Math.round(24 + idx * 6));
+      hapticPattern.push(pulseMs);
+      if (idx < beatTimes.length - 1) {
+        const restMs = Math.max(55, Math.round((beatTimes[idx + 1] - t) * 1000) - pulseMs);
+        hapticPattern.push(restMs);
+      }
+    });
+    this.haptic(hapticPattern);
+
+    if (!this.canPlay('packsAndCards')) return () => {};
+    const ctx = this.ensureGraph();
+    if (!ctx || !this.masterGain || !this.reverbNode || !this.noiseBuffer) {
+      return () => {};
+    }
+
+    const now = ctx.currentTime;
+    const bus = ctx.createGain();
+    bus.gain.setValueAtTime(1.0, now);
+
+    const wet = ctx.createGain();
+    wet.gain.value = 0.55;
+    bus.connect(this.masterGain);
+    bus.connect(wet);
+    wet.connect(this.reverbNode);
+
+    const sources: Array<OscillatorNode | AudioBufferSourceNode> = [];
+    const nodes: AudioNode[] = [bus, wet];
+
+    // 1. Rising harmonic tension tone
+    const riser = ctx.createOscillator();
+    riser.type = 'sawtooth';
+    riser.frequency.setValueAtTime(92, now);
+    riser.frequency.exponentialRampToValueAtTime(420, now + dur);
+
+    const riser2 = ctx.createOscillator();
+    riser2.type = 'triangle';
+    riser2.frequency.setValueAtTime(138.6, now);
+    riser2.frequency.exponentialRampToValueAtTime(630, now + dur);
+
+    const rFilter = ctx.createBiquadFilter();
+    rFilter.type = 'lowpass';
+    rFilter.frequency.setValueAtTime(240, now);
+    rFilter.frequency.exponentialRampToValueAtTime(2800, now + dur);
+    rFilter.Q.value = 3.2;
+
+    const rGain = ctx.createGain();
+    rGain.gain.setValueAtTime(0.0001, now);
+    rGain.gain.linearRampToValueAtTime(0.06, now + dur * 0.45);
+    rGain.gain.exponentialRampToValueAtTime(0.16, now + dur * 0.96);
+    rGain.gain.exponentialRampToValueAtTime(0.0001, now + dur + 0.08);
+
+    riser.connect(rFilter);
+    riser2.connect(rFilter);
+    rFilter.connect(rGain);
+    rGain.connect(bus);
+    riser.start(now);
+    riser2.start(now);
+    riser.stop(now + dur + 0.12);
+    riser2.stop(now + dur + 0.12);
+    sources.push(riser, riser2);
+    nodes.push(rFilter, rGain);
+
+    // 2. Arena crowd/air whoosh swell
+    const air = ctx.createBufferSource();
+    air.buffer = this.noiseBuffer;
+    air.loop = true;
+    const aFilter = ctx.createBiquadFilter();
+    aFilter.type = 'bandpass';
+    aFilter.frequency.setValueAtTime(320, now);
+    aFilter.frequency.exponentialRampToValueAtTime(1950, now + dur);
+    aFilter.Q.value = 1.1;
+    const aGain = ctx.createGain();
+    aGain.gain.setValueAtTime(0.0001, now);
+    aGain.gain.linearRampToValueAtTime(0.095, now + dur * 0.95);
+    aGain.gain.exponentialRampToValueAtTime(0.0001, now + dur + 0.08);
+
+    air.connect(aFilter);
+    aFilter.connect(aGain);
+    aGain.connect(bus);
+    air.start(now, Math.random());
+    air.stop(now + dur + 0.12);
+    sources.push(air);
+    nodes.push(aFilter, aGain);
+
+    // 3. Accelerating sub-bass heartbeat pulses across full duration
+    beatTimes.forEach((offset) => {
+      const t = now + offset;
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      const progress = offset / dur;
+      osc.frequency.setValueAtTime(92 + progress * 64, t);
+      osc.frequency.exponentialRampToValueAtTime(42, t + 0.17);
+      const g = ctx.createGain();
+      const peak = 0.12 + progress * 0.18;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(peak, t + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.19);
+      osc.connect(g);
+      g.connect(bus);
+      osc.start(t);
+      osc.stop(t + 0.21);
+      sources.push(osc);
+      nodes.push(g);
+    });
+
+    let stopped = false;
+    return () => {
+      if (stopped) return;
+      stopped = true;
+      const t = ctx.currentTime;
+      try {
+        bus.gain.cancelScheduledValues(t);
+        bus.gain.setValueAtTime(Math.max(0.0001, bus.gain.value), t);
+        bus.gain.exponentialRampToValueAtTime(0.0001, t + 0.05);
+      } catch {
+        // Ignore teardown errors
+      }
+      window.setTimeout(() => {
+        sources.forEach((s) => {
+          try {
+            s.stop();
+          } catch {
+            // Already stopped
+          }
+        });
+        nodes.forEach((n) => {
+          try {
+            n.disconnect();
+          } catch {
+            // Already disconnected
+          }
+        });
+      }, 75);
+    };
+  }
+
+  public playPackExplosion(tier: 'base' | 'gold' | 'elite'): void {
+    this.haptic(
+      tier === 'elite'
+        ? [80, 35, 110, 35, 85]
+        : tier === 'gold'
+        ? [60, 30, 80]
+        : [45, 25]
+    );
+    if (!this.canPlay('packsAndCards')) return;
+    const ctx = this.ensureGraph();
+    if (!ctx || !this.masterGain || !this.reverbNode || !this.noiseBuffer) return;
+
+    const now = ctx.currentTime;
+    const wet = ctx.createGain();
+    wet.gain.value = tier === 'elite' ? 0.62 : 0.45;
+    wet.connect(this.reverbNode);
+
+    // Impact sub-boom
+    const sub = ctx.createOscillator();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(tier === 'elite' ? 145 : 120, now);
+    sub.frequency.exponentialRampToValueAtTime(34, now + 0.42);
+    const sGain = ctx.createGain();
+    sGain.gain.setValueAtTime(0.0001, now);
+    sGain.gain.linearRampToValueAtTime(tier === 'elite' ? 0.34 : 0.24, now + 0.012);
+    sGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.48);
+    sub.connect(sGain);
+    sGain.connect(this.masterGain);
+    sub.start(now);
+    sub.stop(now + 0.52);
+
+    // Sparkle burst shimmer chord
+    const burst = ctx.createBufferSource();
+    burst.buffer = this.noiseBuffer;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'highpass';
+    bp.frequency.setValueAtTime(2200, now);
+    const bGain = ctx.createGain();
+    bGain.gain.setValueAtTime(0.0001, now);
+    bGain.gain.linearRampToValueAtTime(tier === 'elite' ? 0.16 : 0.1, now + 0.02);
+    bGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.42);
+    burst.connect(bp);
+    bp.connect(bGain);
+    bGain.connect(this.masterGain);
+    bGain.connect(wet);
+    burst.start(now, Math.random());
+    burst.stop(now + 0.46);
+
+    const freqs =
+      tier === 'elite'
+        ? [523.25, 659.25, 783.99, 1046.5, 1318.51]
+        : tier === 'gold'
+        ? [440, 554.37, 659.25, 880]
+        : [392, 493.88, 587.33];
+
+    freqs.forEach((f, idx) => {
+      const t = now + idx * 0.035;
+      const osc = ctx.createOscillator();
+      osc.type = tier === 'elite' ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(f, t);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(tier === 'elite' ? 0.095 : 0.07, t + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.72);
+      osc.connect(g);
+      g.connect(this.masterGain!);
+      g.connect(wet);
+      osc.start(t);
+      osc.stop(t + 0.78);
+    });
+  }
+
   public playCardFlip(): void {
     this.haptic(8);
     if (!this.canPlay('packsAndCards')) return;

@@ -684,3 +684,370 @@
   background: rgba(100, 116, 139, 0.28);
   border-radius: 9999px;
 }
+
+/* =========================================================================
+   CARD EFFECT PROPOSALS (A / B / C / D) — GPU-FRIENDLY KEYFRAMES
+   ========================================================================= */
+@property --fx-angle {
+  syntax: "<angle>";
+  initial-value: 0deg;
+  inherits: false;
+}
+
+@keyframes fxBorderSpin {
+  from {
+    --fx-angle: 0deg;
+  }
+  to {
+    --fx-angle: 360deg;
+  }
+}
+
+@keyframes fxFoilSweep {
+  0% {
+    background-position: -220% 0%;
+  }
+  100% {
+    background-position: 220% 0%;
+  }
+}
+
+@keyframes fxTwinkle {
+  0%,
+  100% {
+    opacity: 0.1;
+    transform: scale(0.45);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.25);
+  }
+}
+
+@keyframes fxBeamSwingLeft {
+  0%,
+  100% {
+    transform: rotate(-18deg) translateX(-4%);
+    opacity: 0.34;
+  }
+  50% {
+    transform: rotate(10deg) translateX(8%);
+    opacity: 0.62;
+  }
+}
+
+@keyframes fxBeamSwingRight {
+  0%,
+  100% {
+    transform: rotate(18deg) translateX(4%);
+    opacity: 0.34;
+  }
+  50% {
+    transform: rotate(-10deg) translateX(-8%);
+    opacity: 0.62;
+  }
+}
+
+@keyframes fxArenaPulse {
+  0%,
+  100% {
+    opacity: 0.7;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes fxMoteRise {
+  0% {
+    transform: translate3d(0, 8px, 0) scale(0.6);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.9;
+  }
+  80% {
+    opacity: 0.7;
+  }
+  100% {
+    transform: translate3d(6px, -68px, 0) scale(0.2);
+    opacity: 0;
+  }
+}
+
+@keyframes fxEnergyRim {
+  0%,
+  100% {
+    box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.3),
+      inset 0 0 14px var(--fx-rim-color, #38bdf8);
+  }
+  50% {
+    box-shadow: inset 0 0 0 2.5px rgba(255, 255, 255, 0.8),
+      inset 0 0 24px var(--fx-rim-color, #38bdf8);
+  }
+}
+
+.fx-foil-sweep-slow {
+  animation: fxFoilSweep 6.2s ease-in-out infinite;
+}
+.fx-foil-sweep-med {
+  animation: fxFoilSweep 4.6s ease-in-out infinite;
+}
+.fx-foil-sweep-gold {
+  animation: fxFoilSweep 4.2s ease-in-out infinite;
+}
+.fx-arena-sweep {
+  animation: fxFoilSweep 3.8s ease-in-out infinite;
+}
+.fx-twinkle {
+  animation: fxTwinkle 2.8s ease-in-out infinite;
+}
+.fx-beam-left {
+  transform-origin: 50% 0%;
+  animation: fxBeamSwingLeft 5.8s ease-in-out infinite;
+}
+.fx-beam-right {
+  transform-origin: 50% 0%;
+  animation: fxBeamSwingRight 6.2s ease-in-out infinite;
+}
+.fx-arena-pulse {
+  animation: fxArenaPulse 3.4s ease-in-out infinite;
+}
+.fx-mote-rise {
+  animation: fxMoteRise 4.4s linear infinite;
+}
+.fx-energy-rim {
+  animation: fxEnergyRim 2.2s ease-in-out infinite;
+}
+
+.fx-gold-border-ring,
+.fx-prism-border-ring {
+  position: absolute;
+  inset: 0;
+  padding: 2px;
+  pointer-events: none;
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  animation: fxBorderSpin 3.6s linear infinite;
+}
+
+.fx-gold-border-ring {
+  background: conic-gradient(
+    from var(--fx-angle),
+    rgba(245, 196, 81, 0.22) 0deg,
+    #fff7d6 45deg,
+    #d4a843 90deg,
+    rgba(245, 196, 81, 0.16) 180deg,
+    #fde68a 260deg,
+    rgba(245, 196, 81, 0.22) 360deg
+  );
+}
+
+.fx-prism-border-ring {
+  padding: 2.5px;
+  background: conic-gradient(
+    from var(--fx-angle),
+    #ff3b30,
+    #ffcc00,
+    #34c759,
+    #00c7be,
+    #007aff,
+    #af52de,
+    #ff2d55,
+    #ff3b30
+  );
+}
+
+/* =========================================================================
+   PACK OPENING ENGINE — FOIL TEAR, 2S SUSPENSE, GOAL LIGHT & EXPLOSION
+   ========================================================================= */
+@keyframes foilPackFloat {
+  0%,
+  100% {
+    transform: translateY(0) rotateZ(-0.6deg);
+  }
+  50% {
+    transform: translateY(-7px) rotateZ(0.6deg);
+  }
+}
+
+@keyframes foilStripFlyOff {
+  0% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(130px, -110px, 0) rotate(28deg) scale(0.85);
+    opacity: 0;
+  }
+}
+
+@keyframes tearChevronSlide {
+  0% {
+    transform: translateX(-18px);
+    opacity: 0;
+  }
+  25% {
+    opacity: 0.95;
+  }
+  80% {
+    opacity: 0.95;
+  }
+  100% {
+    transform: translateX(18px);
+    opacity: 0;
+  }
+}
+
+@keyframes suspenseShake {
+  0% {
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(1);
+  }
+  15% {
+    transform: translate3d(-2px, 1px, 0) rotate(-0.8deg) scale(1.01);
+  }
+  30% {
+    transform: translate3d(2px, -2px, 0) rotate(0.9deg) scale(1.02);
+  }
+  45% {
+    transform: translate3d(-3px, -1px, 0) rotate(-1.2deg) scale(1.03);
+  }
+  60% {
+    transform: translate3d(3px, 2px, 0) rotate(1.1deg) scale(1.04);
+  }
+  75% {
+    transform: translate3d(-4px, 1px, 0) rotate(-1.5deg) scale(1.05);
+  }
+  90% {
+    transform: translate3d(4px, -2px, 0) rotate(1.4deg) scale(1.07);
+  }
+  100% {
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(1.08);
+  }
+}
+
+@keyframes suspenseRingSpin {
+  0% {
+    transform: rotate(0deg) scale(0.92);
+    opacity: 0.55;
+  }
+  50% {
+    transform: rotate(180deg) scale(1.12);
+    opacity: 1;
+  }
+  100% {
+    transform: rotate(360deg) scale(0.92);
+    opacity: 0.55;
+  }
+}
+
+@keyframes goalLightFlash {
+  0%,
+  100% {
+    opacity: 0.16;
+    transform: scale(0.96);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.08);
+  }
+}
+
+@keyframes packShockwave {
+  0% {
+    transform: translate(-50%, -50%) scale(0.2);
+    opacity: 0.95;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(2.8);
+    opacity: 0;
+  }
+}
+
+@keyframes particleFly {
+  0% {
+    transform: translate3d(-50%, -50%, 0) scale(1.15);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(
+        calc(-50% + var(--px, 0px)),
+        calc(-50% + var(--py, -100px)),
+        0
+      )
+      rotate(var(--pr, 120deg)) scale(0.25);
+    opacity: 0;
+  }
+}
+
+@keyframes arenaImpactShake {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  12% {
+    transform: translate3d(-7px, 4px, 0);
+  }
+  26% {
+    transform: translate3d(6px, -5px, 0);
+  }
+  40% {
+    transform: translate3d(-5px, -3px, 0);
+  }
+  56% {
+    transform: translate3d(4px, 4px, 0);
+  }
+  72% {
+    transform: translate3d(-3px, 2px, 0);
+  }
+  86% {
+    transform: translate3d(2px, -1px, 0);
+  }
+}
+
+@keyframes climaxCardFlip {
+  0% {
+    opacity: 0;
+    transform: scale(0.58) rotateY(180deg) translateY(24px);
+  }
+  55% {
+    opacity: 1;
+    transform: scale(1.06) rotateY(-10deg) translateY(-4px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotateY(0deg) translateY(0);
+  }
+}
+
+.fx-pack-float {
+  animation: foilPackFloat 3.6s ease-in-out infinite;
+}
+.fx-strip-fly {
+  animation: foilStripFlyOff 0.58s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.fx-tear-chevron {
+  animation: tearChevronSlide 1.5s ease-in-out infinite;
+}
+.fx-suspense-shake {
+  animation: suspenseShake 0.24s linear infinite;
+}
+.fx-suspense-ring {
+  animation: suspenseRingSpin 1.15s linear infinite;
+}
+.fx-goal-light {
+  animation: goalLightFlash 0.32s ease-in-out infinite;
+}
+.fx-pack-shockwave {
+  animation: packShockwave 0.78s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+.fx-particle {
+  animation: particleFly 0.95s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+.fx-arena-shake {
+  animation: arenaImpactShake 0.52s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.fx-climax-reveal {
+  animation: climaxCardFlip 0.68s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}

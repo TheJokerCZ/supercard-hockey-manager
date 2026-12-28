@@ -39,11 +39,15 @@ export interface Match2DRinkCanvasProps {
   /** In PLAYBACK mode: who scored a goal on this play (if any)? */
   goalScoredBy?: 'HOME' | 'AWAY' | null;
   userGoalHornId?: string;
+  /** Mute audio effects (used when running 2D + 3D side-by-side). */
+  muted?: boolean;
+  /** Optional override for container height Tailwind classes. */
+  heightClassName?: string;
   onOutcomeTriggered?: () => void;
   onPlaybackComplete?: () => void;
 }
 
-interface JerseyPalette {
+export interface JerseyPalette {
   body: string;
   trim: string;
   helmet: string;
@@ -78,7 +82,7 @@ function colorDistance(h1: string, h2: string): number {
  * Zajistí perfektní kontrast dresů na ledě: domácí hrají v klubové primární barvě,
  * hosté v kontrastní sadě (světlý venkovní dres s klubovými rameny, pokud by barvy splývaly).
  */
-function resolveMatchJerseys(
+export function resolveMatchJerseys(
   homePrimary: string,
   homeSecondary: string,
   awayPrimary: string,
@@ -128,7 +132,7 @@ const easeOutCubic = (t: number) => 1 - Math.pow(1 - Math.max(0, Math.min(1, t))
  *   0 = C (center), 1 = LW (left wing), 2 = RW (right wing), 3 = LD (left D), 4 = RD (right D), 5 = EXTRA (6v5)
  * That way clicking cards in PREVIEW NEVER teleports any player on the ice!
  */
-function buildFormationSkaters(
+export function buildFormationSkaters(
   line: MatchLineUnit,
   onIceOverride: MatchRosterSlot[] | undefined,
   desiredCount: number
@@ -176,7 +180,7 @@ function buildFormationSkaters(
   return ordered.slice(0, Math.max(1, desiredCount));
 }
 
-function findSkaterIndex(
+export function findSkaterIndex(
   list: MatchRosterSlot[],
   slot: MatchRosterSlot | undefined,
   fallback = 0
@@ -214,6 +218,8 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
   userWonDuel = true,
   goalScoredBy = null,
   userGoalHornId = 'auto',
+  muted = false,
+  heightClassName,
   onOutcomeTriggered,
   onPlaybackComplete,
 }) => {
@@ -224,6 +230,8 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
     tone: 'GOAL_USER' | 'GOAL_AI' | 'DEF_WIN' | 'SAVE' | 'POST';
   } | null>(null);
 
+  const mutedRef = useRef(muted);
+  mutedRef.current = muted;
   const outcomeTriggerRef = useRef(onOutcomeTriggered);
   outcomeTriggerRef.current = onOutcomeTriggered;
   const completeCallbackRef = useRef(onPlaybackComplete);
@@ -786,7 +794,7 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
             postRingActive = true;
             if (!impactSoundPlayed && mode === 'PLAYBACK') {
               impactSoundPlayed = true;
-              audio.playPostPing();
+              if (!mutedRef.current) audio.playPostPing();
             }
             pX = lerp(postX, cx + postDir * rw * 0.34, p2);
             pY = lerp(postY, Y(0.28), p2);
@@ -801,7 +809,7 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
             const p2 = (sp - 0.5) / 0.5;
             if (!impactSoundPlayed && mode === 'PLAYBACK') {
               impactSoundPlayed = true;
-              audio.playBoardHit(false);
+              if (!mutedRef.current) audio.playBoardHit(false);
             }
             drawImpactRing(blk.x, blk.y, '#38bdf8', 7 + p2 * 20);
             pX = lerp(blk.x, SX(0.18), p2);
@@ -824,7 +832,7 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
             saveRingActive = true;
             if (!impactSoundPlayed && mode === 'PLAYBACK') {
               impactSoundPlayed = true;
-              audio.playGoalieSave();
+              if (!mutedRef.current) audio.playGoalieSave();
             }
             pX = gX;
             pY = opts?.pokeOnSave ? gY + 8 : gY + 2;
@@ -1105,7 +1113,7 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
             const bt = Math.min(1, (t - 0.56) / 0.3);
             if (!impactSoundPlayed && mode === 'PLAYBACK') {
               impactSoundPlayed = true;
-              audio.playBoardHit(false);
+              if (!mutedRef.current) audio.playBoardHit(false);
             }
             if (bt < 0.55) drawImpactRing(blk.x, blk.y, '#38bdf8', 7 + bt * 22);
             pX = lerp(blk.x, SX(0.22), bt);
@@ -1119,7 +1127,7 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
           defPos[blockerIdx].kneel = false;
           if (!impactSoundPlayed && mode === 'PLAYBACK') {
             impactSoundPlayed = true;
-            audio.playBoardHit(true);
+            if (!mutedRef.current) audio.playBoardHit(true);
           }
           if (ht < 0.65) drawImpactRing(target.x, target.y, '#f59e0b', 8 + ht * 20);
           pX = lerp(target.x, SX(0.2), ht);
@@ -1165,7 +1173,7 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
           const pt = Math.min(1, (t - 0.48) / 0.34);
           if (!impactSoundPlayed && mode === 'PLAYBACK') {
             impactSoundPlayed = true;
-            audio.playBoardHit(resolvedOutcome === 'BOARD_HIT');
+            if (!mutedRef.current) audio.playBoardHit(resolvedOutcome === 'BOARD_HIT');
             if (resolvedOutcome === 'BOARD_HIT') {
               wrapRef.current?.animate(
                 [
@@ -1222,7 +1230,7 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
           const pt = Math.min(1, (t - 0.5) / 0.34);
           if (!impactSoundPlayed && mode === 'PLAYBACK') {
             impactSoundPlayed = true;
-            audio.playBoardHit(resolvedOutcome === 'BOARD_HIT');
+            if (!mutedRef.current) audio.playBoardHit(resolvedOutcome === 'BOARD_HIT');
           }
           if (pt < 0.5) {
             drawImpactRing(
@@ -1297,9 +1305,11 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
       // Stick slap audio on release
       if (mode === 'PLAYBACK' && t > 0.44 && !slapPlayed) {
         slapPlayed = true;
-        audio.playStickSlap(
-          playKind === 'ONE_TIMER' || playKind === 'POINT_DEFLECTION' ? 'slap' : 'wrist'
-        );
+        if (!mutedRef.current) {
+          audio.playStickSlap(
+            playKind === 'ONE_TIMER' || playKind === 'POINT_DEFLECTION' ? 'slap' : 'wrist'
+          );
+        }
       }
 
       // Outcome Trigger Banner & Audio (100% synced with resolvedOutcome!)
@@ -1310,13 +1320,15 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
           secIdx >= 0 && userAttacksTop ? attOrdered[secIdx] ?? activeUserSlot : activeUserSlot;
 
         if (resolvedOutcome === 'GOAL_HOME') {
-          audio.playGoalHorn(userGoalHornId, { withCrowd: true });
+          if (!mutedRef.current) audio.playGoalHorn(userGoalHornId, { withCrowd: true });
           setResultOverlay({
             text: `GÓÓÓL! #${scorerActor.template.number} ${scorerActor.template.lastName}!`,
             tone: 'GOAL_USER',
           });
         } else if (resolvedOutcome === 'GOAL_AWAY') {
-          audio.playGoalHorn(aiTeam.clubId ?? aiTeam.shortCode, { withCrowd: true, isAway: true });
+          if (!mutedRef.current) {
+            audio.playGoalHorn(aiTeam.clubId ?? aiTeam.shortCode, { withCrowd: true, isAway: true });
+          }
           setResultOverlay({
             text: `GÓL SOUPEŘE (${aiTeam.shortCode})!`,
             tone: 'GOAL_AI',
@@ -1324,7 +1336,7 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
         } else if (resolvedOutcome === 'POST_HIT') {
           if (!impactSoundPlayed) {
             impactSoundPlayed = true;
-            audio.playPostPing();
+            if (!mutedRef.current) audio.playPostPing();
           }
           setResultOverlay({
             text: `TYČKA! Zazvonila branková konstrukce!`,
@@ -1343,13 +1355,13 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
             tone: 'DEF_WIN',
           });
         } else if (resolvedOutcome === 'POKE_CHECK') {
-          audio.playConfirm();
+          if (!mutedRef.current) audio.playConfirm();
           setResultOverlay({
             text: `VYPÍCHNUTO! #${activeUserSlot.template.number} ${activeUserSlot.template.lastName}!`,
             tone: 'DEF_WIN',
           });
         } else if (resolvedOutcome === 'PENALTY_FOUL') {
-          audio.playWhistle('stoppage');
+          if (!mutedRef.current) audio.playWhistle('stoppage');
           setResultOverlay({
             text: `FAUL! 2 min oslabení (${activeUserSlot.template.lastName})`,
             tone: 'POST',
@@ -1357,7 +1369,7 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
         } else {
           if (!impactSoundPlayed) {
             impactSoundPlayed = true;
-            audio.playGoalieSave();
+            if (!mutedRef.current) audio.playGoalieSave();
           }
           setResultOverlay({
             text:
@@ -1551,7 +1563,7 @@ export const Match2DRinkCanvas: React.FC<Match2DRinkCanvasProps> = ({
     <div
       ref={wrapRef}
       className={`relative w-full ${
-        compact ? 'h-[176px] sm:h-[196px]' : 'h-[236px]'
+        heightClassName ?? (compact ? 'h-[176px] sm:h-[196px]' : 'h-[236px]')
       } rounded-2xl overflow-hidden border border-[var(--border-strong)] bg-slate-950 shadow-inner select-none`}
     >
       <canvas ref={canvasRef} className="w-full h-full block" />

@@ -74,6 +74,7 @@ import { audio, useAudioPreferences } from '../../audio/audioEngine';
 
 interface ExhibitionMatchModalProps {
   profile: UserClubProfile;
+  isAdmin?: boolean;
   eventRound?: TestCupRound | null;
   onRecordResult: (payload: MatchCompletionPayload) => void;
   onClose: () => void;
@@ -129,6 +130,7 @@ function formatToi(sec: number): string {
 
 export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
   profile,
+  isAdmin = false,
   eventRound = null,
   onRecordResult,
   onClose,
@@ -2546,6 +2548,7 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
         previewRinkFallbackSlot1 && (
           <MatchKeyMomentModal
             stage={stage}
+            isAdmin={isAdmin}
             liveCtrl={liveCtrl}
             activeMoment={activeMoment}
             activeResolution={activeResolution}

@@ -41,6 +41,7 @@ import type { MatchCompletionPayload } from '../../store/useGameStore';
 interface HomeScreenProps {
   profile: UserClubProfile;
   power: TeamPowerSummary;
+  isAdmin?: boolean;
   onNavigate: (tab: AppTab) => void;
   onClaimTestCupStarterBonus: () => void;
   onRecordMatchResult: (payload: MatchCompletionPayload) => void;
@@ -135,6 +136,7 @@ const RadialGauge: React.FC<RadialGaugeProps> = ({
 export const HomeScreen: React.FC<HomeScreenProps> = ({
   profile,
   power,
+  isAdmin = false,
   onNavigate,
   onClaimTestCupStarterBonus,
   onRecordMatchResult,
@@ -788,6 +790,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       {(showExhibition || activeEventRound) && (
         <ExhibitionMatchModal
           profile={profile}
+          isAdmin={isAdmin}
           eventRound={activeEventRound}
           onRecordResult={onRecordMatchResult}
           onClose={() => {

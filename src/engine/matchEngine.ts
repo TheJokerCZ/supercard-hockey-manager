@@ -13,7 +13,7 @@ import { PLAYERS, getPlayerById, getPlayersByClub } from '../data/players';
 import { getEffectiveSkaterSubAttributes } from './attributeEngine';
 import { calculateLineChemistry, getEffectiveCardStats } from './cardMath';
 import type { BroadcastImportance, StrengthBadge } from './matchCommentary';
-import { runUnifiedAutoSimulation } from './matchMoments';
+import { runContinuous2DAutoSimulation } from './sim2d/hockeyAiFsm';
 
 export type MatchEventKind =
   | 'PRE_MATCH'
@@ -761,13 +761,13 @@ export function buildMatchTeamFromClub(
 }
 
 /**
- * Sjednocený automatický simulátor: používá naprosto stejný LiveMatchController
- * a klíčové momenty (1-karetní + 2-karetní komba) jako interaktivní 2D zápas.
+ * Sjednocený automatický simulátor: běží přes naprosto stejný kontinuální 2D engine
+ * (Continuous2DMatchEngine) a vícefázové kontextové situace jako živý 2D zápas.
  */
 export function simulateHockeyMatch(
   homeSetup: MatchTeamSetup,
   awaySetup: MatchTeamSetup,
   lengthMode: MatchLengthMode = 'STANDARD'
 ): MatchSimulationResult {
-  return runUnifiedAutoSimulation(homeSetup, awaySetup, lengthMode);
+  return runContinuous2DAutoSimulation(homeSetup, awaySetup, lengthMode);
 }

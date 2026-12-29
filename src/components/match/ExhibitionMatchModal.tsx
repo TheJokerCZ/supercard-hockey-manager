@@ -136,6 +136,8 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
   onClose,
 }) => {
   const isEventMode = Boolean(eventRound);
+  // Rychlá simulace je povolena pouze pro exhibici (výjimka pouze pro aktuální test sezónu TEST CUP 10).
+  const allowQuickSim = isEventMode ? Boolean(TEST_CUP_10_CONFIG.allowQuickSim) : true;
   const { prefs: audioPrefs } = useAudioPreferences();
   const [audioMenuOpen, setAudioMenuOpen] = useState(false);
   const [rulesOpen, setRulesOpen] = useState(false);
@@ -1299,7 +1301,7 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
                   >
                     {CLUBS.map((c) => (
                       <option key={c.id} value={c.id}>
-                        {c.code} · {c.fullName} ({c.division})
+                        {c.name} ({c.division})
                       </option>
                     ))}
                   </select>
@@ -1348,7 +1350,7 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
               </div>
             )}
 
-            <div className="grid grid-cols-2 gap-2 pt-1">
+            <div className={`grid gap-2 pt-1 ${allowQuickSim ? 'grid-cols-2' : 'grid-cols-1'}`}>
               <button
                 type="button"
                 onClick={startInteractiveMatch}
@@ -1356,13 +1358,15 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
               >
                 <Play className="w-3.5 h-3.5" /> Živý 2D zápas
               </button>
-              <button
-                type="button"
-                onClick={startInstantSimulation}
-                className="t-btn-ghost py-2.5 px-3 text-xs font-semibold inline-flex items-center justify-center gap-1.5"
-              >
-                <FastForward className="w-3.5 h-3.5" /> Rychlá simulace
-              </button>
+              {allowQuickSim && (
+                <button
+                  type="button"
+                  onClick={startInstantSimulation}
+                  className="t-btn-ghost py-2.5 px-3 text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+                >
+                  <FastForward className="w-3.5 h-3.5" /> Rychlá simulace
+                </button>
+              )}
             </div>
           </div>
         ) : (
@@ -1566,13 +1570,15 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
                         )}
                       </button>
 
-                      <button
-                        type="button"
-                        onClick={handleSkipRemainingMatch}
-                        className="t-btn-ghost px-2 py-0.5 text-[9.5px] font-semibold inline-flex items-center gap-0.5"
-                      >
-                        <FastForward className="w-2.5 h-2.5" /> Konec
-                      </button>
+                      {allowQuickSim && (
+                        <button
+                          type="button"
+                          onClick={handleSkipRemainingMatch}
+                          className="t-btn-ghost px-2 py-0.5 text-[9.5px] font-semibold inline-flex items-center gap-0.5"
+                        >
+                          <FastForward className="w-2.5 h-2.5" /> Konec
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>

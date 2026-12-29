@@ -31,8 +31,7 @@ const ProfileSummaryCard: React.FC<{
       <span>{title}</span>
     </div>
     <p className="font-heading text-sm font-bold t-text truncate">
-      {profile.clubName}{' '}
-      <span className="font-mono-num t-text-muted text-xs">[{profile.shortCode}]</span>
+      {profile.clubName}
     </p>
     <div className="grid grid-cols-3 gap-1.5 text-[10.5px] font-mono-num pt-0.5">
       <div>

@@ -94,7 +94,7 @@ export const MatchCenterModal: React.FC<MatchCenterModalProps> = ({
   const nextRound = useMemo(() => getNextTestCupRound(cup), [cup]);
   const eventHistory = profile.eventHistory ?? [];
   const exhibitionHistory = profile.exhibitionHistory ?? [];
-  const homeCode = (profile.shortCode || 'PIL').toUpperCase().slice(0, 3);
+  const homeName = profile.clubName || profile.shortCode || 'PIL';
 
   const loadLeaderboard = useCallback(async () => {
     setLbLoading(true);
@@ -112,7 +112,7 @@ export const MatchCenterModal: React.FC<MatchCenterModalProps> = ({
           {
             uid: 'local-me',
             clubName: profile.clubName,
-            shortCode: homeCode,
+            shortCode: (profile.shortCode || 'PIL').toUpperCase().slice(0, 3),
             crest: profile.crest,
             primaryColor: profile.primaryColor,
             secondaryColor: profile.secondaryColor,
@@ -134,7 +134,7 @@ export const MatchCenterModal: React.FC<MatchCenterModalProps> = ({
       }
     }
     setLbLoading(false);
-  }, [cup, homeCode, profile.clubName, profile.crest, profile.primaryColor, profile.secondaryColor, teamOvr]);
+  }, [cup, profile.shortCode, profile.clubName, profile.crest, profile.primaryColor, profile.secondaryColor, teamOvr]);
 
   useEffect(() => {
     if (tab === 'LEADERBOARD') {
@@ -144,7 +144,7 @@ export const MatchCenterModal: React.FC<MatchCenterModalProps> = ({
 
   const renderMatchCard = (entry: MatchHistoryEntry) => {
     const opp = getClubById(entry.opponentClubId);
-    const awayCode = (entry.opponentCode || opp?.code || 'OPP').toUpperCase().slice(0, 3);
+    const awayName = opp?.name || entry.opponentName || entry.opponentCode || 'OPP';
     const star = getStarShortLine(entry);
     const isEv = entry.category === 'EVENT' || entry.eventId === 'test-cup-10';
 
@@ -195,8 +195,8 @@ export const MatchCenterModal: React.FC<MatchCenterModalProps> = ({
                 secondaryColor={profile.secondaryColor}
                 size={24}
               />
-              <span className="font-heading text-[13.5px] font-bold t-text">{homeCode}</span>
-              <span className="font-mono-num text-[10px] t-text-muted">SOG {entry.homeShots}</span>
+              <span className="font-heading text-[13px] font-bold t-text truncate max-w-[160px]">{homeName}</span>
+              <span className="font-mono-num text-[10px] t-text-muted shrink-0">SOG {entry.homeShots}</span>
             </div>
             <span
               className={`font-mono-num text-[19px] font-extrabold leading-none ${
@@ -214,8 +214,8 @@ export const MatchCenterModal: React.FC<MatchCenterModalProps> = ({
                 secondaryColor={opp?.secondaryColor ?? '#0f172a'}
                 size={24}
               />
-              <span className="font-heading text-[13.5px] font-bold t-text-sec">{awayCode}</span>
-              <span className="font-mono-num text-[10px] t-text-muted">SOG {entry.awayShots}</span>
+              <span className="font-heading text-[13px] font-bold t-text-sec truncate max-w-[160px]">{awayName}</span>
+              <span className="font-mono-num text-[10px] t-text-muted shrink-0">SOG {entry.awayShots}</span>
             </div>
             <span
               className={`font-mono-num text-[19px] font-extrabold leading-none ${
@@ -419,10 +419,10 @@ export const MatchCenterModal: React.FC<MatchCenterModalProps> = ({
                                 secondaryColor={profile.secondaryColor}
                                 size={26}
                               />
-                              <span className="font-mono-num text-[11px] font-bold t-text">
-                                {homeCode}
+                              <span className="font-heading text-[11px] font-bold t-text truncate max-w-[82px]">
+                                {homeName}
                               </span>
-                              <span className="text-[9.5px] t-text-muted">vs</span>
+                              <span className="text-[9.5px] t-text-muted shrink-0">vs</span>
                               <ClubCrest
                                 crest={opp?.crest ?? 'blades'}
                                 primaryColor={opp?.primaryColor ?? '#3b82f6'}
@@ -430,8 +430,8 @@ export const MatchCenterModal: React.FC<MatchCenterModalProps> = ({
                                 size={26}
                               />
                               <div className="min-w-0">
-                                <p className="font-mono-num text-[11.5px] font-bold t-text leading-tight">
-                                  {opp?.code ?? 'OPP'}
+                                <p className="font-heading text-[11.5px] font-bold t-text leading-tight truncate">
+                                  {opp?.name ?? 'OPP'}
                                 </p>
                                 <p className="text-[9.5px] t-text-muted truncate leading-tight">
                                   {round.label}
@@ -457,7 +457,7 @@ export const MatchCenterModal: React.FC<MatchCenterModalProps> = ({
                             {isRegistered ? (
                               <>
                                 <Swords className="w-3.5 h-3.5" />
-                                Odehrát {round.roundNumber}. kolo · vs. {opp?.code ?? 'OPP'} (OVR {round.targetOvr})
+                                Odehrát {round.roundNumber}. kolo · vs. {opp?.name ?? 'OPP'} (OVR {round.targetOvr})
                               </>
                             ) : (
                               <>
@@ -581,14 +581,11 @@ export const MatchCenterModal: React.FC<MatchCenterModalProps> = ({
                                   size={20}
                                 />
                                 <div className="min-w-0">
-                                  <p className="font-mono-num font-extrabold text-[11px] t-text leading-none">
-                                    {row.shortCode}
-                                    {isMe && (
-                                      <span className="ml-1 text-[8.5px] text-[#0a9cff]">TY</span>
-                                    )}
-                                  </p>
-                                  <p className="text-[9px] t-text-muted truncate max-w-[96px] mt-0.5">
+                                  <p className="font-heading font-bold text-[11.5px] t-text leading-tight truncate max-w-[116px]">
                                     {row.clubName}
+                                    {isMe && (
+                                      <span className="ml-1 font-mono-num text-[8.5px] text-[#0a9cff]">TY</span>
+                                    )}
                                   </p>
                                 </div>
                               </div>

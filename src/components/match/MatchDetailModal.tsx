@@ -98,8 +98,8 @@ export const MatchDetailModal: React.FC<MatchDetailModalProps> = ({
   const [playerSide, setPlayerSide] = useState<'HOME' | 'AWAY'>('HOME');
 
   const opponentClub = useMemo(() => getClubById(entry.opponentClubId), [entry.opponentClubId]);
-  const homeCode = (profile.shortCode || 'PIL').toUpperCase().slice(0, 3);
-  const awayCode = (entry.opponentCode || opponentClub?.code || 'OPP').toUpperCase().slice(0, 3);
+  const homeName = profile.clubName || profile.shortCode || 'PIL';
+  const awayName = opponentClub?.name || entry.opponentName || entry.opponentCode || 'OPP';
   const outcome = getOutcomeBadge(entry);
   const isEvent = entry.category === 'EVENT' || entry.eventId === 'test-cup-10';
 
@@ -279,8 +279,8 @@ export const MatchDetailModal: React.FC<MatchDetailModalProps> = ({
                 size={40}
               />
               <div className="min-w-0">
-                <p className="font-heading text-[18px] font-extrabold t-text leading-none tracking-wide">
-                  {homeCode}
+                <p className="font-heading text-[14px] font-extrabold t-text leading-tight truncate">
+                  {homeName}
                 </p>
                 <p className="font-mono-num text-[10.5px] t-text-muted mt-1">
                   SOG: {entry.homeShots}
@@ -309,8 +309,8 @@ export const MatchDetailModal: React.FC<MatchDetailModalProps> = ({
             {/* Away */}
             <div className="flex items-center justify-end gap-2.5 min-w-0 text-right">
               <div className="min-w-0">
-                <p className="font-heading text-[18px] font-extrabold t-text leading-none tracking-wide">
-                  {awayCode}
+                <p className="font-heading text-[14px] font-extrabold t-text leading-tight truncate">
+                  {awayName}
                 </p>
                 <p className="font-mono-num text-[10.5px] t-text-muted mt-1">
                   SOG: {entry.awayShots}
@@ -344,7 +344,7 @@ export const MatchDetailModal: React.FC<MatchDetailModalProps> = ({
               </thead>
               <tbody className="divide-y divide-white/5">
                 <tr>
-                  <td className="pl-2.5 py-1 font-bold t-text">{homeCode}</td>
+                  <td className="pl-2.5 py-1 font-sans font-bold t-text truncate max-w-[120px]">{homeName}</td>
                   <td className="text-center px-1.5 t-text-sec">{entry.periodGoalsHome[0]}</td>
                   <td className="text-center px-1.5 t-text-sec">{entry.periodGoalsHome[1]}</td>
                   <td className="text-center px-1.5 t-text-sec">{entry.periodGoalsHome[2]}</td>
@@ -354,7 +354,7 @@ export const MatchDetailModal: React.FC<MatchDetailModalProps> = ({
                   <td className="text-right pr-2.5 font-extrabold t-text">{entry.homeGoals}</td>
                 </tr>
                 <tr>
-                  <td className="pl-2.5 py-1 font-bold t-text-sec">{awayCode}</td>
+                  <td className="pl-2.5 py-1 font-sans font-bold t-text-sec truncate max-w-[120px]">{awayName}</td>
                   <td className="text-center px-1.5 t-text-muted">{entry.periodGoalsAway[0]}</td>
                   <td className="text-center px-1.5 t-text-muted">{entry.periodGoalsAway[1]}</td>
                   <td className="text-center px-1.5 t-text-muted">{entry.periodGoalsAway[2]}</td>
@@ -463,8 +463,8 @@ export const MatchDetailModal: React.FC<MatchDetailModalProps> = ({
                           <span className="font-mono-num font-extrabold px-1.5 py-0.5 rounded bg-black/35 text-white">
                             {ev.cumTimeStr ?? ev.timeStr}
                           </span>
-                          <span className="font-mono-num font-bold t-text">
-                            {ev.teamSide === 'HOME' ? homeCode : awayCode}
+                          <span className="font-bold t-text">
+                            {ev.teamSide === 'HOME' ? homeName : awayName}
                           </span>
                           {ev.strengthBadge && (
                             <span className="rounded bg-slate-800 text-amber-300 px-1.5 py-[1px] font-mono-num text-[8.5px] font-bold">
@@ -478,7 +478,7 @@ export const MatchDetailModal: React.FC<MatchDetailModalProps> = ({
                           )}
                         </div>
                         <span className="font-mono-num font-bold t-text-sec shrink-0">
-                          {homeCode} {ev.homeScore}:{ev.awayScore} {awayCode}
+                          {homeName} {ev.homeScore}:{ev.awayScore} {awayName}
                         </span>
                       </div>
                       <p className="font-heading text-xs font-bold t-text mt-1 leading-snug">
@@ -564,20 +564,20 @@ export const MatchDetailModal: React.FC<MatchDetailModalProps> = ({
                         <button
                           type="button"
                           onClick={() => setPlayerSide('HOME')}
-                          className={`py-1 text-[10.5px] font-bold rounded-[6px] ${
+                          className={`py-1 px-2 text-[10.5px] font-bold rounded-[6px] truncate ${
                             playerSide === 'HOME' ? 't-btn-primary' : 't-text-muted'
                           }`}
                         >
-                          {homeCode}
+                          {homeName}
                         </button>
                         <button
                           type="button"
                           onClick={() => setPlayerSide('AWAY')}
-                          className={`py-1 text-[10.5px] font-bold rounded-[6px] ${
+                          className={`py-1 px-2 text-[10.5px] font-bold rounded-[6px] truncate ${
                             playerSide === 'AWAY' ? 't-btn-primary' : 't-text-muted'
                           }`}
                         >
-                          {awayCode}
+                          {awayName}
                         </button>
                       </div>
 
@@ -669,7 +669,7 @@ export const MatchDetailModal: React.FC<MatchDetailModalProps> = ({
               {entry.threeStars && entry.threeStars.length > 0 ? (
                 entry.threeStars.map((star, idx) => {
                   const tpl = getPlayerById(star.playerId);
-                  const teamCode = star.teamSide === 'HOME' ? homeCode : awayCode;
+                  const teamName = star.teamSide === 'HOME' ? homeName : awayName;
                   const initials = star.fullName
                     .split(' ')
                     .map((w) => w[0])
@@ -698,8 +698,8 @@ export const MatchDetailModal: React.FC<MatchDetailModalProps> = ({
                           <p className="font-heading text-[13px] font-bold t-text truncate">
                             {star.fullName}
                           </p>
-                          <p className="text-[10.5px] t-text-muted font-mono-num mt-0.5">
-                            {teamCode} · {star.slot}
+                          <p className="text-[10.5px] t-text-muted mt-0.5 truncate">
+                            {teamName} · {star.slot}
                           </p>
                         </div>
                       </div>

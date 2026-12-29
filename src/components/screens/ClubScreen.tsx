@@ -23,7 +23,7 @@ import {
   UserClubProfile,
   createEmptyCareerStats,
 } from '../../types/game';
-import { CLUBS } from '../../data/clubs';
+import { CLUBS, getClubById } from '../../data/clubs';
 import { getPlayerById, getPlayersByClub } from '../../data/players';
 import { CARD_SERIES_LIST } from '../../data/cardSeries';
 import { useDesignTheme } from '../../themes/ThemeContext';
@@ -440,7 +440,10 @@ export const ClubScreen: React.FC<ClubScreenProps> = ({
                 TEST CUP 10 ({profile.eventHistory!.length}/10)
               </p>
               <div className="space-y-1.5">
-                {profile.eventHistory!.map((m) => (
+                {profile.eventHistory!.map((m) => {
+                  const opp = getClubById(m.opponentClubId);
+                  const oppName = opp?.name || m.opponentName || m.opponentCode;
+                  return (
                   <button
                     key={m.id}
                     type="button"
@@ -451,7 +454,7 @@ export const ClubScreen: React.FC<ClubScreenProps> = ({
                   >
                     <div className="min-w-0">
                       <p className="font-heading text-xs font-bold t-text truncate">
-                        K{m.roundNumber ?? '—'} · {profile.shortCode} vs. {m.opponentCode}
+                        K{m.roundNumber ?? '—'} · {profile.clubName} vs. {oppName}
                       </p>
                       <p className="font-mono-num text-[9.5px] t-text-muted">
                         SOG {m.homeShots}:{m.awayShots} · ({m.periodGoalsHome[0]}:{m.periodGoalsAway[0]}, {m.periodGoalsHome[1]}:{m.periodGoalsAway[1]}, {m.periodGoalsHome[2]}:{m.periodGoalsAway[2]})
@@ -471,7 +474,8 @@ export const ClubScreen: React.FC<ClubScreenProps> = ({
                       </span>
                     </div>
                   </button>
-                ))}
+                  );
+                })}
               </div>
             </div>
           )}
@@ -483,7 +487,10 @@ export const ClubScreen: React.FC<ClubScreenProps> = ({
                 Exhibiční zápasy ({profile.exhibitionHistory!.length}/20)
               </p>
               <div className="space-y-1.5">
-                {profile.exhibitionHistory!.map((m) => (
+                {profile.exhibitionHistory!.map((m) => {
+                  const opp = getClubById(m.opponentClubId);
+                  const oppName = opp?.name || m.opponentName || m.opponentCode;
+                  return (
                   <button
                     key={m.id}
                     type="button"
@@ -494,7 +501,7 @@ export const ClubScreen: React.FC<ClubScreenProps> = ({
                   >
                     <div className="min-w-0">
                       <p className="font-heading text-xs font-bold t-text truncate">
-                        {profile.shortCode} vs. {m.opponentCode}
+                        {profile.clubName} vs. {oppName}
                       </p>
                       <p className="font-mono-num text-[9.5px] t-text-muted">
                         SOG {m.homeShots}:{m.awayShots} · ({m.periodGoalsHome[0]}:{m.periodGoalsAway[0]}, {m.periodGoalsHome[1]}:{m.periodGoalsAway[1]}, {m.periodGoalsHome[2]}:{m.periodGoalsAway[2]})
@@ -514,7 +521,8 @@ export const ClubScreen: React.FC<ClubScreenProps> = ({
                       </span>
                     </div>
                   </button>
-                ))}
+                  );
+                })}
               </div>
             </div>
           )}
@@ -986,7 +994,7 @@ export const ClubScreen: React.FC<ClubScreenProps> = ({
             <table className="w-full text-[12px] border-collapse font-mono-num">
               <thead>
                 <tr className="border-b border-[var(--border-color)] text-[10.5px]">
-                  <th className="text-left pl-3.5 pr-2 py-2.5 font-bold t-text border-r border-[var(--border-color)] w-[132px]">
+                  <th className="text-left pl-3.5 pr-2 py-2.5 font-bold t-text border-r border-[var(--border-color)] w-[148px]">
                     {activeDivision}
                   </th>
                   <th className="text-center py-2.5 font-semibold t-text-muted">ZAL</th>
@@ -1027,7 +1035,7 @@ export const ClubScreen: React.FC<ClubScreenProps> = ({
                           className="w-6 h-6 shrink-0"
                         />
                         <span className="font-heading font-bold text-[12px] t-text truncate">
-                          {club.code}
+                          {club.name}
                         </span>
                       </div>
                     </td>

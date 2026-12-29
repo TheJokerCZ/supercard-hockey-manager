@@ -197,7 +197,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     () => (nextRound ? getClubById(nextRound.clubId) : undefined),
     [nextRound]
   );
-  const homeCode = (profile.shortCode || 'PIL').toUpperCase().slice(0, 3);
+  const homeName = profile.clubName || profile.shortCode || 'PIL';
 
   const starCard = topCards[0] ?? null;
   const tierMeta = RARITY_META[power.tier];
@@ -315,7 +315,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           <div className="flex gap-2.5 overflow-x-auto snap-x snap-mandatory no-scrollbar pb-0.5">
             {eventHistory.map((m) => {
               const opp = getClubById(m.opponentClubId);
-              const awayCode = (m.opponentCode || opp?.code || 'OPP').toUpperCase().slice(0, 3);
+              const awayName = opp?.name || m.opponentName || m.opponentCode || 'OPP';
               const st = getScoreboardStatus(m);
               const star = getStarMini(m);
 
@@ -351,8 +351,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                           size={22}
                         />
                         <div className="min-w-0">
-                          <p className="font-heading text-[12px] font-extrabold t-text leading-none">
-                            {homeCode}
+                          <p className="font-heading text-[11px] font-extrabold t-text leading-tight truncate">
+                            {homeName}
                           </p>
                           <p className="font-mono-num text-[8.5px] t-text-muted leading-none mt-0.5">
                             SOG {m.homeShots}
@@ -377,8 +377,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                           size={22}
                         />
                         <div className="min-w-0">
-                          <p className="font-heading text-[12px] font-extrabold t-text-sec leading-none">
-                            {awayCode}
+                          <p className="font-heading text-[11px] font-extrabold t-text-sec leading-tight truncate">
+                            {awayName}
                           </p>
                           <p className="font-mono-num text-[8.5px] t-text-muted leading-none mt-0.5">
                             SOG {m.awayShots}
@@ -439,8 +439,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               />
               <div className="min-w-0">
                 <p className="font-heading text-[15.5px] font-bold t-text truncate leading-tight">
-                  {homeCode}{' '}
-                  <span className="text-[11px] font-normal t-text-muted">· {profile.clubName}</span>
+                  {homeName}
                 </p>
                 <p className="text-[11px] t-text-muted font-mono-num leading-tight mt-0.5">
                   {tierMeta.label} · CHEM +{power.totalChemistryPoints}
@@ -463,10 +462,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 />
                 <div className="min-w-0">
                   <p className="font-heading text-[15.5px] font-bold t-text-sec truncate leading-tight">
-                    {nextOpponent.code}{' '}
-                    <span className="text-[11px] font-normal t-text-muted">
-                      · {nextOpponent.fullName}
-                    </span>
+                    {nextOpponent.name}
                   </p>
                   <p className="text-[11px] t-text-muted font-mono-num leading-tight mt-0.5">
                     {nextRound.label} · 60V / 50VPP / 40R / 20P
@@ -523,7 +519,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               </p>
               <p className="font-heading text-[15px] font-extrabold text-white leading-tight mt-0.5 truncate">
                 {isRegistered
-                  ? `Odehrát ${nextRound.roundNumber}. kolo · vs. ${nextOpponent.code}`
+                  ? `Odehrát ${nextRound.roundNumber}. kolo · vs. ${nextOpponent.name}`
                   : `Přihlásit se a hrát ${nextRound.roundNumber}. kolo`}
               </p>
               <p className="text-[11px] text-sky-50/90 leading-tight mt-0.5 truncate">

@@ -277,7 +277,7 @@ export const CardsScreen: React.FC<CardsScreenProps> = ({ profile }) => {
           <option value="ALL">Všechny kluby</option>
           {sortedClubs.map((c) => (
             <option key={c.id} value={c.id}>
-              {c.code} · {c.name}
+              {c.name}
             </option>
           ))}
         </select>

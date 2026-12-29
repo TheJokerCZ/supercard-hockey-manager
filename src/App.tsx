@@ -1,18 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
-  BookOpen,
-  Cloud,
-  CloudOff,
   Coins,
-  Download,
   Home,
   Layers,
   Library,
-  RefreshCw,
   Shield,
   ShoppingBag,
-  Sparkles,
 } from 'lucide-react';
 import { AppTab, RARITY_META } from './types/game';
 import { calculateTeamPowerAndTier } from './engine/cardMath';
@@ -24,7 +18,6 @@ import { syncTestCupLeaderboard } from './services/leaderboardService';
 import { ThemeProvider, useDesignTheme } from './themes/ThemeContext';
 import { ClubCrest } from './components/club/ClubCrest';
 import { DesignStudioModal } from './components/design/DesignStudioModal';
-import { GameRulesModal } from './components/rules/GameRulesModal';
 import { InstallAppModal } from './components/pwa/InstallAppModal';
 import { UpdateBanner } from './components/pwa/UpdateBanner';
 import { AccountModal } from './components/account/AccountModal';
@@ -50,7 +43,7 @@ const NAV_ITEMS: Array<{
 ];
 
 function AppInner() {
-  const { themeId, themeMeta, openStudio } = useDesignTheme();
+  const { themeId, themeMeta } = useDesignTheme();
   const {
     profile,
     storageWarning,
@@ -92,7 +85,6 @@ function AppInner() {
     },
   });
   const [tab, setTab] = useState<AppTab>('HOME');
-  const [rulesOpen, setRulesOpen] = useState(false);
   const [accountModalOpen, setAccountModalOpen] = useState(false);
   const [accountModalMode, setAccountModalMode] = useState<'SIGNIN' | 'REGISTER'>('SIGNIN');
   const mainRef = useRef<HTMLElement>(null);
@@ -225,28 +217,6 @@ function AppInner() {
   const tierMeta = RARITY_META[power.tier];
   const navMode = themeMeta.navPlacement;
 
-  const cloudBtnStyle =
-    account.syncStatus === 'ERROR'
-      ? 'text-rose-400'
-      : account.syncStatus === 'OFFLINE'
-      ? 'text-amber-300'
-      : account.syncStatus === 'SYNCING'
-      ? 'text-[#0a9cff]'
-      : account.isPermanentAccount
-      ? 'text-emerald-400'
-      : 'text-amber-300';
-
-  const cloudBtnTitle =
-    account.syncStatus === 'SYNCING'
-      ? 'Ukládám klub do cloudu…'
-      : account.syncStatus === 'ERROR'
-      ? 'Chyba cloudové synchronizace'
-      : account.syncStatus === 'OFFLINE'
-      ? 'Offline režim — klikni pro správu účtu'
-      : account.isPermanentAccount
-      ? 'Účet propojen a zálohován v cloudu'
-      : 'Nepřihlášen — klikni pro přihlášení nebo registraci';
-
   return (
     <div
       data-theme={themeId}
@@ -279,58 +249,6 @@ function AppInner() {
             </button>
 
             <div className="shrink-0 flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => openAccountModal(account.isPermanentAccount ? 'SIGNIN' : 'REGISTER')}
-                className={`w-8 h-8 rounded-full t-panel-inset flex items-center justify-center hover:opacity-90 transition ${cloudBtnStyle}`}
-                title={cloudBtnTitle}
-                aria-label={cloudBtnTitle}
-              >
-                {account.syncStatus === 'SYNCING' ? (
-                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                ) : account.syncStatus === 'OFFLINE' || account.syncStatus === 'ERROR' ? (
-                  <CloudOff className="w-3.5 h-3.5" />
-                ) : (
-                  <Cloud className="w-3.5 h-3.5" />
-                )}
-              </button>
-
-              {!pwaInstall.isStandalone && (
-                <button
-                  type="button"
-                  onClick={() => void pwaInstall.triggerInstall()}
-                  className="w-8 h-8 rounded-full t-panel-inset flex items-center justify-center text-[#0a9cff] hover:opacity-90 transition"
-                  title="Nainstalovat aplikaci do telefonu"
-                  aria-label="Nainstalovat aplikaci do telefonu"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={() => {
-                  setRulesOpen(true);
-                }}
-                className="w-8 h-8 rounded-full t-panel-inset flex items-center justify-center t-text-sec hover:t-text hover:opacity-90 transition"
-                title="Pravidla a herní systém"
-                aria-label="Pravidla a herní systém"
-              >
-                <BookOpen className="w-3.5 h-3.5" />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  openStudio();
-                }}
-                className="inline-flex items-center gap-1 rounded-full t-accent-pill px-2.5 py-1.5 text-[11px] font-semibold hover:opacity-90 transition"
-                title="Zobrazit 5 nových sérií karet"
-              >
-                <Sparkles className="w-3 h-3" />
-                <span>5 sérií</span>
-              </button>
-
               <button
                 onClick={() => {
                   setTab('SHOP');
@@ -566,7 +484,6 @@ function AppInner() {
         ) : null}
 
         <DesignStudioModal sampleTemplate={power.starTemplate} />
-        {rulesOpen && <GameRulesModal onClose={() => setRulesOpen(false)} />}
         {pwaInstall.modalOpen && (
           <InstallAppModal
             isIos={pwaInstall.isIos}

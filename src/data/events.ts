@@ -14,6 +14,12 @@ export const TEST_CUP_10_CONFIG = {
   subtitle: '10 soupeřů od nejlehčího po nejtěžší · Globální žebříček',
   starterBonusCoins: 250,
   lengthMode: 'STANDARD' as MatchLengthMode,
+  /**
+   * Výjimka pouze pro tuto testovací sezónu TEST CUP 10.
+   * PRAVIDLO PRO KAŽDÝ DALŠÍ NOVÝ EVENT: allowQuickSim musí být false —
+   * rychlá simulace zápasu je povolena pouze pro exhibici, v eventech se musí odehrát běžně.
+   */
+  allowQuickSim: true,
   rewards: {
     regWin: 60,
     otWin: 50,

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Coins, Volume2, VolumeX } from 'lucide-react';
+import { Coins, Lock, Volume2, VolumeX } from 'lucide-react';
 import { OwnedCardInstance, UserClubProfile } from '../../types/game';
 import { getPlayerById } from '../../data/players';
 import {
@@ -14,6 +14,8 @@ import { audio, useAudioPreferences } from '../../audio/audioEngine';
 interface ShopScreenProps {
   profile: UserClubProfile;
   isAdmin?: boolean;
+  isRegistered?: boolean;
+  onRequireAuth?: () => void;
   onOpenPack: (templateIds: string[], cost: number, packName?: string) => OwnedCardInstance[];
   onAddCoins: (amount: number) => void;
 }
@@ -21,6 +23,8 @@ interface ShopScreenProps {
 export const ShopScreen: React.FC<ShopScreenProps> = ({
   profile,
   isAdmin = false,
+  isRegistered = false,
+  onRequireAuth,
   onOpenPack,
   onAddCoins,
 }) => {
@@ -34,6 +38,10 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
   } | null>(null);
 
   const handleBuy = (pack: PackDef) => {
+    if (!isRegistered) {
+      onRequireAuth?.();
+      return;
+    }
     if (profile.coins < pack.cost) {
       audio.playError();
       return;
@@ -45,6 +53,7 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
       pack.cost,
       pack.name
     );
+    if (created.length === 0) return;
 
     // Preserve ascending weakest -> strongest order of drawn templates
     const remaining = [...created];
@@ -104,9 +113,35 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
         </div>
       </div>
 
+      {!isRegistered && (
+        <div className="t-panel p-3.5 border-[#0a9cff]/40 bg-[#0a9cff]/10 flex items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5 min-w-0">
+            <span className="w-9 h-9 rounded-xl bg-[#0a9cff]/20 border border-[#0a9cff]/40 text-[#7dd3fc] flex items-center justify-center shrink-0">
+              <Lock className="w-4 h-4" />
+            </span>
+            <div className="min-w-0">
+              <p className="font-heading text-[13px] font-bold t-text leading-tight">
+                Otevírání balíčků vyžaduje účet
+              </p>
+              <p className="text-[11px] t-text-muted mt-0.5 leading-snug">
+                Přihlas se nebo se zdarma registruj, aby se ti karty a mince ukládaly.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => onRequireAuth?.()}
+            className="shrink-0 nhl-cta-pill px-3 py-2 text-[11px]"
+          >
+            Přihlásit / Registrovat
+          </button>
+        </div>
+      )}
+
       <div className="space-y-3">
         {PACK_DEFS.map((pack) => {
           const canAfford = profile.coins >= pack.cost;
+          const clickable = !isRegistered || canAfford;
           return (
             <div key={pack.id} className="t-panel overflow-hidden group">
               <div className="h-[3px] w-full" style={{ backgroundColor: pack.accentHex }} />
@@ -115,13 +150,13 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
                   <button
                     type="button"
                     onClick={() => handleBuy(pack)}
-                    disabled={!canAfford}
+                    disabled={!clickable}
                     className={`shrink-0 transition-transform duration-200 ${
-                      canAfford ? 'group-hover:-translate-y-0.5 group-hover:scale-[1.03] cursor-pointer' : 'opacity-60 cursor-not-allowed'
+                      clickable ? 'group-hover:-translate-y-0.5 group-hover:scale-[1.03] cursor-pointer' : 'opacity-60 cursor-not-allowed'
                     }`}
-                    aria-label={`Koupit ${pack.name}`}
+                    aria-label={isRegistered ? `Koupit ${pack.name}` : `Přihlásit se pro otevření ${pack.name}`}
                   >
-                    <FoilPackArt pack={pack} size="card" interactiveSheen={canAfford} />
+                    <FoilPackArt pack={pack} size="card" interactiveSheen={isRegistered && canAfford} />
                   </button>
 
                   <div className="min-w-0 flex-1 space-y-2">
@@ -155,13 +190,26 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
 
                     <button
                       onClick={() => handleBuy(pack)}
-                      disabled={!canAfford}
+                      disabled={isRegistered && !canAfford}
                       className={`w-full py-2 px-3 flex items-center justify-center gap-1.5 text-xs font-semibold ${
-                        canAfford ? 't-btn-primary' : 't-chip opacity-50 cursor-not-allowed'
+                        !isRegistered
+                          ? 'nhl-outline-btn'
+                          : canAfford
+                          ? 't-btn-primary'
+                          : 't-chip opacity-50 cursor-not-allowed'
                       }`}
                     >
-                      <Coins className="w-3.5 h-3.5" />
-                      Koupit za {pack.cost} mincí
+                      {!isRegistered ? (
+                        <>
+                          <Lock className="w-3.5 h-3.5" />
+                          Přihlásit se pro otevření ({pack.cost} mincí)
+                        </>
+                      ) : (
+                        <>
+                          <Coins className="w-3.5 h-3.5" />
+                          Koupit za {pack.cost} mincí
+                        </>
+                      )}
                     </button>
                   </div>
                 </div>

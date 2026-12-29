@@ -1,15 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { UserClubProfile } from '../types/game';
+import { auth } from '../services/firebase';
 import {
   AuthUserSummary,
   deleteCloudProfile,
-  ensureGuestAuth,
   isAdminUser,
-  linkOrRegisterEmail,
-  linkOrSignInGoogle,
+  linkGoogleToCurrentUser,
+  linkPasswordToCurrentUser,
   loadCloudProfile,
   onAuthChange,
   refreshCurrentAuthUser,
+  registerEmailAccount,
+  registerWithGoogleAccount,
   saveCloudProfile,
   sendResetPasswordEmail,
   sendVerificationEmailToCurrentUser,
@@ -35,6 +37,7 @@ export interface CloudConflict {
 
 export interface CloudAccountState {
   authReady: boolean;
+  isHydratingCloud: boolean;
   user: AuthUserSummary | null;
   isAnonymous: boolean;
   isPermanentAccount: boolean;
@@ -49,10 +52,34 @@ export interface CloudAccountState {
   sanityAlert: SanityRegressionAlert | null;
   syncNow: () => Promise<boolean>;
   allowIntentionalOverwrite: () => void;
-  connectGoogle: () => Promise<{ ok: boolean; status: 'OK' | 'CREDENTIAL_IN_USE' | 'CANCELLED' | 'ERROR'; error?: string }>;
-  signInExistingGoogle: () => Promise<{ ok: boolean; error?: string }>;
-  connectEmail: (email: string, password: string) => Promise<{ ok: boolean; status: 'OK' | 'EMAIL_IN_USE' | 'ERROR'; verificationEmailSent?: boolean; error?: string }>;
-  signInEmail: (email: string, password: string) => Promise<{ ok: boolean; error?: string }>;
+  registerGoogle: () => Promise<{
+    ok: boolean;
+    status: 'OK' | 'NEEDS_PASSWORD_LINK' | 'CANCELLED' | 'ERROR';
+    alreadyExisted?: boolean;
+    attemptedEmail?: string;
+    error?: string;
+  }>;
+  signInExistingGoogle: () => Promise<{
+    ok: boolean;
+    status: 'OK' | 'NOT_REGISTERED' | 'NEEDS_PASSWORD_LINK' | 'CANCELLED' | 'ERROR';
+    attemptedEmail?: string;
+    error?: string;
+  }>;
+  registerEmail: (
+    email: string,
+    password: string
+  ) => Promise<{
+    ok: boolean;
+    status: 'OK' | 'EMAIL_IN_USE' | 'ERROR';
+    verificationEmailSent?: boolean;
+    error?: string;
+  }>;
+  signInEmail: (
+    email: string,
+    password: string
+  ) => Promise<{ ok: boolean; linkedGoogle?: boolean; error?: string }>;
+  linkGoogleProvider: () => Promise<{ ok: boolean; error?: string }>;
+  linkPasswordProvider: (newPassword: string) => Promise<{ ok: boolean; error?: string }>;
   sendVerificationEmail: () => Promise<{ ok: boolean; alreadyVerified?: boolean; error?: string }>;
   refreshVerificationStatus: () => Promise<{ verified: boolean; error?: string }>;
   resetPassword: (email: string) => Promise<{ ok: boolean; error?: string }>;
@@ -70,10 +97,27 @@ interface UseCloudAccountOptions {
   clearSnapshots?: () => void;
 }
 
+export function hasClubProgress(p: UserClubProfile | null | undefined): boolean {
+  if (!p) return false;
+  return (
+    (p.wins ?? 0) > 0 ||
+    (p.losses ?? 0) > 0 ||
+    (p.packsOpened ?? 0) > 0 ||
+    (p.testCup10?.gamesPlayed ?? 0) > 0 ||
+    Boolean(p.testCup10?.starterBonusClaimed) ||
+    (p.collection?.length ?? 0) > 20 ||
+    (p.eventHistory?.length ?? 0) > 0 ||
+    (p.exhibitionHistory?.length ?? 0) > 0 ||
+    (p.collection ?? []).some(
+      (c) => (c.level ?? 1) > 1 || (c.xp ?? 0) > 0 || (c.careerStats?.gamesPlayed ?? 0) > 0
+    )
+  );
+}
+
 function getProviderLabel(user: AuthUserSummary | null): string {
-  if (!user) return 'Nepřihlášen';
-  if (user.isAnonymous) return 'Host (anonymní účet)';
+  if (!user || user.isAnonymous) return 'Nepřihlášen';
   const ids = user.providerIds;
+  if (ids.includes('google.com') && ids.includes('password')) return 'Google + E-mailový účet';
   if (ids.includes('google.com')) return 'Google účet';
   if (ids.includes('password')) return 'E-mailový účet';
   return 'Propojený účet';
@@ -96,6 +140,7 @@ export function useCloudAccount({
   clearSnapshots,
 }: UseCloudAccountOptions): CloudAccountState {
   const [authReady, setAuthReady] = useState(false);
+  const [isHydratingCloud, setIsHydratingCloud] = useState(false);
   const [user, setUser] = useState<AuthUserSummary | null>(null);
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('IDLE');
   const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
@@ -105,7 +150,6 @@ export function useCloudAccount({
 
   const profileRef = useRef<UserClubProfile | null>(profile);
   const userRef = useRef<AuthUserSummary | null>(user);
-  const prevUserRef = useRef<AuthUserSummary | null>(null);
   const pendingConflictRef = useRef<CloudConflict | null>(pendingConflict);
   const sanityAlertRef = useRef<SanityRegressionAlert | null>(sanityAlert);
   const cloudBaselineRef = useRef<{ uid: string; profile: UserClubProfile } | null>(null);
@@ -113,8 +157,9 @@ export function useCloudAccount({
   const skipNextSyncUpdatedAtRef = useRef<number | null>(null);
   const dirtyRef = useRef(false);
   const debounceTimerRef = useRef<number | null>(null);
-  const guestRequestedRef = useRef(false);
-  const hydratedUidRef = useRef<string | null>(null);
+  const hydrationSeqRef = useRef(0);
+  const activeHydratedUidRef = useRef<string | null>(null);
+  const allowAdoptPreviewRef = useRef(false);
 
   profileRef.current = profile;
   userRef.current = user;
@@ -128,8 +173,26 @@ export function useCloudAccount({
     }
   }, []);
 
+  const purgeForeignLocalState = useCallback(() => {
+    clearSnapshots?.();
+    clearRecoverySnapshots();
+    try {
+      window.localStorage.removeItem('supercard_admin_3d_anim_v1');
+    } catch {
+      // Ignore storage errors
+    }
+    replaceProfile(null);
+    profileRef.current = null;
+  }, [clearSnapshots, replaceProfile]);
+
   const performSave = useCallback(
     async (uid: string, targetProfile: UserClubProfile, force = false): Promise<boolean> => {
+      if (!auth.currentUser || auth.currentUser.isAnonymous || auth.currentUser.uid !== uid) {
+        return false;
+      }
+      if (targetProfile.ownerUid && targetProfile.ownerUid !== uid) {
+        return false;
+      }
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
         setSyncStatus('OFFLINE');
         setSyncError('Zařízení je offline — postup čeká na připojení.');
@@ -187,7 +250,10 @@ export function useCloudAccount({
     const activeProfile = profileRef.current;
     if (
       !activeUser ||
+      activeUser.isAnonymous ||
       !activeProfile ||
+      activeHydratedUidRef.current !== activeUser.uid ||
+      activeProfile.ownerUid !== activeUser.uid ||
       pendingConflictRef.current ||
       sanityAlertRef.current
     ) {
@@ -196,139 +262,188 @@ export function useCloudAccount({
     return performSave(activeUser.uid, activeProfile);
   }, [clearDebounce, performSave]);
 
-  // Listen to Firebase Auth state changes and hydrate from cloud
+  // Listen to Firebase Auth state changes and strictly isolate + hydrate per UID
   useEffect(() => {
     let active = true;
     const unsub = onAuthChange((nextUser) => {
       if (!active) return;
-      const prevUser = prevUserRef.current;
-      prevUserRef.current = nextUser;
-      setUser(nextUser);
-      setAuthReady(true);
 
-      if (!nextUser) {
-        hydratedUidRef.current = null;
+      hydrationSeqRef.current += 1;
+      const seq = hydrationSeqRef.current;
+      clearDebounce();
+      dirtyRef.current = false;
+      activeHydratedUidRef.current = null;
+      setPendingConflict(null);
+      setSanityAlert(null);
+
+      // Immediately reject and sign out any lingering anonymous session
+      if (nextUser?.isAnonymous) {
+        setUser(null);
+        setAuthReady(true);
+        setIsHydratingCloud(false);
+        cloudBaselineRef.current = null;
         setSyncStatus('IDLE');
         setSyncError(null);
+        if (
+          profileRef.current &&
+          (profileRef.current.ownerUid || hasClubProgress(profileRef.current))
+        ) {
+          purgeForeignLocalState();
+        }
+        void signOutFirebase();
         return;
       }
 
-      if (hydratedUidRef.current === nextUser.uid) {
+      if (!nextUser) {
+        setUser(null);
+        setAuthReady(true);
+        setIsHydratingCloud(false);
+        cloudBaselineRef.current = null;
+        setSyncStatus('IDLE');
+        setSyncError(null);
+        if (
+          profileRef.current &&
+          (profileRef.current.ownerUid || hasClubProgress(profileRef.current))
+        ) {
+          purgeForeignLocalState();
+        }
         return;
       }
-      hydratedUidRef.current = nextUser.uid;
+
+      // Synchronous foreign-profile purge BEFORE async cloud fetch
+      if (
+        profileRef.current &&
+        ((profileRef.current.ownerUid && profileRef.current.ownerUid !== nextUser.uid) ||
+          (!profileRef.current.ownerUid && hasClubProgress(profileRef.current)))
+      ) {
+        purgeForeignLocalState();
+      }
+
+      setUser(nextUser);
+      setAuthReady(true);
+      setIsHydratingCloud(true);
+      setSyncStatus('SYNCING');
+      setSyncError(null);
 
       void (async () => {
         if (typeof navigator !== 'undefined' && !navigator.onLine) {
+          if (!active || seq !== hydrationSeqRef.current) return;
+          setIsHydratingCloud(false);
           setSyncStatus('OFFLINE');
           setSyncError('Zařízení je offline — zobrazuji lokální klub.');
+          if (profileRef.current?.ownerUid === nextUser.uid) {
+            activeHydratedUidRef.current = nextUser.uid;
+          }
           return;
         }
-        setSyncStatus('SYNCING');
+
         const cloud = await loadCloudProfile(nextUser.uid);
-        if (!active) return;
+        if (
+          !active ||
+          seq !== hydrationSeqRef.current ||
+          !auth.currentUser ||
+          auth.currentUser.uid !== nextUser.uid
+        ) {
+          return;
+        }
 
         if (cloud.error) {
-          setSyncStatus('ERROR');
+          setIsHydratingCloud(false);
+          setSyncStatus(typeof navigator !== 'undefined' && !navigator.onLine ? 'OFFLINE' : 'ERROR');
           setSyncError(cloud.error);
+          if (profileRef.current?.ownerUid === nextUser.uid) {
+            activeHydratedUidRef.current = nextUser.uid;
+          }
           return;
         }
 
         const local = profileRef.current;
 
-        if (!local && cloud.exists && cloud.profile) {
-          const restored: UserClubProfile = {
+        if (cloud.exists && cloud.profile) {
+          const cloudUpdatedAt = cloud.updatedAtMs || cloud.profile.updatedAt || Date.now();
+          const restoredCloud: UserClubProfile = {
             ...cloud.profile,
             ownerUid: nextUser.uid,
-            updatedAt: cloud.updatedAtMs || cloud.profile.updatedAt || Date.now(),
+            updatedAt: cloudUpdatedAt,
           };
-          cloudBaselineRef.current = { uid: nextUser.uid, profile: restored };
-          skipNextSyncUpdatedAtRef.current = restored.updatedAt ?? null;
-          replaceProfile(restored);
-          dirtyRef.current = false;
-          setSyncStatus('SYNCED');
-          setLastSyncedAt(Date.now());
-          setSyncError(null);
-          return;
-        }
+          cloudBaselineRef.current = { uid: nextUser.uid, profile: restoredCloud };
+          allowAdoptPreviewRef.current = false;
 
-        if (local && !cloud.exists) {
-          const canAdoptLocal =
-            !local.ownerUid ||
-            local.ownerUid === nextUser.uid ||
-            Boolean(prevUser?.isAnonymous && local.ownerUid === prevUser.uid);
-          if (!canAdoptLocal) {
-            cloudBaselineRef.current = null;
-            dirtyRef.current = false;
-            clearSnapshots?.();
-            clearRecoverySnapshots();
-            replaceProfile(null);
-            setSyncStatus('IDLE');
-            setSyncError(null);
-            return;
-          }
-          await performSave(nextUser.uid, local);
-          return;
-        }
-
-        if (local && cloud.exists && cloud.profile) {
-          const localUpdatedAt = local.updatedAt ?? 0;
-          const cloudUpdatedAt = cloud.updatedAtMs || cloud.profile.updatedAt || 0;
-          cloudBaselineRef.current = {
-            uid: nextUser.uid,
-            profile: { ...cloud.profile, ownerUid: nextUser.uid, updatedAt: cloudUpdatedAt },
-          };
-
-          if (local.ownerUid === nextUser.uid) {
-            if (cloudUpdatedAt > localUpdatedAt + 2000) {
-              const restored: UserClubProfile = {
-                ...cloud.profile,
-                ownerUid: nextUser.uid,
-                updatedAt: cloudUpdatedAt,
-              };
-              skipNextSyncUpdatedAtRef.current = restored.updatedAt ?? null;
-              replaceProfile(restored);
+          if (local && local.ownerUid === nextUser.uid) {
+            const localUpdatedAt = local.updatedAt ?? 0;
+            if (localUpdatedAt > cloudUpdatedAt + 2000 && hasMeaningfulDifference(local, cloud.profile)) {
+              setPendingConflict({
+                localProfile: local,
+                cloudProfile: restoredCloud,
+                cloudUpdatedAtMs: cloudUpdatedAt,
+              });
+              setSyncStatus('SYNCED');
+              setSyncError(null);
+            } else if (cloudUpdatedAt > localUpdatedAt + 2000) {
+              skipNextSyncUpdatedAtRef.current = restoredCloud.updatedAt ?? null;
+              replaceProfile(restoredCloud);
               dirtyRef.current = false;
               setSyncStatus('SYNCED');
               setLastSyncedAt(Date.now());
               setSyncError(null);
             } else if (localUpdatedAt > cloudUpdatedAt + 2000) {
+              activeHydratedUidRef.current = nextUser.uid;
+              setIsHydratingCloud(false);
               await performSave(nextUser.uid, local);
+              return;
             } else {
               dirtyRef.current = false;
               setSyncStatus('SYNCED');
               setLastSyncedAt(Date.now());
               setSyncError(null);
             }
-            return;
-          }
-
-          // Different ownerUid: ask the user explicitly if clubs meaningfully differ
-          if (hasMeaningfulDifference(local, cloud.profile)) {
-            setPendingConflict({
-              localProfile: local,
-              cloudProfile: { ...cloud.profile, updatedAt: cloudUpdatedAt },
-              cloudUpdatedAtMs: cloudUpdatedAt,
-            });
-            setSyncStatus('SYNCED');
-            setSyncError(null);
           } else {
-            const restored: UserClubProfile = {
-              ...cloud.profile,
-              ownerUid: nextUser.uid,
-              updatedAt: cloudUpdatedAt,
-            };
-            skipNextSyncUpdatedAtRef.current = restored.updatedAt ?? null;
-            replaceProfile(restored);
+            // Discard any 0-progress preview club and load this user's real cloud club
+            skipNextSyncUpdatedAtRef.current = restoredCloud.updatedAt ?? null;
+            replaceProfile(restoredCloud);
             dirtyRef.current = false;
             setSyncStatus('SYNCED');
             setLastSyncedAt(Date.now());
             setSyncError(null);
           }
+
+          activeHydratedUidRef.current = nextUser.uid;
+          setIsHydratingCloud(false);
           return;
         }
 
-        // Neither local nor cloud profile exists yet
+        // !cloud.exists
+        if (local && local.ownerUid === nextUser.uid) {
+          activeHydratedUidRef.current = nextUser.uid;
+          setIsHydratingCloud(false);
+          await performSave(nextUser.uid, local);
+          return;
+        }
+
+        if (local && !local.ownerUid && !hasClubProgress(local) && allowAdoptPreviewRef.current) {
+          allowAdoptPreviewRef.current = false;
+          const adopted: UserClubProfile = {
+            ...local,
+            ownerUid: nextUser.uid,
+            updatedAt: Date.now(),
+          };
+          skipNextSyncUpdatedAtRef.current = adopted.updatedAt ?? null;
+          replaceProfile(adopted);
+          activeHydratedUidRef.current = nextUser.uid;
+          setIsHydratingCloud(false);
+          await performSave(nextUser.uid, adopted);
+          return;
+        }
+
+        // New permanent account with no club yet -> start cleanly on OnboardingScreen
+        allowAdoptPreviewRef.current = false;
+        if (local) {
+          replaceProfile(null);
+          profileRef.current = null;
+        }
+        cloudBaselineRef.current = null;
+        activeHydratedUidRef.current = nextUser.uid;
+        setIsHydratingCloud(false);
         setSyncStatus('IDLE');
         setSyncError(null);
       })();
@@ -338,29 +453,28 @@ export function useCloudAccount({
       active = false;
       unsub();
     };
-  }, [performSave, replaceProfile, clearSnapshots]);
+  }, [clearDebounce, performSave, purgeForeignLocalState, replaceProfile]);
 
-  // Auto-create anonymous guest session when user has a local club so cloud backup works automatically
-  useEffect(() => {
-    if (!authReady || user || !profile || guestRequestedRef.current) return;
-    guestRequestedRef.current = true;
-    void (async () => {
-      const res = await ensureGuestAuth();
-      if (!res.user) {
-        guestRequestedRef.current = false;
-        if (res.error) {
-          setSyncStatus(typeof navigator !== 'undefined' && !navigator.onLine ? 'OFFLINE' : 'ERROR');
-          setSyncError(res.error);
-        }
-      }
-    })();
-  }, [authReady, user, profile]);
-
-  // Debounced auto-save whenever local profile changes
+  // Debounced auto-save ONLY when hydrated AND local profile strictly belongs to active permanent user
   const profileUpdatedAt = profile?.updatedAt ?? null;
   useEffect(() => {
-    if (!user || !profile || pendingConflict || sanityAlert) return;
-    if (skipNextSyncUpdatedAtRef.current !== null && skipNextSyncUpdatedAtRef.current === profile.updatedAt) {
+    const activeUser = userRef.current;
+    const activeProfile = profileRef.current;
+    if (
+      !activeUser ||
+      activeUser.isAnonymous ||
+      !activeProfile ||
+      activeHydratedUidRef.current !== activeUser.uid ||
+      activeProfile.ownerUid !== activeUser.uid ||
+      pendingConflict ||
+      sanityAlert
+    ) {
+      return;
+    }
+    if (
+      skipNextSyncUpdatedAtRef.current !== null &&
+      skipNextSyncUpdatedAtRef.current === activeProfile.updatedAt
+    ) {
       skipNextSyncUpdatedAtRef.current = null;
       return;
     }
@@ -368,39 +482,48 @@ export function useCloudAccount({
     dirtyRef.current = true;
     clearDebounce();
     debounceTimerRef.current = window.setTimeout(() => {
-      const activeUser = userRef.current;
-      const activeProfile = profileRef.current;
-      if (activeUser && activeProfile && !pendingConflictRef.current && !sanityAlertRef.current) {
-        void performSave(activeUser.uid, activeProfile);
+      const u = userRef.current;
+      const p = profileRef.current;
+      if (
+        u &&
+        !u.isAnonymous &&
+        p &&
+        activeHydratedUidRef.current === u.uid &&
+        p.ownerUid === u.uid &&
+        !pendingConflictRef.current &&
+        !sanityAlertRef.current
+      ) {
+        void performSave(u.uid, p);
       }
     }, 1500);
 
     return clearDebounce;
-  }, [user, profileUpdatedAt, pendingConflict, sanityAlert, clearDebounce, performSave]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [profileUpdatedAt, pendingConflict, sanityAlert, clearDebounce, performSave]);
 
   // Flush pending changes when app goes to background or reconnects
   useEffect(() => {
-    const onVisibilityChange = () => {
-      if (
-        document.visibilityState === 'hidden' &&
+    const canFlush = () => {
+      const u = userRef.current;
+      const p = profileRef.current;
+      return Boolean(
         dirtyRef.current &&
-        userRef.current &&
-        profileRef.current &&
-        !pendingConflictRef.current &&
-        !sanityAlertRef.current
-      ) {
+          u &&
+          !u.isAnonymous &&
+          p &&
+          activeHydratedUidRef.current === u.uid &&
+          p.ownerUid === u.uid &&
+          !pendingConflictRef.current &&
+          !sanityAlertRef.current
+      );
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden' && canFlush() && userRef.current && profileRef.current) {
         clearDebounce();
         void performSave(userRef.current.uid, profileRef.current);
       }
     };
     const onOnline = () => {
-      if (
-        dirtyRef.current &&
-        userRef.current &&
-        profileRef.current &&
-        !pendingConflictRef.current &&
-        !sanityAlertRef.current
-      ) {
+      if (canFlush() && userRef.current && profileRef.current) {
         void performSave(userRef.current.uid, profileRef.current);
       } else if (syncStatus === 'OFFLINE') {
         setSyncStatus('SYNCED');
@@ -421,67 +544,68 @@ export function useCloudAccount({
     };
   }, [clearDebounce, performSave, syncStatus]);
 
-  const connectGoogle = useCallback(async () => {
-    const res = await linkOrSignInGoogle();
+  const registerGoogle = useCallback(async () => {
+    allowAdoptPreviewRef.current = true;
+    const res = await registerWithGoogleAccount();
     if (res.status === 'OK' && res.user) {
-      if (res.switchedAccount) {
-        hydratedUidRef.current = null;
-        setUser(res.user);
-      } else {
-        hydratedUidRef.current = res.user.uid;
-        setUser(res.user);
-        if (profileRef.current) {
-          await performSave(res.user.uid, profileRef.current);
-        }
-      }
-      return { ok: true, status: 'OK' as const };
+      return { ok: true, status: 'OK' as const, alreadyExisted: res.alreadyExisted };
     }
-    return { ok: false, status: res.status, error: res.error };
-  }, [performSave]);
+    allowAdoptPreviewRef.current = false;
+    return {
+      ok: false,
+      status: res.status,
+      attemptedEmail: res.attemptedEmail,
+      error: res.error,
+    };
+  }, []);
 
   const signInExistingGoogle = useCallback(async () => {
-    hydratedUidRef.current = null;
+    allowAdoptPreviewRef.current = false;
     const res = await signInExistingGoogleAccount();
+    if (res.status === 'OK' && res.user) {
+      return { ok: true, status: 'OK' as const };
+    }
+    return {
+      ok: false,
+      status: res.status,
+      attemptedEmail: res.attemptedEmail,
+      error: res.error,
+    };
+  }, []);
+
+  const registerEmail = useCallback(async (email: string, password: string) => {
+    allowAdoptPreviewRef.current = true;
+    const res = await registerEmailAccount(email, password);
+    if (res.status === 'OK' && res.user) {
+      return {
+        ok: true,
+        status: 'OK' as const,
+        verificationEmailSent: res.verificationEmailSent,
+      };
+    }
+    allowAdoptPreviewRef.current = false;
+    return { ok: false, status: res.status, error: res.error };
+  }, []);
+
+  const signInEmail = useCallback(async (email: string, password: string) => {
+    allowAdoptPreviewRef.current = false;
+    const res = await signInEmailPassword(email, password);
     if (res.user) {
-      setUser(res.user);
-      return { ok: true };
+      return { ok: true, linkedGoogle: res.linkedGoogle };
     }
     return { ok: false, error: res.error };
   }, []);
 
-  const connectEmail = useCallback(
-    async (email: string, password: string) => {
-      const res = await linkOrRegisterEmail(email, password);
-      if (res.status === 'OK' && res.user) {
-        if (res.switchedAccount) {
-          hydratedUidRef.current = null;
-          setUser(res.user);
-        } else {
-          hydratedUidRef.current = res.user.uid;
-          setUser(res.user);
-          if (profileRef.current) {
-            await performSave(res.user.uid, profileRef.current);
-          }
-        }
-        return {
-          ok: true,
-          status: 'OK' as const,
-          verificationEmailSent: res.verificationEmailSent,
-        };
-      }
-      return { ok: false, status: res.status, error: res.error };
-    },
-    [performSave]
-  );
+  const linkGoogleProvider = useCallback(async () => {
+    const res = await linkGoogleToCurrentUser();
+    if (res.user) setUser(res.user);
+    return { ok: res.ok, error: res.error };
+  }, []);
 
-  const signInEmail = useCallback(async (email: string, password: string) => {
-    hydratedUidRef.current = null;
-    const res = await signInEmailPassword(email, password);
-    if (res.user) {
-      setUser(res.user);
-      return { ok: true };
-    }
-    return { ok: false, error: res.error };
+  const linkPasswordProvider = useCallback(async (newPassword: string) => {
+    const res = await linkPasswordToCurrentUser(newPassword);
+    if (res.user) setUser(res.user);
+    return { ok: res.ok, error: res.error };
   }, []);
 
   const sendVerificationEmail = useCallback(async () => {
@@ -505,27 +629,24 @@ export function useCloudAccount({
 
   const signOutAndClear = useCallback(async () => {
     clearDebounce();
+    hydrationSeqRef.current += 1;
     const activeUser = userRef.current;
     const activeProfile = profileRef.current;
     if (
       activeUser &&
+      !activeUser.isAnonymous &&
       activeProfile &&
+      activeHydratedUidRef.current === activeUser.uid &&
+      activeProfile.ownerUid === activeUser.uid &&
       !pendingConflictRef.current &&
       !sanityAlertRef.current
     ) {
       await performSave(activeUser.uid, activeProfile);
     }
-    await signOutFirebase();
-    clearSnapshots?.();
-    clearRecoverySnapshots();
-    try {
-      window.localStorage.removeItem('supercard_admin_3d_anim_v1');
-    } catch {
-      // Ignore storage errors
-    }
-    prevUserRef.current = null;
-    guestRequestedRef.current = false;
-    hydratedUidRef.current = null;
+
+    // Clear all local account-bound state BEFORE signing out of Firebase
+    activeHydratedUidRef.current = null;
+    allowAdoptPreviewRef.current = false;
     cloudBaselineRef.current = null;
     bypassSanityOnceRef.current = false;
     dirtyRef.current = false;
@@ -534,8 +655,11 @@ export function useCloudAccount({
     setLastSyncedAt(null);
     setSyncStatus('IDLE');
     setSyncError(null);
-    replaceProfile(null);
-  }, [clearDebounce, clearSnapshots, performSave, replaceProfile]);
+    setIsHydratingCloud(false);
+    purgeForeignLocalState();
+
+    await signOutFirebase();
+  }, [clearDebounce, performSave, purgeForeignLocalState]);
 
   const resetClubWithCloud = useCallback(async () => {
     clearDebounce();
@@ -545,7 +669,7 @@ export function useCloudAccount({
     setPendingConflict(null);
     setSanityAlert(null);
     const activeUser = userRef.current;
-    if (activeUser) {
+    if (activeUser && !activeUser.isAnonymous) {
       await Promise.all([
         deleteCloudProfile(activeUser.uid),
         deleteTestCupLeaderboardEntry(activeUser.uid),
@@ -560,7 +684,7 @@ export function useCloudAccount({
     async (choice: 'USE_CLOUD' | 'USE_LOCAL') => {
       const conflict = pendingConflictRef.current;
       const activeUser = userRef.current;
-      if (!conflict || !activeUser) {
+      if (!conflict || !activeUser || activeUser.isAnonymous) {
         setPendingConflict(null);
         return;
       }
@@ -601,7 +725,7 @@ export function useCloudAccount({
     async (choice: 'RESTORE_CLOUD' | 'FORCE_SAVE') => {
       const alert = sanityAlertRef.current;
       const activeUser = userRef.current;
-      if (!alert || !activeUser) {
+      if (!alert || !activeUser || activeUser.isAnonymous) {
         setSanityAlert(null);
         return;
       }
@@ -643,6 +767,7 @@ export function useCloudAccount({
 
   return {
     authReady,
+    isHydratingCloud,
     user,
     isAnonymous,
     isPermanentAccount,
@@ -657,10 +782,12 @@ export function useCloudAccount({
     sanityAlert,
     syncNow,
     allowIntentionalOverwrite,
-    connectGoogle,
+    registerGoogle,
     signInExistingGoogle,
-    connectEmail,
+    registerEmail,
     signInEmail,
+    linkGoogleProvider,
+    linkPasswordProvider,
     sendVerificationEmail,
     refreshVerificationStatus,
     resetPassword,

@@ -94,21 +94,63 @@ function AppInner() {
   const [tab, setTab] = useState<AppTab>('HOME');
   const [rulesOpen, setRulesOpen] = useState(false);
   const [accountModalOpen, setAccountModalOpen] = useState(false);
-  const [accountModalMode, setAccountModalMode] = useState<'LINK' | 'SIGNIN'>('LINK');
+  const [accountModalMode, setAccountModalMode] = useState<'SIGNIN' | 'REGISTER'>('SIGNIN');
   const mainRef = useRef<HTMLElement>(null);
 
-  const openAccountModal = (mode: 'LINK' | 'SIGNIN' = 'LINK') => {
+  const openAccountModal = (mode: 'SIGNIN' | 'REGISTER' = 'SIGNIN') => {
     setAccountModalMode(mode);
     setAccountModalOpen(true);
   };
 
+  const handleCreateClub = (input: Parameters<typeof createClub>[0]) => {
+    createClub(input, account.isPermanentAccount ? account.user?.uid : undefined);
+  };
+
+  const handleOpenPack = (templateIds: string[], cost: number, packName?: string) => {
+    if (!account.isPermanentAccount) {
+      openAccountModal('REGISTER');
+      return [];
+    }
+    return openPack(templateIds, cost, packName);
+  };
+
+  const handleClaimTestCupStarterBonus = () => {
+    if (!account.isPermanentAccount) {
+      openAccountModal('REGISTER');
+      return;
+    }
+    claimTestCupStarterBonus();
+  };
+
+  const handleRecordMatchResult = (payload: Parameters<typeof recordMatchResult>[0]) => {
+    if (!account.isPermanentAccount) {
+      return;
+    }
+    recordMatchResult(payload);
+  };
+
+  const handleAddCoins = (amount: number) => {
+    if (!account.isPermanentAccount || !account.isAdmin) {
+      return;
+    }
+    addCoins(amount);
+  };
+
   const handleRestoreSnapshot = (snapshotId: string) => {
+    if (!account.isPermanentAccount || !account.user) {
+      openAccountModal('SIGNIN');
+      return;
+    }
     account.allowIntentionalOverwrite();
     restoreSnapshot(snapshotId);
   };
 
   const handleImportJson = (jsonText: string) => {
-    const res = importProfileJson(jsonText);
+    if (!account.isPermanentAccount || !account.user) {
+      openAccountModal('SIGNIN');
+      return { ok: false, error: 'Pro obnovu zálohy se nejprve přihlas.' };
+    }
+    const res = importProfileJson(jsonText, account.user.uid);
     if (res.ok) {
       account.allowIntentionalOverwrite();
     }
@@ -129,18 +171,30 @@ function AppInner() {
     : '';
 
   useEffect(() => {
-    if (!profile || !power || !profile.testCup10 || profile.testCup10.gamesPlayed <= 0) return;
+    if (
+      !account.isPermanentAccount ||
+      !account.user ||
+      account.isHydratingCloud ||
+      !profile ||
+      profile.ownerUid !== account.user.uid ||
+      !power ||
+      !profile.testCup10 ||
+      profile.testCup10.gamesPlayed <= 0
+    ) {
+      return;
+    }
     void syncTestCupLeaderboard(profile, power.avgOvr);
-  }, [syncKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [syncKey, account.isPermanentAccount, account.user?.uid, account.isHydratingCloud, profile?.ownerUid]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!profile || !power) {
     return (
       <div data-theme={themeId} className="t-outer-bg min-h-dvh">
         <UpdateBanner appUpdate={appUpdate} />
         <OnboardingScreen
-          onCreateClub={createClub}
-          onOpenAccount={() => openAccountModal('SIGNIN')}
-          isCheckingCloud={!account.authReady}
+          onCreateClub={handleCreateClub}
+          account={account}
+          onOpenAccount={(mode) => openAccountModal(mode)}
+          isCheckingCloud={!account.authReady || account.isHydratingCloud}
         />
         <DesignStudioModal />
         {accountModalOpen && (
@@ -191,7 +245,7 @@ function AppInner() {
       ? 'Offline režim — klikni pro správu účtu'
       : account.isPermanentAccount
       ? 'Účet propojen a zálohován v cloudu'
-      : 'Hraješ jako host — klikni pro propojení účtu';
+      : 'Nepřihlášen — klikni pro přihlášení nebo registraci';
 
   return (
     <div
@@ -227,7 +281,7 @@ function AppInner() {
             <div className="shrink-0 flex items-center gap-1.5">
               <button
                 type="button"
-                onClick={() => openAccountModal('LINK')}
+                onClick={() => openAccountModal(account.isPermanentAccount ? 'SIGNIN' : 'REGISTER')}
                 className={`w-8 h-8 rounded-full t-panel-inset flex items-center justify-center hover:opacity-90 transition ${cloudBtnStyle}`}
                 title={cloudBtnTitle}
                 aria-label={cloudBtnTitle}
@@ -327,6 +381,22 @@ function AppInner() {
 
         <UpdateBanner appUpdate={appUpdate} />
 
+        {/* Unregistered Preview Mode Banner */}
+        {!account.isPermanentAccount && (
+          <div className="shrink-0 px-3 py-2 bg-[#0a9cff]/14 border-b border-[#0a9cff]/35 flex items-center justify-between gap-2 text-[10.5px] text-sky-100">
+            <span className="leading-snug flex-1 min-w-0">
+              Nepřihlášený režim — pro otevírání balíčků, zápasy a odměny se přihlas nebo zaregistruj.
+            </span>
+            <button
+              type="button"
+              onClick={() => openAccountModal('REGISTER')}
+              className="shrink-0 rounded-full bg-white text-black px-2.5 py-1 text-[10px] font-extrabold hover:bg-slate-100 transition"
+            >
+              Přihlásit / Registrovat
+            </button>
+          </div>
+        )}
+
         {/* Storage Quota Warning Strip */}
         {storageWarning && (
           <div className="shrink-0 px-3 py-1.5 bg-amber-500/15 border-b border-amber-500/35 flex items-center gap-2 text-[10.5px] text-amber-200">
@@ -334,7 +404,7 @@ function AppInner() {
             <span className="truncate flex-1">{storageWarning}</span>
             <button
               type="button"
-              onClick={() => openAccountModal('LINK')}
+              onClick={() => openAccountModal('SIGNIN')}
               className="font-bold underline shrink-0"
             >
               Záloha
@@ -354,9 +424,11 @@ function AppInner() {
               profile={profile}
               power={power}
               isAdmin={account.isAdmin}
+              isRegistered={account.isPermanentAccount}
+              onRequireAuth={() => openAccountModal('REGISTER')}
               onNavigate={setTab}
-              onClaimTestCupStarterBonus={claimTestCupStarterBonus}
-              onRecordMatchResult={recordMatchResult}
+              onClaimTestCupStarterBonus={handleClaimTestCupStarterBonus}
+              onRecordMatchResult={handleRecordMatchResult}
             />
           )}
           {tab === 'LINEUP' && (
@@ -376,8 +448,10 @@ function AppInner() {
             <ShopScreen
               profile={profile}
               isAdmin={account.isAdmin}
-              onOpenPack={openPack}
-              onAddCoins={addCoins}
+              isRegistered={account.isPermanentAccount}
+              onRequireAuth={() => openAccountModal('REGISTER')}
+              onOpenPack={handleOpenPack}
+              onAddCoins={handleAddCoins}
             />
           )}
           {tab === 'CLUB' && (
@@ -386,9 +460,9 @@ function AppInner() {
               pwaInstall={pwaInstall}
               appUpdate={appUpdate}
               account={account}
-              onOpenAccount={() => openAccountModal('LINK')}
+              onOpenAccount={() => openAccountModal(account.isPermanentAccount ? 'SIGNIN' : 'REGISTER')}
               onUpdateIdentity={updateClubIdentity}
-              onAddCoins={addCoins}
+              onAddCoins={handleAddCoins}
               onResetClub={() => {
                 void account.resetClubWithCloud();
                 setTab('HOME');

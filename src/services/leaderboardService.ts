@@ -1,4 +1,3 @@
-import { signInAnonymously } from 'firebase/auth';
 import {
   Timestamp,
   collection,
@@ -54,7 +53,7 @@ function formatFirebaseError(err: unknown): string {
     return 'Online žebříček čeká na aktivaci Cloud Firestore / pravidel ve Firebase projektu.';
   }
   if (code === 'auth/operation-not-allowed' || code === 'auth/admin-restricted-operation') {
-    return 'Anonymní přihlášení ve Firebase Auth zatím není aktivované.';
+    return 'Metoda přihlášení ve Firebase Auth není aktivovaná.';
   }
   if (code === 'unavailable' || raw.toLowerCase().includes('offline')) {
     return 'Nelze se připojit k serveru žebříčku (zkontroluj připojení).';
@@ -63,15 +62,11 @@ function formatFirebaseError(err: unknown): string {
 }
 
 export async function ensureLeaderboardUid(): Promise<{ uid: string | null; error?: string }> {
-  try {
-    if (auth.currentUser?.uid) {
-      return { uid: auth.currentUser.uid };
-    }
-    const cred = await signInAnonymously(auth);
-    return { uid: cred.user.uid };
-  } catch (err) {
-    return { uid: null, error: formatFirebaseError(err) };
+  const u = auth.currentUser;
+  if (!u || u.isAnonymous) {
+    return { uid: null, error: 'Pro zápis do žebříčku je nutné přihlášení.' };
   }
+  return { uid: u.uid };
 }
 
 export async function syncTestCupLeaderboard(
@@ -86,6 +81,10 @@ export async function syncTestCupLeaderboard(
   const authRes = await ensureLeaderboardUid();
   if (!authRes.uid) {
     return { ok: false, error: authRes.error };
+  }
+
+  if (profile.ownerUid && profile.ownerUid !== authRes.uid) {
+    return { ok: false, error: 'Profil nepatří přihlášenému účtu.' };
   }
 
   const regWins = Math.min(10, Math.max(0, Math.round(cup.regWins)));

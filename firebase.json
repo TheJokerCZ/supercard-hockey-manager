@@ -56,7 +56,7 @@
   },
   "auth": {
     "providers": {
-      "anonymous": true,
+      "anonymous": false,
       "emailPassword": true,
       "googleSignIn": {
         "oAuthBrandDisplayName": "Supercard Hockey Manažer",

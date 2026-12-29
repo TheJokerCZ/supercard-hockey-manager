@@ -493,6 +493,23 @@
   transform: scale(0.985);
 }
 
+.event-next-round-cta {
+  background: linear-gradient(135deg, #0369a1 0%, #0a9cff 52%, #38bdf8 100%);
+  color: #ffffff;
+  border: 1px solid rgba(125, 211, 252, 0.55);
+  box-shadow: 0 10px 26px -6px rgba(10, 156, 255, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.32);
+  transition: transform 120ms ease, filter 140ms ease, box-shadow 140ms ease;
+}
+.event-next-round-cta:hover:not(:disabled) {
+  filter: brightness(1.06);
+  transform: translateY(-1px);
+  box-shadow: 0 14px 30px -6px rgba(10, 156, 255, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.38);
+}
+.event-next-round-cta:active:not(:disabled) {
+  transform: scale(0.988);
+  filter: brightness(0.98);
+}
+
 .nhl-selected-corner {
   position: absolute;
   top: 0;

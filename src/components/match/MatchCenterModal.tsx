@@ -33,6 +33,7 @@ interface MatchCenterModalProps {
   profile: UserClubProfile;
   teamOvr: number;
   initialTab?: MatchCenterTab;
+  isRegistered?: boolean;
   onClaimStarterBonus: () => void;
   onStartEventRound: (round: TestCupRound) => void;
   onStartExhibition: () => void;
@@ -74,6 +75,7 @@ export const MatchCenterModal: React.FC<MatchCenterModalProps> = ({
   profile,
   teamOvr,
   initialTab = 'UPCOMING',
+  isRegistered = false,
   onClaimStarterBonus,
   onStartEventRound,
   onStartExhibition,
@@ -384,61 +386,86 @@ export const MatchCenterModal: React.FC<MatchCenterModalProps> = ({
                     return (
                       <div
                         key={round.roundNumber}
-                        className={`t-panel p-3 flex items-center justify-between gap-2.5 ${
-                          isNext ? 'border-[#0a9cff]/60' : 'opacity-80'
+                        className={`t-panel p-3 space-y-2.5 ${
+                          isNext
+                            ? 'border-[#0a9cff] ring-1 ring-[#0a9cff]/45'
+                            : 'opacity-80'
                         }`}
                       >
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <div className="flex flex-col items-center shrink-0 w-9">
-                            <span className="font-mono-num text-[10px] font-extrabold text-[#0a9cff]">
-                              K{round.roundNumber}
+                        {isNext && (
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-1 rounded-full bg-[#0a9cff]/20 border border-[#0a9cff]/45 px-2 py-0.5 text-[9.5px] font-extrabold uppercase tracking-wider text-[#7dd3fc]">
+                              NEJBLIŽŠÍ KOLO K ODEHRÁNÍ
                             </span>
-                            <span className="text-[8.5px] t-text-muted font-mono-num">
-                              OVR {round.targetOvr}
+                            <span className="font-mono-num text-[10px] font-bold text-amber-300">
+                              Až +{TEST_CUP_10_CONFIG.rewards.regWin} mincí
                             </span>
                           </div>
-                          <div className="flex items-center gap-1.5 min-w-0">
-                            <ClubCrest
-                              crest={profile.crest}
-                              primaryColor={profile.primaryColor}
-                              secondaryColor={profile.secondaryColor}
-                              size={26}
-                            />
-                            <span className="font-mono-num text-[11px] font-bold t-text">
-                              {homeCode}
-                            </span>
-                            <span className="text-[9.5px] t-text-muted">vs</span>
-                            <ClubCrest
-                              crest={opp?.crest ?? 'blades'}
-                              primaryColor={opp?.primaryColor ?? '#3b82f6'}
-                              secondaryColor={opp?.secondaryColor ?? '#0f172a'}
-                              size={26}
-                            />
-                            <div className="min-w-0">
-                              <p className="font-mono-num text-[11.5px] font-bold t-text leading-tight">
-                                {opp?.code ?? 'OPP'}
-                              </p>
-                              <p className="text-[9.5px] t-text-muted truncate leading-tight">
-                                {round.label}
-                              </p>
+                        )}
+                        <div className="flex items-center justify-between gap-2.5">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <div className="flex flex-col items-center shrink-0 w-9">
+                              <span className="font-mono-num text-[10px] font-extrabold text-[#0a9cff]">
+                                K{round.roundNumber}
+                              </span>
+                              <span className="text-[8.5px] t-text-muted font-mono-num">
+                                OVR {round.targetOvr}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <ClubCrest
+                                crest={profile.crest}
+                                primaryColor={profile.primaryColor}
+                                secondaryColor={profile.secondaryColor}
+                                size={26}
+                              />
+                              <span className="font-mono-num text-[11px] font-bold t-text">
+                                {homeCode}
+                              </span>
+                              <span className="text-[9.5px] t-text-muted">vs</span>
+                              <ClubCrest
+                                crest={opp?.crest ?? 'blades'}
+                                primaryColor={opp?.primaryColor ?? '#3b82f6'}
+                                secondaryColor={opp?.secondaryColor ?? '#0f172a'}
+                                size={26}
+                              />
+                              <div className="min-w-0">
+                                <p className="font-mono-num text-[11.5px] font-bold t-text leading-tight">
+                                  {opp?.code ?? 'OPP'}
+                                </p>
+                                <p className="text-[9.5px] t-text-muted truncate leading-tight">
+                                  {round.label}
+                                </p>
+                              </div>
                             </div>
                           </div>
+
+                          {!isNext && (
+                            <span className="shrink-0 inline-flex items-center gap-1 rounded-full bg-white/5 border border-white/10 px-2 py-1 text-[9.5px] font-semibold t-text-muted">
+                              <Lock className="w-2.5 h-2.5" />
+                              Po K{round.roundNumber - 1}
+                            </span>
+                          )}
                         </div>
 
-                        {isNext ? (
+                        {isNext && (
                           <button
                             type="button"
                             onClick={() => onStartEventRound(round)}
-                            className="shrink-0 nhl-cta-pill px-3 py-1.5 text-[11px] inline-flex items-center gap-1"
+                            className="event-next-round-cta w-full rounded-xl py-2.5 px-3 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
                           >
-                            <Swords className="w-3 h-3" />
-                            Hrát
+                            {isRegistered ? (
+                              <>
+                                <Swords className="w-3.5 h-3.5" />
+                                Odehrát {round.roundNumber}. kolo · vs. {opp?.code ?? 'OPP'} (OVR {round.targetOvr})
+                              </>
+                            ) : (
+                              <>
+                                <Lock className="w-3.5 h-3.5" />
+                                Přihlásit se a odehrát {round.roundNumber}. kolo
+                              </>
+                            )}
                           </button>
-                        ) : (
-                          <span className="shrink-0 inline-flex items-center gap-1 rounded-full bg-white/5 border border-white/10 px-2 py-1 text-[9.5px] font-semibold t-text-muted">
-                            <Lock className="w-2.5 h-2.5" />
-                            Po K{round.roundNumber - 1}
-                          </span>
                         )}
                       </div>
                     );

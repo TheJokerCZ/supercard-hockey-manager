@@ -10,10 +10,12 @@ rules_version = '2';
 // Document ID: {uid} (Firebase Auth UID of the owning player)
 // Access Policy:
 //   - get, list: Public read (global TEST CUP 10 leaderboard; no PII stored)
-//   - create: Authenticated owner only (request.auth.uid == uid), strict schema & math
-//   - update: Authenticated owner only (request.auth.uid == uid), strict schema, math,
-//             and monotonic gamesPlayed (cannot decrease played games)
-//   - delete: Authenticated owner only (request.auth.uid == uid; supports "Reset klubu")
+//   - create: Non-anonymous registered Firebase Auth owner only (request.auth.uid == uid),
+//             strict schema & math
+//   - update: Non-anonymous registered Firebase Auth owner only (request.auth.uid == uid),
+//             strict schema, math, and monotonic gamesPlayed (cannot decrease played games)
+//   - delete: Non-anonymous registered Firebase Auth owner only (request.auth.uid == uid;
+//             supports "Reset klubu")
 //
 // Fields (ALL required, NO extraneous fields allowed):
 //   - clubName: string (required, length 1..40) - Player's club display name
@@ -36,11 +38,12 @@ rules_version = '2';
 // Collection: users
 // Document ID: {uid} (Firebase Auth UID of the owning player)
 // Access Policy:
-//   - get: Authenticated owner only (request.auth.uid == uid)
+//   - get: Non-anonymous registered Firebase Auth owner only (request.auth.uid == uid)
 //   - list: Denied (prevents enumerating users)
-//   - create, update: Authenticated owner only (request.auth.uid == uid), strict top-level
-//                     schema & required profile fields validation
-//   - delete: Authenticated owner only (request.auth.uid == uid; supports "Reset klubu")
+//   - create, update: Non-anonymous registered Firebase Auth owner only (request.auth.uid == uid),
+//                     strict top-level schema & required profile fields validation
+//   - delete: Non-anonymous registered Firebase Auth owner only (request.auth.uid == uid;
+//             supports "Reset klubu")
 //
 // Fields (ALL required, NO extraneous top-level fields allowed):
 //   - schemaVersion: int (required, 1..100) - Cloud save schema version
@@ -78,9 +81,10 @@ service cloud.firestore {
     // Helper Functions
     // ===============================================================
 
-    // Check if the request is authenticated
+    // Check if the request is authenticated with a non-anonymous account
     function isAuthenticated() {
-      return request.auth != null;
+      return request.auth != null &&
+        request.auth.token.firebase.sign_in_provider != 'anonymous';
     }
 
     // Check if the authenticated user owns the document path UID

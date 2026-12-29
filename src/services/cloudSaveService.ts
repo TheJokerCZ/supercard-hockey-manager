@@ -2,18 +2,21 @@ import {
   type ActionCodeSettings,
   EmailAuthProvider,
   GoogleAuthProvider,
+  type OAuthCredential,
   User,
   createUserWithEmailAndPassword,
+  deleteUser,
+  getAdditionalUserInfo,
   linkWithCredential,
   linkWithPopup,
   onIdTokenChanged,
   sendEmailVerification,
   sendPasswordResetEmail,
-  signInAnonymously,
   signInWithCredential,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
+  unlink,
 } from 'firebase/auth';
 import {
   Timestamp,
@@ -146,98 +149,150 @@ export function formatAuthError(err: unknown): string {
   }
 }
 
-export async function ensureGuestAuth(): Promise<{ user: AuthUserSummary | null; error?: string }> {
-  try {
-    if (auth.currentUser) {
-      return { user: toAuthUserSummary(auth.currentUser) };
-    }
-    const cred = await signInAnonymously(auth);
-    return { user: toAuthUserSummary(cred.user) };
-  } catch (err) {
-    return { user: null, error: formatAuthError(err) };
+const authListeners = new Set<(user: AuthUserSummary | null) => void>();
+let suppressAuthObserverCount = 0;
+let pendingGoogleLink: { email: string; credential: OAuthCredential } | null = null;
+
+function notifyAuthListeners(): void {
+  const summary = toAuthUserSummary(auth.currentUser);
+  for (const cb of authListeners) {
+    cb(summary);
   }
 }
 
-export async function linkOrSignInGoogle(): Promise<{
+function isGmailAddress(email: string): boolean {
+  const lower = email.trim().toLowerCase();
+  return lower.endsWith('@gmail.com') || lower.endsWith('@googlemail.com');
+}
+
+function extractErrorEmail(err: unknown): string | undefined {
+  const email = (err as { customData?: { email?: unknown } })?.customData?.email;
+  return typeof email === 'string' && email.trim() ? email.trim() : undefined;
+}
+
+export async function signInExistingGoogleAccount(): Promise<{
   user: AuthUserSummary | null;
-  status: 'OK' | 'CREDENTIAL_IN_USE' | 'CANCELLED' | 'ERROR';
-  switchedAccount?: boolean;
+  status: 'OK' | 'NOT_REGISTERED' | 'NEEDS_PASSWORD_LINK' | 'CANCELLED' | 'ERROR';
+  attemptedEmail?: string;
   error?: string;
 }> {
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: 'select_account' });
+  suppressAuthObserverCount += 1;
   try {
-    if (auth.currentUser?.isAnonymous) {
-      const cred = await linkWithPopup(auth.currentUser, provider);
-      return { user: toAuthUserSummary(cred.user), status: 'OK', switchedAccount: false };
-    }
     const cred = await signInWithPopup(auth, provider);
-    return { user: toAuthUserSummary(cred.user), status: 'OK', switchedAccount: true };
+    const isNew = Boolean(getAdditionalUserInfo(cred)?.isNewUser);
+    if (isNew) {
+      const attemptedEmail = cred.user.email ?? undefined;
+      await deleteUser(cred.user).catch(() => {});
+      await signOut(auth).catch(() => {});
+      return {
+        user: null,
+        status: 'NOT_REGISTERED',
+        attemptedEmail,
+        error: `Účet ${attemptedEmail ?? 'Google'} zatím není zaregistrovaný. Přepnul jsem na záložku „Registrace“ — klikni na „Registrovat přes Google“ pro vytvoření nového účtu.`,
+      };
+    }
+    return { user: toAuthUserSummary(cred.user), status: 'OK' };
   } catch (err) {
     const code = (err as { code?: string })?.code ?? '';
-    if (code === 'auth/provider-already-linked' && auth.currentUser) {
-      await auth.currentUser.reload().catch(() => {});
-      return { user: toAuthUserSummary(auth.currentUser), status: 'OK', switchedAccount: false };
+    if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+      return { user: null, status: 'CANCELLED', error: formatAuthError(err) };
+    }
+    if (code === 'auth/account-exists-with-different-credential') {
+      const oauthCred = GoogleAuthProvider.credentialFromError(err as never);
+      const attemptedEmail = extractErrorEmail(err);
+      if (oauthCred && attemptedEmail) {
+        pendingGoogleLink = { email: attemptedEmail, credential: oauthCred };
+      }
+      return {
+        user: null,
+        status: 'NEEDS_PASSWORD_LINK',
+        attemptedEmail,
+        error: attemptedEmail
+          ? `E-mail ${attemptedEmail} už má účet s heslem. Zadej prosím jednou své heslo níže — přihlásím tě a oba způsoby (heslo i Google) se automaticky propojí do stejného účtu.`
+          : 'Tento e-mail už má účet s heslem. Přihlas se jednou e-mailem a heslem a účty se propojí.',
+      };
     }
     if (code === 'auth/credential-already-in-use') {
       const oauthCred = GoogleAuthProvider.credentialFromError(err as never);
       if (oauthCred) {
         try {
           const signed = await signInWithCredential(auth, oauthCred);
-          return { user: toAuthUserSummary(signed.user), status: 'OK', switchedAccount: true };
+          return { user: toAuthUserSummary(signed.user), status: 'OK' };
         } catch (signInErr) {
           return { user: null, status: 'ERROR', error: formatAuthError(signInErr) };
         }
       }
-      return { user: null, status: 'CREDENTIAL_IN_USE', error: formatAuthError(err) };
-    }
-    if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-      return { user: null, status: 'CANCELLED', error: formatAuthError(err) };
     }
     return { user: null, status: 'ERROR', error: formatAuthError(err) };
+  } finally {
+    suppressAuthObserverCount = Math.max(0, suppressAuthObserverCount - 1);
+    notifyAuthListeners();
   }
 }
 
-export async function signInExistingGoogleAccount(): Promise<{
+export async function registerWithGoogleAccount(): Promise<{
   user: AuthUserSummary | null;
+  status: 'OK' | 'NEEDS_PASSWORD_LINK' | 'CANCELLED' | 'ERROR';
+  alreadyExisted?: boolean;
+  attemptedEmail?: string;
   error?: string;
 }> {
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: 'select_account' });
   try {
     const cred = await signInWithPopup(auth, provider);
-    return { user: toAuthUserSummary(cred.user) };
+    const isNew = Boolean(getAdditionalUserInfo(cred)?.isNewUser);
+    return { user: toAuthUserSummary(cred.user), status: 'OK', alreadyExisted: !isNew };
   } catch (err) {
-    return { user: null, error: formatAuthError(err) };
+    const code = (err as { code?: string })?.code ?? '';
+    if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+      return { user: null, status: 'CANCELLED', error: formatAuthError(err) };
+    }
+    if (code === 'auth/account-exists-with-different-credential') {
+      const oauthCred = GoogleAuthProvider.credentialFromError(err as never);
+      const attemptedEmail = extractErrorEmail(err);
+      if (oauthCred && attemptedEmail) {
+        pendingGoogleLink = { email: attemptedEmail, credential: oauthCred };
+      }
+      return {
+        user: null,
+        status: 'NEEDS_PASSWORD_LINK',
+        attemptedEmail,
+        error: attemptedEmail
+          ? `E-mail ${attemptedEmail} už má účet s heslem. Přepnul jsem na „Přihlásit se“ — zadej heslo jednou a propojí se s Google.`
+          : 'Tento e-mail už má účet s heslem. Přihlas se e-mailem a heslem.',
+      };
+    }
+    if (code === 'auth/credential-already-in-use') {
+      const oauthCred = GoogleAuthProvider.credentialFromError(err as never);
+      if (oauthCred) {
+        try {
+          const signed = await signInWithCredential(auth, oauthCred);
+          return { user: toAuthUserSummary(signed.user), status: 'OK', alreadyExisted: true };
+        } catch (signInErr) {
+          return { user: null, status: 'ERROR', error: formatAuthError(signInErr) };
+        }
+      }
+    }
+    return { user: null, status: 'ERROR', error: formatAuthError(err) };
   }
 }
 
-export async function linkOrRegisterEmail(
+export async function registerEmailAccount(
   email: string,
   password: string
 ): Promise<{
   user: AuthUserSummary | null;
   status: 'OK' | 'EMAIL_IN_USE' | 'ERROR';
-  switchedAccount?: boolean;
   verificationEmailSent?: boolean;
   error?: string;
 }> {
   const trimmed = email.trim();
   try {
-    if (auth.currentUser?.isAnonymous) {
-      const credential = EmailAuthProvider.credential(trimmed, password);
-      const cred = await linkWithCredential(auth.currentUser, credential);
-      let verificationEmailSent = false;
-      if (!cred.user.emailVerified) {
-        const ver = await sendVerificationEmailToCurrentUser();
-        verificationEmailSent = ver.ok;
-      }
-      return {
-        user: toAuthUserSummary(cred.user),
-        status: 'OK',
-        switchedAccount: false,
-        verificationEmailSent,
-      };
+    if (auth.currentUser) {
+      await signOut(auth).catch(() => {});
     }
     const cred = await createUserWithEmailAndPassword(auth, trimmed, password);
     let verificationEmailSent = false;
@@ -248,27 +303,17 @@ export async function linkOrRegisterEmail(
     return {
       user: toAuthUserSummary(cred.user),
       status: 'OK',
-      switchedAccount: false,
       verificationEmailSent,
     };
   } catch (err) {
     const code = (err as { code?: string })?.code ?? '';
-    if (code === 'auth/provider-already-linked' && auth.currentUser) {
-      await auth.currentUser.reload().catch(() => {});
-      return { user: toAuthUserSummary(auth.currentUser), status: 'OK', switchedAccount: false };
-    }
     if (code === 'auth/email-already-in-use' || code === 'auth/credential-already-in-use') {
-      try {
-        const signed = await signInWithEmailAndPassword(auth, trimmed, password);
-        return { user: toAuthUserSummary(signed.user), status: 'OK', switchedAccount: true };
-      } catch {
-        return {
-          user: null,
-          status: 'EMAIL_IN_USE',
-          error:
-            'Tento e-mail už je registrovaný. Pokud byl vytvořen přes Google, přihlas se tlačítkem Google; jinak zkontroluj heslo nebo použij „Zapomenuté heslo“.',
-        };
-      }
+      return {
+        user: null,
+        status: 'EMAIL_IN_USE',
+        error:
+          'Tento e-mail už je zaregistrovaný. Přepnul jsem na „Přihlásit se“ — zadej své heslo, nebo pokud jsi účet vytvořil přes Google, použij tlačítko „Přihlásit se přes Google“.',
+      };
     }
     return { user: null, status: 'ERROR', error: formatAuthError(err) };
   }
@@ -277,12 +322,108 @@ export async function linkOrRegisterEmail(
 export async function signInEmailPassword(
   email: string,
   password: string
-): Promise<{ user: AuthUserSummary | null; error?: string }> {
+): Promise<{ user: AuthUserSummary | null; linkedGoogle?: boolean; error?: string }> {
+  const trimmed = email.trim();
   try {
-    const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
+    const cred = await signInWithEmailAndPassword(auth, trimmed, password);
+    if (pendingGoogleLink && pendingGoogleLink.email.toLowerCase() === trimmed.toLowerCase()) {
+      const toLink = pendingGoogleLink.credential;
+      pendingGoogleLink = null;
+      await linkWithCredential(cred.user, toLink).catch(() => {});
+      await cred.user.reload().catch(() => {});
+      return { user: toAuthUserSummary(auth.currentUser ?? cred.user), linkedGoogle: true };
+    }
     return { user: toAuthUserSummary(cred.user) };
   } catch (err) {
+    const code = (err as { code?: string })?.code ?? '';
+    if (
+      code === 'auth/invalid-credential' ||
+      code === 'auth/wrong-password' ||
+      code === 'auth/user-not-found'
+    ) {
+      return {
+        user: null,
+        error: isGmailAddress(trimmed)
+          ? 'Nesprávný e-mail nebo heslo. Pokud účet ještě nemáš, přepni se na „Registrace“. Pokud jsi se přihlašoval přes Google, klikni na „Přihlásit se přes Google“ výše (otevře stejný účet).'
+          : 'Nesprávný e-mail nebo heslo. Pokud účet ještě nemáš, přepni se na „Registrace“, jinak zkontroluj heslo nebo použij „Zapomenuté heslo“.',
+      };
+    }
     return { user: null, error: formatAuthError(err) };
+  }
+}
+
+export async function linkGoogleToCurrentUser(): Promise<{
+  ok: boolean;
+  user?: AuthUserSummary | null;
+  error?: string;
+}> {
+  const current = auth.currentUser;
+  if (!current || current.isAnonymous) {
+    return { ok: false, error: 'Nejprve se přihlas.' };
+  }
+  const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({
+    prompt: 'select_account',
+    ...(current.email ? { login_hint: current.email } : {}),
+  });
+  suppressAuthObserverCount += 1;
+  try {
+    const cred = await linkWithPopup(current, provider);
+    const googleEntry = cred.user.providerData.find((p) => p.providerId === 'google.com');
+    if (
+      googleEntry?.email &&
+      current.email &&
+      googleEntry.email.trim().toLowerCase() !== current.email.trim().toLowerCase()
+    ) {
+      await unlink(cred.user, 'google.com').catch(() => {});
+      await cred.user.reload().catch(() => {});
+      return {
+        ok: false,
+        user: toAuthUserSummary(auth.currentUser),
+        error: `Vybral jsi jiný Google účet (${googleEntry.email}) než je e-mail tvého klubu (${current.email}). Vyber prosím stejný e-mail.`,
+      };
+    }
+    await cred.user.reload().catch(() => {});
+    return { ok: true, user: toAuthUserSummary(auth.currentUser) };
+  } catch (err) {
+    const code = (err as { code?: string })?.code ?? '';
+    if (code === 'auth/provider-already-linked') {
+      await current.reload().catch(() => {});
+      return { ok: true, user: toAuthUserSummary(auth.currentUser) };
+    }
+    if (code === 'auth/credential-already-in-use') {
+      return { ok: false, error: 'Tento Google účet je už propojený s jiným klubem.' };
+    }
+    return { ok: false, error: formatAuthError(err) };
+  } finally {
+    suppressAuthObserverCount = Math.max(0, suppressAuthObserverCount - 1);
+    notifyAuthListeners();
+  }
+}
+
+export async function linkPasswordToCurrentUser(newPassword: string): Promise<{
+  ok: boolean;
+  user?: AuthUserSummary | null;
+  error?: string;
+}> {
+  const current = auth.currentUser;
+  if (!current || current.isAnonymous || !current.email) {
+    return { ok: false, error: 'Nejprve se přihlas.' };
+  }
+  if (newPassword.length < 6) {
+    return { ok: false, error: 'Heslo musí mít alespoň 6 znaků.' };
+  }
+  try {
+    await linkWithCredential(current, EmailAuthProvider.credential(current.email, newPassword));
+    await current.reload().catch(() => {});
+    return { ok: true, user: toAuthUserSummary(auth.currentUser) };
+  } catch (err) {
+    const code = (err as { code?: string })?.code ?? '';
+    if (code === 'auth/provider-already-linked') {
+      await current.reload().catch(() => {});
+      return { ok: true, user: toAuthUserSummary(auth.currentUser) };
+    }
+    return { ok: false, error: formatAuthError(err) };
   }
 }
 
@@ -365,7 +506,15 @@ export async function signOutFirebase(): Promise<void> {
 }
 
 export function onAuthChange(cb: (user: AuthUserSummary | null) => void): () => void {
-  return onIdTokenChanged(auth, (u) => cb(toAuthUserSummary(u)));
+  authListeners.add(cb);
+  const unsub = onIdTokenChanged(auth, (u) => {
+    if (suppressAuthObserverCount > 0) return;
+    cb(toAuthUserSummary(u));
+  });
+  return () => {
+    authListeners.delete(cb);
+    unsub();
+  };
 }
 
 const ALLOWED_PROFILE_KEYS = new Set<string>([

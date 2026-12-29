@@ -479,7 +479,7 @@ export function createEmptySpecialTeamsAndCaptaincy(): {
   };
 }
 
-function createStarterProfile(input: NewClubInput): UserClubProfile {
+function createStarterProfile(input: NewClubInput, ownerUid?: string): UserClubProfile {
   const now = Date.now();
   const starterPool = PLAYERS.filter((p) => p.baseOvr >= 75 && p.baseOvr <= 77);
 
@@ -533,6 +533,7 @@ function createStarterProfile(input: NewClubInput): UserClubProfile {
   return {
     schemaVersion: PROFILE_SCHEMA_VERSION,
     updatedAt: now,
+    ...(ownerUid ? { ownerUid } : {}),
     clubName: input.clubName.trim() || 'HC Polární Vlci',
     shortCode:
       input.shortCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 3) || 'PVL',
@@ -676,8 +677,8 @@ export function useGameStore() {
     }
   }, [profile]);
 
-  const createClub = useCallback((input: NewClubInput) => {
-    setProfile(createStarterProfile(input));
+  const createClub = useCallback((input: NewClubInput, ownerUid?: string) => {
+    setProfile(createStarterProfile(input, ownerUid));
   }, []);
 
   const updateClubIdentity = useCallback(
@@ -1305,7 +1306,7 @@ export function useGameStore() {
   }, [profile]);
 
   const importProfileJson = useCallback(
-    (jsonText: string): { ok: boolean; error?: string } => {
+    (jsonText: string, ownerUid?: string): { ok: boolean; error?: string } => {
       try {
         const parsed = JSON.parse(jsonText) as unknown;
         const normalized = normalizeProfile(parsed);
@@ -1322,6 +1323,7 @@ export function useGameStore() {
         void _ignoredOwnerUid;
         setProfile({
           ...restNormalized,
+          ...(ownerUid ? { ownerUid } : {}),
           schemaVersion: PROFILE_SCHEMA_VERSION,
           updatedAt: Date.now(),
           economyLedger: appendLedgerEntry(restNormalized.economyLedger, {

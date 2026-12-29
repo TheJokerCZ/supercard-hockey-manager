@@ -561,7 +561,7 @@ export const ClubScreen: React.FC<ClubScreenProps> = ({
                   <p className="font-heading text-[13px] font-bold t-text leading-tight truncate">
                     {account.isPermanentAccount
                       ? `Účet propojen${account.user?.email ? ` · ${account.user.email}` : ''}`
-                      : 'Host — propoj účet pro zálohu'}
+                      : 'Nepřihlášen — přihlas se pro zápasy a balíčky'}
                   </p>
                   <p className="text-[10.5px] t-text-muted truncate mt-0.5">
                     {account.syncStatus === 'SYNCING'
@@ -577,7 +577,7 @@ export const ClubScreen: React.FC<ClubScreenProps> = ({
                             minute: '2-digit',
                           })}`
                         : 'Automatická cloudová synchronizace'
-                      : 'Data jsou vázána na tento prohlížeč — propoj Google nebo e-mail'}
+                      : 'Pro balíčky, zápasy, odměny a cloud zálohu se přihlas nebo registruj'}
                   </p>
                 </div>
               </div>
@@ -586,7 +586,7 @@ export const ClubScreen: React.FC<ClubScreenProps> = ({
                   account.isPermanentAccount ? 'text-emerald-400' : 'text-[#0a9cff]'
                 }`}
               >
-                {account.isPermanentAccount ? 'Spravovat →' : 'Propojit →'}
+                {account.isPermanentAccount ? 'Spravovat →' : 'Přihlásit →'}
               </span>
             </button>
           )}

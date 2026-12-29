@@ -5,6 +5,7 @@ import {
   FlaskConical,
   Globe,
   Layers,
+  Lock,
   Play,
   Shield,
   Star,
@@ -42,6 +43,8 @@ interface HomeScreenProps {
   profile: UserClubProfile;
   power: TeamPowerSummary;
   isAdmin?: boolean;
+  isRegistered?: boolean;
+  onRequireAuth?: () => void;
   onNavigate: (tab: AppTab) => void;
   onClaimTestCupStarterBonus: () => void;
   onRecordMatchResult: (payload: MatchCompletionPayload) => void;
@@ -137,6 +140,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   profile,
   power,
   isAdmin = false,
+  isRegistered = false,
+  onRequireAuth,
   onNavigate,
   onClaimTestCupStarterBonus,
   onRecordMatchResult,
@@ -199,12 +204,34 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const capFree = Math.max(0, power.capLimit - power.capUsed);
   const capUsedPct = power.capLimit > 0 ? (power.capUsed / power.capLimit) * 100 : 0;
 
+  const handleClaimStarterBonus = () => {
+    if (!isRegistered) {
+      onRequireAuth?.();
+      return;
+    }
+    onClaimTestCupStarterBonus();
+  };
+
   const launchEventRound = (round: TestCupRound) => {
+    if (!isRegistered) {
+      onRequireAuth?.();
+      return;
+    }
     if (!cup.starterBonusClaimed) {
       onClaimTestCupStarterBonus();
     }
     setMatchCenterTab(null);
     setActiveEventRound(round);
+  };
+
+  const launchExhibitionMatch = () => {
+    if (!isRegistered) {
+      onRequireAuth?.();
+      return;
+    }
+    setMatchCenterTab(null);
+    setActiveEventRound(null);
+    setShowExhibition(true);
   };
 
   return (
@@ -269,9 +296,18 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 onClick={() => {
                   if (nextRound) launchEventRound(nextRound);
                 }}
-                className="nhl-cta-pill py-2 text-[11px]"
+                className="event-next-round-cta rounded-full py-2 px-2 text-[11px] font-extrabold inline-flex items-center justify-center gap-1"
               >
-                {cup.starterBonusClaimed ? 'Hrát Kolo 1' : '+250 mincí & Hrát K1'}
+                {!isRegistered ? (
+                  <>
+                    <Lock className="w-3 h-3" />
+                    Přihlásit & Hrát K1
+                  </>
+                ) : cup.starterBonusClaimed ? (
+                  'Hrát Kolo 1'
+                ) : (
+                  '+250 mincí & Hrát K1'
+                )}
               </button>
             </div>
           </div>
@@ -457,13 +493,93 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         {!cup.starterBonusClaimed && (
           <button
             type="button"
-            onClick={onClaimTestCupStarterBonus}
+            onClick={handleClaimStarterBonus}
             className="w-full py-2.5 px-3 rounded-xl bg-amber-500/18 border border-amber-400/45 text-amber-200 text-xs font-bold inline-flex items-center justify-center gap-1.5 hover:bg-amber-500/25 transition"
           >
-            <Coins className="w-4 h-4" />
-            Vyzvednout startovní bonus +{TEST_CUP_10_CONFIG.starterBonusCoins} mincí
+            {isRegistered ? <Coins className="w-4 h-4" /> : <Lock className="w-4 h-4" />}
+            {isRegistered
+              ? `Vyzvednout startovní bonus +${TEST_CUP_10_CONFIG.starterBonusCoins} mincí`
+              : `Přihlásit se a získat +${TEST_CUP_10_CONFIG.starterBonusCoins} mincí`}
           </button>
         )}
+
+        {/* Prominent Hero CTA: Next Event Round */}
+        {nextRound && nextOpponent ? (
+          <button
+            type="button"
+            onClick={() => launchEventRound(nextRound)}
+            className="event-next-round-cta w-full rounded-2xl p-3 text-left flex items-center justify-between gap-3 cursor-pointer"
+          >
+            <span className="w-10 h-10 rounded-xl bg-white/15 border border-white/30 flex items-center justify-center shrink-0">
+              {isRegistered ? (
+                <Swords className="w-5 h-5 text-white" />
+              ) : (
+                <Lock className="w-5 h-5 text-white" />
+              )}
+            </span>
+            <div className="flex-1 min-w-0">
+              <p className="text-[9.5px] font-extrabold uppercase tracking-wider text-sky-100/95 font-mono-num leading-none">
+                NEJBLIŽŠÍ KOLO EVENTU · K{nextRound.roundNumber}/10
+              </p>
+              <p className="font-heading text-[15px] font-extrabold text-white leading-tight mt-0.5 truncate">
+                {isRegistered
+                  ? `Odehrát ${nextRound.roundNumber}. kolo · vs. ${nextOpponent.code}`
+                  : `Přihlásit se a hrát ${nextRound.roundNumber}. kolo`}
+              </p>
+              <p className="text-[11px] text-sky-50/90 leading-tight mt-0.5 truncate">
+                {isRegistered
+                  ? `Soupeř ${nextRound.targetOvr} OVR · Až +${TEST_CUP_10_CONFIG.rewards.regWin} mincí${
+                      !cup.starterBonusClaimed ? ` (+${TEST_CUP_10_CONFIG.starterBonusCoins} bonus)` : ''
+                    }`
+                  : 'Pro odehrání kola a odměny se přihlas'}
+              </p>
+            </div>
+            <span className="w-9 h-9 rounded-full bg-white text-[#0369a1] flex items-center justify-center shrink-0 shadow">
+              <Play className="w-4 h-4 fill-current ml-0.5" />
+            </span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setMatchCenterTab('LEADERBOARD')}
+            className="event-next-round-cta w-full rounded-2xl p-3 text-left flex items-center justify-between gap-3 cursor-pointer"
+          >
+            <span className="w-10 h-10 rounded-xl bg-white/15 border border-white/30 flex items-center justify-center shrink-0">
+              <Trophy className="w-5 h-5 text-white" />
+            </span>
+            <div className="flex-1 min-w-0">
+              <p className="text-[9.5px] font-extrabold uppercase tracking-wider text-sky-100/95 font-mono-num leading-none">
+                EVENT DOKONČEN · 10/10
+              </p>
+              <p className="font-heading text-[15px] font-extrabold text-white leading-tight mt-0.5">
+                Zobrazit konečný žebříček
+              </p>
+            </div>
+            <span className="w-9 h-9 rounded-full bg-white text-[#0369a1] flex items-center justify-center shrink-0 shadow">
+              <ChevronRight className="w-5 h-5" />
+            </span>
+          </button>
+        )}
+
+        {/* 2 Secondary Event Buttons */}
+        <div className="grid grid-cols-2 gap-2 pt-0.5">
+          <button
+            type="button"
+            onClick={() => setMatchCenterTab('UPCOMING')}
+            className="nhl-outline-btn py-2 px-2 text-[11px] inline-flex items-center justify-center gap-1.5"
+          >
+            <Layers className="w-3.5 h-3.5" />
+            <span>Rozpis kol ({Math.max(0, 10 - cup.gamesPlayed)} zbývá)</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setMatchCenterTab('LEADERBOARD')}
+            className="nhl-outline-btn py-2 px-2 text-[11px] inline-flex items-center justify-center gap-1.5"
+          >
+            <Globe className="w-3.5 h-3.5" />
+            <span>Globální žebříček</span>
+          </button>
+        </div>
 
         {/* Key Player Highlight Sub-card */}
         {starCard && (
@@ -498,40 +614,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   </p>
                 </div>
               </div>
-              <span className="w-7 h-7 rounded-full bg-[#0a9cff] text-white flex items-center justify-center shrink-0">
-                <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+              <span className="w-7 h-7 rounded-full t-panel flex items-center justify-center shrink-0">
+                <ChevronRight className="w-4 h-4 t-text-sec" />
               </span>
             </button>
           </div>
         )}
-
-        {/* 3 Electric-Blue Outline Buttons */}
-        <div className="grid grid-cols-3 gap-2 pt-0.5">
-          <button
-            onClick={() => setMatchCenterTab('UPCOMING')}
-            className="nhl-outline-btn py-2 px-1.5 text-[11px] inline-flex items-center justify-center gap-1"
-          >
-            <Layers className="w-3.5 h-3.5" />
-            <span>Nejbližší</span>
-          </button>
-          <button
-            onClick={() => setMatchCenterTab('LEADERBOARD')}
-            className="nhl-outline-btn py-2 px-1.5 text-[11px] inline-flex items-center justify-center gap-1"
-          >
-            <Globe className="w-3.5 h-3.5" />
-            <span>Žebříček</span>
-          </button>
-          <button
-            onClick={() => {
-              if (nextRound) launchEventRound(nextRound);
-              else setMatchCenterTab('LEADERBOARD');
-            }}
-            className="nhl-outline-btn py-2 px-1.5 text-[11px] inline-flex items-center justify-center gap-1"
-          >
-            <Swords className="w-3.5 h-3.5" />
-            <span>{nextRound ? `Hrát K${nextRound.roundNumber}` : 'Výsledky'}</span>
-          </button>
-        </div>
       </div>
 
       {/* Team Form & Exhibition Test Card */}
@@ -588,13 +676,17 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           </div>
 
           <button
-            onClick={() => {
-              setActiveEventRound(null);
-              setShowExhibition(true);
-            }}
-            className="w-full nhl-cta-pill py-3 text-[13px]"
+            onClick={launchExhibitionMatch}
+            className="w-full nhl-cta-pill py-3 text-[13px] inline-flex items-center justify-center gap-1.5"
           >
-            Hrát exhibiční test
+            {isRegistered ? (
+              'Hrát exhibiční test'
+            ) : (
+              <>
+                <Lock className="w-3.5 h-3.5" />
+                Přihlásit se pro exhibiční test
+              </>
+            )}
           </button>
 
           <button
@@ -767,13 +859,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           profile={profile}
           teamOvr={power.avgOvr}
           initialTab={matchCenterTab}
-          onClaimStarterBonus={onClaimTestCupStarterBonus}
+          isRegistered={isRegistered}
+          onClaimStarterBonus={handleClaimStarterBonus}
           onStartEventRound={launchEventRound}
-          onStartExhibition={() => {
-            setMatchCenterTab(null);
-            setActiveEventRound(null);
-            setShowExhibition(true);
-          }}
+          onStartExhibition={launchExhibitionMatch}
           onInspectMatch={(entry) => setInspectedMatch(entry)}
           onClose={() => setMatchCenterTab(null)}
         />

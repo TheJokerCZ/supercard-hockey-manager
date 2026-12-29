@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { Loader2, LogIn, Star } from 'lucide-react';
+import { CheckCircle2, Loader2, LogIn, LogOut, Star, UserPlus } from 'lucide-react';
 import { CrestArchetype } from '../../types/game';
+import type { CloudAccountState } from '../../hooks/useCloudAccount';
 import { ALL_CREST_OPTIONS, ClubCrest } from '../club/ClubCrest';
 import { JERSEY_DESIGN_LIST, PlayerKitGraphic } from '../card/PlayerKitGraphic';
 import { GoalHornPicker } from '../audio/GoalHornPicker';
@@ -23,12 +24,14 @@ export const CLUB_PALETTES: Array<{ id: string; label: string; primary: string; 
 
 interface OnboardingScreenProps {
   onCreateClub: (input: NewClubInput) => void;
-  onOpenAccount?: () => void;
+  account: CloudAccountState;
+  onOpenAccount: (mode: 'SIGNIN' | 'REGISTER') => void;
   isCheckingCloud?: boolean;
 }
 
 export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
   onCreateClub,
+  account,
   onOpenAccount,
   isCheckingCloud = false,
 }) => {
@@ -81,6 +84,49 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
           <p className="text-xs t-text-muted mt-0.5">
             Přizpůsob klubovou identitu a otevři první balíček karet
           </p>
+
+          {account.isPermanentAccount ? (
+            <div className="mt-3 rounded-xl bg-emerald-500/12 border border-emerald-500/35 px-3 py-2 flex items-center justify-between gap-2 text-left">
+              <div className="flex items-center gap-2 min-w-0">
+                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                <p className="text-[11px] font-semibold text-emerald-200 truncate">
+                  Přihlášen: {account.user?.email ?? account.providerLabel}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void account.signOutAndClear()}
+                className="shrink-0 inline-flex items-center gap-1 rounded-lg bg-white/10 hover:bg-white/15 px-2 py-1 text-[10px] font-semibold text-white transition"
+              >
+                <LogOut className="w-3 h-3" />
+                Jiný účet / Odhlásit
+              </button>
+            </div>
+          ) : (
+            <div className="mt-3 rounded-xl bg-[#0a9cff]/10 border border-[#0a9cff]/30 p-2.5 space-y-2 text-center">
+              <p className="text-[10.5px] text-sky-100 leading-snug">
+                Pro hraní zápasů, otevírání balíčků a ukládání postupu je vyžadováno přihlášení.
+              </p>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => onOpenAccount('SIGNIN')}
+                  className="nhl-outline-btn py-1.5 text-[11px] inline-flex items-center justify-center gap-1"
+                >
+                  <LogIn className="w-3.5 h-3.5" />
+                  Přihlásit se
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenAccount('REGISTER')}
+                  className="nhl-cta-pill py-1.5 text-[11px] inline-flex items-center justify-center gap-1"
+                >
+                  <UserPlus className="w-3.5 h-3.5" />
+                  Registrovat účet
+                </button>
+              </div>
+            </div>
+          )}
 
           <div className="mt-3.5 flex items-center justify-center gap-5">
             <ClubCrest
@@ -255,15 +301,17 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
 
         <div className="t-nav p-4 pb-safe space-y-2">
           <button type="submit" className="w-full nhl-cta-pill py-3.5 text-sm">
-            Založit klub a otevřít startovní balíček
+            {account.isPermanentAccount
+              ? 'Založit klub a uložit k účtu'
+              : 'Založit klub (náhled bez přihlášení)'}
           </button>
           <p className="text-center text-[10.5px] t-text-muted">
             20 startovních karet (12 F · 6 D · 2 G) a 600 mincí
           </p>
-          {onOpenAccount && (
+          {!account.isPermanentAccount && (
             <button
               type="button"
-              onClick={onOpenAccount}
+              onClick={() => onOpenAccount('SIGNIN')}
               className="w-full pt-1 flex items-center justify-center gap-1.5 text-[11.5px] font-semibold t-accent-text hover:underline"
             >
               <LogIn className="w-3.5 h-3.5" />

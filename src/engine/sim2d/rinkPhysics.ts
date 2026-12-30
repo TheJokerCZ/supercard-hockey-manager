@@ -255,11 +255,13 @@ export function resolveExteriorGoalCageCollision(pos: {
       // Only push out if behind the goal line or hitting side mesh
       const isBehindLine = sign === 1 ? pos.x > GOAL_LINE_X + 0.1 : pos.x < -GOAL_LINE_X - 0.1;
       if (isBehindLine) {
+        const outSign = pos.y === 0 ? (Math.random() < 0.5 ? 1 : -1) : Math.sign(pos.y);
         if (Math.abs(pos.y) >= GOAL_HALF_WIDTH - 0.1) {
-          pos.y = Math.sign(pos.y || 1) * (GOAL_HALF_WIDTH + 0.38);
+          pos.y = outSign * (GOAL_HALF_WIDTH + 0.42);
           if (pos.vy !== undefined) pos.vy = -pos.vy * 0.45;
         } else {
-          pos.x = sign * (GOAL_LINE_X + GOAL_DEPTH + 0.28);
+          pos.x = sign * (GOAL_LINE_X + GOAL_DEPTH + 0.32);
+          pos.y += outSign * 0.04;
           if (pos.vx !== undefined) pos.vx = -pos.vx * 0.45;
         }
         hit = true;
@@ -267,6 +269,96 @@ export function resolveExteriorGoalCageCollision(pos: {
     }
   }
   return hit;
+}
+
+/**
+ * Checks whether a segment (x1,y1)->(x2,y2) intersects an axis-aligned box.
+ */
+function segmentIntersectsBox(
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  minX: number,
+  maxX: number,
+  minY: number,
+  maxY: number
+): boolean {
+  let t0 = 0;
+  let t1 = 1;
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const checks: Array<[number, number]> = [
+    [-dx, x1 - minX],
+    [dx, maxX - x1],
+    [-dy, y1 - minY],
+    [dy, maxY - y1],
+  ];
+  for (const [p, q] of checks) {
+    if (Math.abs(p) < 1e-6) {
+      if (q < 0) return false;
+    } else {
+      const r = q / p;
+      if (p < 0) {
+        if (r > t1) return false;
+        if (r > t0) t0 = r;
+      } else {
+        if (r < t0) return false;
+        if (r < t1) t1 = r;
+      }
+    }
+  }
+  return true;
+}
+
+/**
+ * Routes skater movement targets cleanly around the exterior goal cages so nobody
+ * ever gets trapped skating straight into the back netting.
+ */
+export function steerAroundGoalCages(
+  x: number,
+  y: number,
+  targetX: number,
+  targetY: number
+): { x: number; y: number } {
+  for (const sign of [-1, 1] as const) {
+    const frontX = sign * GOAL_LINE_X;
+    const backX = sign * (GOAL_LINE_X + GOAL_DEPTH);
+    const minX = Math.min(frontX, backX) - 0.55;
+    const maxX = Math.max(frontX, backX) + 0.55;
+    const halfY = GOAL_HALF_WIDTH + 0.65;
+    const sideSign = y >= 0 ? 1 : -1;
+
+    const isBehindLine = sign * x > GOAL_LINE_X - 0.25;
+    const targetingFront = sign * targetX < GOAL_LINE_X + 0.3;
+
+    if (isBehindLine && targetingFront && Math.abs(y) < halfY + 0.3) {
+      return {
+        x: sign * (GOAL_LINE_X + GOAL_DEPTH + 0.65),
+        y: sideSign * (GOAL_HALF_WIDTH + 1.15),
+      };
+    }
+
+    if (
+      segmentIntersectsBox(x, y, targetX, targetY, minX, maxX, -halfY, halfY)
+    ) {
+      const chooseY =
+        Math.abs(y) >= 0.15
+          ? sideSign * (GOAL_HALF_WIDTH + 1.15)
+          : (targetY >= 0 ? 1 : -1) * (GOAL_HALF_WIDTH + 1.15);
+      if (Math.abs(y) < GOAL_HALF_WIDTH + 0.9) {
+        return {
+          x: sign * (isBehindLine ? GOAL_LINE_X + GOAL_DEPTH + 0.65 : GOAL_LINE_X - 0.6),
+          y: chooseY,
+        };
+      }
+      return {
+        x: sign * (GOAL_LINE_X - 0.6),
+        y: chooseY,
+      };
+    }
+  }
+  return { x: targetX, y: targetY };
 }
 
 /**
@@ -305,8 +397,9 @@ export function stepSkaterKinematics(
   const accel = 11.5 + ((eff.zry - 50) / 49) * 8.5;
   const turnRate = 5.5 + ((eff.agi - 50) / 49) * 5.2;
 
-  const dx = sk.targetX - sk.x;
-  const dy = sk.targetY - sk.y;
+  const navTarget = steerAroundGoalCages(sk.x, sk.y, sk.targetX, sk.targetY);
+  const dx = navTarget.x - sk.x;
+  const dy = navTarget.y - sk.y;
   const d = Math.hypot(dx, dy);
 
   let desiredVx = 0;

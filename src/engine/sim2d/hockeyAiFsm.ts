@@ -63,6 +63,8 @@ import {
   clamp,
   confineToRoundedRink,
   dist2D,
+  evaluatePassCorridor,
+  evaluateShotGeometry,
   resolveExteriorGoalCageCollision,
   resolveSkaterSeparations,
   stepGoalieKinematics,
@@ -160,6 +162,9 @@ export class Continuous2DMatchEngine {
   public goalLampTimerSec = 0;
 
   public activeSituation: ActiveContextualSituation | null = null;
+  public situationLeadInSec = 0;
+  public activeStoppageBanner: { label: string; spotLabel: string } | null = null;
+  public faceoffDropAnimSec = 0;
   public lastResolution: ContextualResolutionOutcome | null = null;
   public liveTickerText = 'Týmy se staví k úvodnímu buly ve středovém kruhu.';
   public boostTokensLeft: number;
@@ -189,6 +194,17 @@ export class Continuous2DMatchEngine {
   private interactiveCooldownGameSec = 42;
   private interactiveMomentsThisPeriod = 0;
   private commercialBreaksUsed = [0, 0, 0];
+  private prevPuckX = 0;
+  private matchTempoFactor = 1.0;
+  private aiStyle = { pressure: 0, shootBias: 0, physicalBias: 0 };
+  private tempInjuries: Array<{
+    key: string;
+    playerId: string;
+    side: 'HOME' | 'AWAY';
+    slot: MatchRosterSlot;
+    returnAtCumSec: number;
+  }> = [];
+  private matchInjuryCount = 0;
   private eventCounter = 1;
   private penCounter = 1;
   private sitSeed = 1;
@@ -273,6 +289,12 @@ export class Continuous2DMatchEngine {
 
     const env = rollMatchEnvironment();
     this.refereeStrictness = env.refereeStrictness;
+    this.matchTempoFactor = 0.84 + Math.random() * 0.34;
+    this.aiStyle = {
+      pressure: (Math.random() - 0.5) * 2.4,
+      shootBias: (Math.random() - 0.5) * 0.16,
+      physicalBias: (Math.random() - 0.5) * 0.18,
+    };
     const intro = formatPreMatchIntro(
       this.homeTeam.name,
       `${this.homeTeam.starterGoalie.template.lastName} (${this.homeTeam.backupGoalie.template.lastName})`,
@@ -441,6 +463,11 @@ export class Continuous2DMatchEngine {
         out.add(p.player.template.id);
       }
     }
+    for (const ti of this.tempInjuries) {
+      if (ti.side === side) {
+        out.add(ti.playerId);
+      }
+    }
     for (const st of Object.values(this.playerStats)) {
       if (
         st.teamSide === side &&
@@ -450,6 +477,25 @@ export class Continuous2DMatchEngine {
       }
     }
     return out;
+  }
+
+  private getCumulativeGameSec(): number {
+    return (this.period - 1) * 1200 + this.clockSec;
+  }
+
+  private getFaceoffSpotLabelCs(spotId: FaceoffSpotId): string {
+    switch (spotId) {
+      case 'CENTER':
+        return 'Středový kruh';
+      case 'HOME_TOP':
+      case 'HOME_BOT':
+        return `Obranné pásmo ${this.homeTeam.shortCode}`;
+      case 'AWAY_TOP':
+      case 'AWAY_BOT':
+        return `Útočné pásmo ${this.homeTeam.shortCode}`;
+      default:
+        return 'Střední pásmo';
+    }
   }
 
   /**
@@ -638,10 +684,20 @@ export class Continuous2DMatchEngine {
     this.activeFaceoffSpot = spotId;
     const spot = FACEOFF_SPOTS[spotId];
     this.phase = 'FACEOFF_SETUP';
-    this.phaseTimerSec = 1.0;
+    this.phaseTimerSec = 1.25;
     this.activeSituation = null;
+    this.situationLeadInSec = 0;
     this.pendingExecution = null;
     this.delayedPenalty = null;
+    if (!this.activeStoppageBanner) {
+      this.activeStoppageBanner = {
+        label:
+          this.clockSec === 0
+            ? `ZAČÁTEK ${this.period === 4 ? 'PRODLOUŽENÍ' : `${this.period}. TŘETINY`}`
+            : 'VHAZOVÁNÍ',
+        spotLabel: this.getFaceoffSpotLabelCs(spotId),
+      };
+    }
 
     if (!this.icingLock.HOME) {
       this.activeHomeLineNum = this.pickNextRotationLine('HOME');
@@ -684,33 +740,103 @@ export class Continuous2DMatchEngine {
     ): SimSkaterEntity[] => {
       const slots = this.selectDesiredUnitSlots(side, lineNum, count);
       const assigned = this.assignRolesToSlots(slots);
-      const dir = side === 'HOME' ? -1 : 1; // HOME stands on left (-X) side of faceoff dot
+      const dir = side === 'HOME' ? -1 : 1; // HOME stands on left (-X) side of dot
+      const attDir = side === 'HOME' ? 1 : -1;
+      const isTop = spot.y < 0;
+      const boardSign = isTop ? -1 : 1;
+      const slotSign = -boardSign;
+      const isCenterSpot = spotId === 'CENTER';
+      const isEndZone =
+        spotId === 'HOME_TOP' ||
+        spotId === 'HOME_BOT' ||
+        spotId === 'AWAY_TOP' ||
+        spotId === 'AWAY_BOT';
+      const isAttackingZone = isEndZone && spot.x * attDir > 0;
 
-      const roleOffset = (role: SkaterRoleOnIce): { dx: number; dy: number } => {
+      const roleTarget = (role: SkaterRoleOnIce): { x: number; y: number } => {
+        if (isCenterSpot) {
+          if (count === 3) {
+            switch (role) {
+              case 'C':
+                return { x: dir * 0.88, y: 0 };
+              case 'LW':
+                return { x: dir * 1.2, y: -4.85 };
+              default:
+                return { x: dir * 6.6, y: 1.4 };
+            }
+          }
+          switch (role) {
+            case 'C':
+              return { x: dir * 0.88, y: 0 };
+            case 'LW':
+              return { x: dir * 1.15, y: -4.85 };
+            case 'RW':
+              return { x: dir * 1.15, y: 4.85 };
+            case 'LD':
+              return { x: dir * 7.2, y: -4.2 };
+            case 'RD':
+              return { x: dir * 7.2, y: 4.2 };
+            case 'EXTRA':
+              return { x: dir * 3.8, y: 0 };
+          }
+        }
+
+        if (isEndZone) {
+          if (isAttackingZone) {
+            const boardWinger = isTop ? 'LW' : 'RW';
+            const slotWinger = isTop ? 'RW' : 'LW';
+            const strongPoint = isTop ? 'LD' : 'RD';
+            if (role === 'C') return { x: spot.x - attDir * 0.88, y: spot.y };
+            if (role === boardWinger)
+              return { x: spot.x - attDir * 0.55, y: spot.y + boardSign * 4.85 };
+            if (role === slotWinger)
+              return { x: spot.x - attDir * 1.05, y: spot.y + slotSign * 4.85 };
+            if (role === strongPoint) return { x: attDir * 10.6, y: spot.y * 0.98 };
+            if (role === 'EXTRA') return { x: attDir * 14.8, y: slotSign * 1.4 };
+            return { x: attDir * 10.9, y: slotSign * 2.6 };
+          }
+          // Defending end-zone alignment (nobody inside crease or behind goal line)
+          const creaseD = isTop ? 'LD' : 'RD';
+          const boardD = isTop ? 'RD' : 'LD';
+          const slotWinger = isTop ? 'RW' : 'LW';
+          if (role === 'C') return { x: spot.x - attDir * 0.88, y: spot.y };
+          if (role === creaseD)
+            return { x: spot.x - attDir * 2.55, y: spot.y + slotSign * 3.85 };
+          if (role === boardD)
+            return { x: spot.x - attDir * 2.15, y: spot.y + boardSign * 4.35 };
+          if (count === 4 && role === 'LW')
+            return { x: spot.x - attDir * 0.45, y: spot.y + slotSign * 4.85 };
+          if (role === slotWinger)
+            return { x: spot.x - attDir * 0.45, y: spot.y + slotSign * 4.85 };
+          return { x: spot.x - attDir * 0.45, y: spot.y + boardSign * 4.85 };
+        }
+
+        // Neutral-zone dots
         switch (role) {
           case 'C':
-            return { dx: dir * 0.95, dy: 0 };
+            return { x: spot.x + dir * 0.88, y: spot.y };
           case 'LW':
-            return { dx: dir * 2.2, dy: -4.4 };
+            return { x: spot.x + dir * 1.45, y: isTop ? spot.y - 4.3 : spot.y - 4.7 };
           case 'RW':
-            return { dx: dir * 2.2, dy: 4.4 };
+            return { x: spot.x + dir * 1.45, y: isTop ? spot.y + 4.7 : spot.y + 4.3 };
           case 'LD':
-            return { dx: dir * 6.2, dy: -3.4 };
+            return { x: clamp(spot.x + dir * 6.8, -22.5, 22.5), y: -3.8 };
           case 'RD':
-            return { dx: dir * 6.2, dy: 3.4 };
+            return { x: clamp(spot.x + dir * 6.8, -22.5, 22.5), y: 3.8 };
           case 'EXTRA':
-            return { dx: dir * 3.8, dy: 0 };
+            return { x: spot.x + dir * 3.6, y: 0 };
         }
       };
 
       return assigned.map(({ slot, role }) => {
-        const off = roleOffset(role);
-        const tx = clamp(spot.x + off.dx, -GOAL_LINE_X + 2.2, GOAL_LINE_X - 2.2);
-        const ty = clamp(spot.y + off.dy, -RINK_HALF_WID + 1.6, RINK_HALF_WID - 1.6);
+        const tgt = roleTarget(role);
+        const tx = clamp(tgt.x, -GOAL_LINE_X + 2.4, GOAL_LINE_X - 2.4);
+        const ty = clamp(tgt.y, -RINK_HALF_WID + 1.5, RINK_HALF_WID - 1.5);
         const prev = existing.find((e) => e.slot.template.id === slot.template.id);
         if (!prev) {
           this.ensureStatLine(slot, side).shifts += 1;
         }
+        const aimAngle = Math.atan2(spot.y - ty, spot.x - tx);
         return {
           id: `${side}:${slot.template.id}`,
           side,
@@ -720,8 +846,8 @@ export class Continuous2DMatchEngine {
           y: snapPositions ? ty : prev ? prev.y : BENCH_DOORS[side].y,
           vx: 0,
           vy: 0,
-          heading: side === 'HOME' ? 0 : Math.PI,
-          stickAngle: side === 'HOME' ? 0.2 : Math.PI + 0.2,
+          heading: aimAngle,
+          stickAngle: aimAngle,
           targetX: tx,
           targetY: ty,
           stamina: this.getPlayerStamina(side, slot),
@@ -741,6 +867,7 @@ export class Continuous2DMatchEngine {
     this.puck.passTargetId = null;
     this.puck.x = spot.x;
     this.puck.y = spot.y;
+    this.prevPuckX = spot.x;
     this.puck.vx = 0;
     this.puck.vy = 0;
     this.puck.trail = [];
@@ -798,10 +925,12 @@ export class Continuous2DMatchEngine {
       winners[0];
     const winCenter = winSide === 'HOME' ? hCenter : aCenter;
 
+    this.activeStoppageBanner = null;
+    this.faceoffDropAnimSec = 0.42;
     this.emitAudio({ type: 'WHISTLE', style: 'faceoff' });
     this.givePuckToSkater(winTarget, winCenter.slot);
     this.phase = 'LIVE_PLAY';
-    this.actionDecisionTimerSec = 0.55;
+    this.actionDecisionTimerSec = 0.45;
 
     this.liveTickerText = `${winCenter.slot.template.lastName} (${
       winSide === 'HOME' ? this.homeTeam.shortCode : this.awayTeam.shortCode
@@ -863,19 +992,31 @@ export class Continuous2DMatchEngine {
     );
   }
 
-  private canTriggerInteractiveSituation(): boolean {
-    if (this.interactiveCooldownGameSec > 0) return false;
+  private canTriggerInteractiveSituation(isEmergencyBreakaway = false): boolean {
+    if (isEmergencyBreakaway) {
+      if (this.interactiveCooldownGameSec > 28) return false;
+    } else if (this.interactiveCooldownGameSec > 0) {
+      return false;
+    }
     const preset = MATCH_LENGTH_PRESETS[this.lengthMode];
     const maxCap =
       this.period === 4 ? preset.otMoments : preset.momentsRange[1];
-    return this.interactiveMomentsThisPeriod < maxCap;
+    return this.interactiveMomentsThisPeriod < maxCap + (isEmergencyBreakaway ? 2 : 1);
   }
 
   private getInteractiveSpacingGameSec(): number {
-    if (this.period === 4) return 65;
-    if (this.lengthMode === 'QUICK') return 310;
-    if (this.lengthMode === 'FULL') return 148;
-    return 205;
+    const base =
+      this.period === 4
+        ? 52
+        : this.lengthMode === 'QUICK'
+        ? 220
+        : this.lengthMode === 'FULL'
+        ? 105
+        : 145;
+    return Math.max(
+      24,
+      (base * (0.55 + Math.random() * 0.85)) / Math.max(0.7, this.matchTempoFactor)
+    );
   }
 
   private openInteractiveSituation(
@@ -914,6 +1055,7 @@ export class Continuous2DMatchEngine {
     });
 
     this.activeSituation = sit;
+    this.situationLeadInSec = (opts?.phase ?? 1) === 1 ? 0.65 : 0.25;
     this.phase = 'SITUATION_SLOWMO';
     this.aiDecisionDelaySec = 0.45;
     if ((opts?.phase ?? 1) === 1) {
@@ -1291,9 +1433,33 @@ export class Continuous2DMatchEngine {
           kind: 'BLOCK',
           importance: 'IMPORTANT',
           headline: `Obětavý blok! ${blockerSlot.template.fullName} padl do střely!`,
-          detail: 'Puk se odrazil od chráničů mimo nebezpečný prostor, hra pokračuje!',
+          detail: 'Puk se odrazil od chráničů mimo nebezpečný prostor.',
           duelBadge: res.duelBadge,
         });
+        if (Math.random() < 0.24) {
+          const defTeam = defSide === 'HOME' ? this.homeTeam : this.awayTeam;
+          const stopTxt = formatStoppageText('BLOCKED_NETTING', defTeam.name);
+          this.pushEvent({
+            period: this.period,
+            timeStr,
+            cumTimeStr,
+            teamSide: defSide,
+            kind: 'STOPPAGE',
+            importance: 'DETAIL',
+            headline: stopTxt.headline,
+            detail: stopTxt.detail,
+          });
+          const spot: FaceoffSpotId =
+            defSide === 'AWAY'
+              ? this.puck.y < 0
+                ? 'AWAY_TOP'
+                : 'AWAY_BOT'
+              : this.puck.y < 0
+              ? 'HOME_TOP'
+              : 'HOME_BOT';
+          this.triggerWhistleStoppage(spot, 'PUK V HLEDIŠTI');
+          return;
+        }
         this.puck.carrierId = null;
         this.puck.flightKind = 'LOOSE';
         this.puck.vx = isUserBlocking ? 7.5 : -7.5;
@@ -1466,25 +1632,29 @@ export class Continuous2DMatchEngine {
     this.triggerWhistleStoppage(spot);
   }
 
-  private triggerWhistleStoppage(spot: FaceoffSpotId): void {
+  private triggerWhistleStoppage(spot: FaceoffSpotId, bannerLabel?: string): void {
     this.emitAudio({ type: 'WHISTLE', style: 'stoppage' });
     this.nextStoppageSpot = spot;
+    this.activeStoppageBanner = {
+      label: bannerLabel ?? 'PŘERUŠENÍ HRY',
+      spotLabel: this.getFaceoffSpotLabelCs(spot),
+    };
     this.phase = 'STOPPAGE_WHISTLE';
-    this.phaseTimerSec = 0.85;
+    this.phaseTimerSec = 1.05;
     this.puck.carrierId = null;
     this.puck.vx = 0;
     this.puck.vy = 0;
 
-    // Commercial break check (up to 3 per reg period, never after icing)
+    // Organic mid-period media rest (at most 1 per reg period, never after icing)
     const pIdx = Math.min(2, this.period - 1);
     if (
       this.period <= 3 &&
       !this.icingLock.HOME &&
       !this.icingLock.AWAY &&
-      this.commercialBreaksUsed[pIdx] < 3 &&
-      ((this.clockSec >= 350 && this.commercialBreaksUsed[pIdx] === 0) ||
-        (this.clockSec >= 630 && this.commercialBreaksUsed[pIdx] === 1) ||
-        (this.clockSec >= 880 && this.commercialBreaksUsed[pIdx] === 2))
+      this.commercialBreaksUsed[pIdx] < 1 &&
+      this.clockSec > 520 &&
+      this.clockSec < 820 &&
+      Math.random() < 0.45
     ) {
       this.commercialBreaksUsed[pIdx] += 1;
       for (const [side, team] of [
@@ -1510,6 +1680,111 @@ export class Continuous2DMatchEngine {
         detail: txt.detail,
       });
     }
+  }
+
+  private maybeTriggerInjuryStoppage(
+    victim: SimSkaterEntity,
+    causeLabel: string,
+    baseProb: number
+  ): boolean {
+    if (this.matchInjuryCount >= 2) return false;
+    const isFatigued = victim.stamina < 42;
+    if (Math.random() >= baseProb * (isFatigued ? 1.6 : 1.0)) return false;
+
+    this.matchInjuryCount += 1;
+    const vSt = this.ensureStatLine(victim.slot, victim.side);
+    const vTeam = victim.side === 'HOME' ? this.homeTeam : this.awayTeam;
+    const cumSec = this.getCumulativeGameSec();
+    const timeStr = formatClockAsc(this.clockSec);
+    const cumTimeStr = formatCumulativeClock(this.period, this.clockSec);
+    const roll = Math.random();
+
+    if (roll < 0.55) {
+      // Minor: temporary locker-room treatment with live in-match return
+      this.tempInjuries.push({
+        key: `${victim.side}:${victim.slot.template.id}`,
+        playerId: victim.slot.template.id,
+        side: victim.side,
+        slot: victim.slot,
+        returnAtCumSec: cumSec + 240 + Math.random() * 320,
+      });
+      vSt.injuryOccurred = {
+        status: 'SHAKEN',
+        games: 1,
+        note: 'Otřesen po souboji — po ošetření se vrátil do hry',
+      };
+      this.pushEvent({
+        period: this.period,
+        timeStr,
+        cumTimeStr,
+        teamSide: victim.side,
+        kind: 'INJURY',
+        importance: 'IMPORTANT',
+        headline: `Otřesený ${victim.slot.template.fullName} zamířil s lékařem do kabiny (návrat do hry je možný)`,
+        detail: `${causeLabel}. Tým musí dočasně hrát bez něj.`,
+      });
+    } else if (roll < 0.88) {
+      // Moderate: out for rest of match + 1-2 games
+      const games = 1 + Math.floor(Math.random() * 2);
+      vSt.injuryOccurred = {
+        status: 'INJURED',
+        games,
+        note: `${causeLabel} (chybí ${games} záp.)`,
+      };
+      this.pushEvent({
+        period: this.period,
+        timeStr,
+        cumTimeStr,
+        teamSide: victim.side,
+        kind: 'INJURY',
+        importance: 'IMPORTANT',
+        headline: `Zranění! ${victim.slot.template.fullName} dnešní utkání nedohraje (chybí ${games} záp.)`,
+        detail: `${causeLabel}. Lékařské vyšetření potvrdilo výpadek na ${games} utkání.`,
+      });
+    } else {
+      // Serious: out for rest of match + 3-5 games
+      const games = 3 + Math.floor(Math.random() * 3);
+      vSt.injuryOccurred = {
+        status: 'INJURED',
+        games,
+        note: `${causeLabel} (vážnější, chybí ${games} záp.)`,
+      };
+      this.pushEvent({
+        period: this.period,
+        timeStr,
+        cumTimeStr,
+        teamSide: victim.side,
+        kind: 'INJURY',
+        importance: 'IMPORTANT',
+        headline: `Vážnější zranění! ${victim.slot.template.fullName} odkulhal do kabin (mimo hru ${games} záp.)`,
+        detail: `${causeLabel}. Hráče čeká delší rekonvalescence.`,
+      });
+    }
+
+    const stopTxt = formatStoppageText('INJURY_STOP', vTeam.name, victim.slot.template.lastName);
+    this.pushEvent({
+      period: this.period,
+      timeStr,
+      cumTimeStr,
+      teamSide: victim.side,
+      kind: 'STOPPAGE',
+      importance: 'DETAIL',
+      headline: stopTxt.headline,
+      detail: stopTxt.detail,
+    });
+
+    const spot: FaceoffSpotId =
+      this.puck.x > BLUE_LINE_X
+        ? this.puck.y < 0
+          ? 'AWAY_TOP'
+          : 'AWAY_BOT'
+        : this.puck.x < -BLUE_LINE_X
+        ? this.puck.y < 0
+          ? 'HOME_TOP'
+          : 'HOME_BOT'
+        : 'CENTER';
+    this.triggerWhistleStoppage(spot, 'ZRANĚNÍ');
+    return true;
   }
 
   private clearMinorPenaltyOnPPG(defendingSide: 'HOME' | 'AWAY'): void {
@@ -1690,6 +1965,7 @@ export class Continuous2DMatchEngine {
 
     // Decay visual effects
     if (this.cameraShake > 0) this.cameraShake = Math.max(0, this.cameraShake - dt * 1.4);
+    if (this.faceoffDropAnimSec > 0) this.faceoffDropAnimSec = Math.max(0, this.faceoffDropAnimSec - dt);
     if (this.goalLampTimerSec > 0) {
       this.goalLampTimerSec = Math.max(0, this.goalLampTimerSec - dt);
       if (this.goalLampTimerSec <= 0) this.goalLampSide = null;
@@ -1719,7 +1995,12 @@ export class Continuous2DMatchEngine {
 
     // Interactive Bullet-Time Slow-Mo
     if (this.phase === 'SITUATION_SLOWMO') {
-      const slowDt = dt * 0.055;
+      if (autoResolveSituations) {
+        this.situationLeadInSec = 0;
+      } else if (this.situationLeadInSec > 0) {
+        this.situationLeadInSec = Math.max(0, this.situationLeadInSec - dt);
+      }
+      const slowDt = this.situationLeadInSec > 0 ? dt * 0.16 : dt * 0.035;
       for (const sk of [...this.homeSkaters, ...this.awaySkaters]) {
         stepSkaterKinematics(sk, slowDt, true, this.puck.carrierId === sk.id);
       }
@@ -1795,8 +2076,20 @@ export class Continuous2DMatchEngine {
     // Faceoff Alignment & Puck Drop
     if (this.phase === 'FACEOFF_SETUP') {
       this.phaseTimerSec -= dt;
+      const spot = FACEOFF_SPOTS[this.activeFaceoffSpot];
       for (const sk of [...this.homeSkaters, ...this.awaySkaters]) {
-        stepSkaterKinematics(sk, dt * 1.35, false, false);
+        if (this.phaseTimerSec < 0.35) {
+          const snapT = clamp(dt * 12, 0, 1);
+          sk.x += (sk.targetX - sk.x) * snapT;
+          sk.y += (sk.targetY - sk.y) * snapT;
+          sk.vx = 0;
+          sk.vy = 0;
+          const aim = Math.atan2(spot.y - sk.y, spot.x - sk.x);
+          sk.heading = aim;
+          sk.stickAngle = aim;
+        } else {
+          stepSkaterKinematics(sk, dt * 2.2, false, false);
+        }
       }
       stepGoalieKinematics(this.homeGoalie, this.puck, dt, false);
       stepGoalieKinematics(this.awayGoalie, this.puck, dt, false);
@@ -1851,6 +2144,26 @@ export class Continuous2DMatchEngine {
         this.scratches.push({ x1: prevX, y1: prevY, x2: sk.x, y2: sk.y, alpha: 0.26 });
         if (this.scratches.length > 160) this.scratches.shift();
       }
+      // Turnover abort: if opponent gains possession and changer is still far from bench & needed back
+      if (sk.changingToSlot) {
+        const door = BENCH_DOORS[sk.side];
+        const carrier = this.findSkaterById(this.puck.carrierId);
+        const possSide = carrier ? carrier.side : this.puck.lastTouchSide;
+        if (possSide !== sk.side && dist2D(sk.x, sk.y, door.x, door.y) > 5.5) {
+          const teamList = sk.side === 'HOME' ? this.homeSkaters : this.awaySkaters;
+          const attDir = sk.side === 'HOME' ? 1 : -1;
+          const activeDefsBack = teamList.filter(
+            (t) =>
+              t.id !== sk.id &&
+              !t.changingToSlot &&
+              t.recoverySec <= 0 &&
+              t.x * attDir < this.puck.x * attDir
+          ).length;
+          if (activeDefsBack < 2) {
+            sk.changingToSlot = null;
+          }
+        }
+      }
       // Complete on-the-fly bench swap when skater reaches bench door!
       if (sk.changingToSlot) {
         const door = BENCH_DOORS[sk.side];
@@ -1904,6 +2217,31 @@ export class Continuous2DMatchEngine {
         headline: `${tName} v plném počtu`,
         detail: `${ex.player.template.lastName} naskakuje z trestné lavice přímo do hry!`,
       });
+    }
+
+    // Check temporary minor-injury returns after locker-room treatment
+    if (this.tempInjuries.length > 0) {
+      const cumSec = this.getCumulativeGameSec();
+      const returned: typeof this.tempInjuries = [];
+      this.tempInjuries = this.tempInjuries.filter((ti) => {
+        if (cumSec >= ti.returnAtCumSec) {
+          returned.push(ti);
+          return false;
+        }
+        return true;
+      });
+      for (const r of returned) {
+        this.pushEvent({
+          period: this.period,
+          timeStr: formatClockAsc(this.clockSec),
+          cumTimeStr: formatCumulativeClock(this.period, this.clockSec),
+          teamSide: r.side,
+          kind: 'INJURY',
+          importance: 'IMPORTANT',
+          headline: `#${r.slot.template.number} ${r.slot.template.fullName} se po ošetření vrací na střídačku a pokračuje v zápase!`,
+          detail: 'Lékaři dali hráči zelenou pro návrat do utkání.',
+        });
+      }
     }
 
     // Dynamically adjust on-ice skater count if extra attacker / returning penalty skater enters or leaves
@@ -2045,25 +2383,149 @@ export class Continuous2DMatchEngine {
   }
 
   private checkOnTheFlyLineChanges(): void {
-    // Only change on the fly when puck is near neutral zone or dumped, never in immediate danger
-    if (Math.abs(this.puck.x) > 19.5) return;
+    const carrier = this.findSkaterById(this.puck.carrierId);
+    const possSide = carrier ? carrier.side : this.puck.lastTouchSide;
+    const counts = this.getSkaterCounts(this.period === 4);
 
     for (const side of ['HOME', 'AWAY'] as const) {
       if (this.icingLock[side]) continue;
-      if (this.shiftElapsedGameSec[side] < 48) continue;
-
+      const isPK = side === 'HOME' ? counts.awayHasPP : counts.homeHasPP;
+      const shiftThreshold = isPK ? 44 : 58 + (side === 'HOME' ? 0 : 4);
       const list = side === 'HOME' ? this.homeSkaters : this.awaySkaters;
-      if (list.some((s) => s.changingToSlot !== null)) continue;
+      const currentlyChanging = list.filter((s) => s.changingToSlot !== null).length;
 
-      const nextLine = this.pickNextRotationLine(side);
-      if (side === 'HOME') this.activeHomeLineNum = nextLine;
-      else this.activeAwayLineNum = nextLine;
-      this.shiftElapsedGameSec[side] = 0;
+      // Finish staggered wave first before rotating again
+      const currentLineNum = side === 'HOME' ? this.activeHomeLineNum : this.activeAwayLineNum;
+      const desiredSlots = this.selectDesiredUnitSlots(side, currentLineNum, list.length);
+      const unswappedNeedChange = list.filter(
+        (s) =>
+          !s.changingToSlot &&
+          s.id !== this.puck.carrierId &&
+          !desiredSlots.some((ds) => ds.template.id === s.slot.template.id)
+      );
 
-      const nextSlots = this.selectDesiredUnitSlots(side, nextLine, list.length);
-      for (let i = 0; i < list.length; i++) {
-        const sk = list[i];
-        if (sk.id === this.puck.carrierId) continue;
+      const attDir = side === 'HOME' ? 1 : -1;
+      const opps = side === 'HOME' ? this.awaySkaters : this.homeSkaters;
+      const minOppDistToPuck = opps.reduce(
+        (best, o) => Math.min(best, dist2D(o.x, o.y, this.puck.x, this.puck.y)),
+        999
+      );
+      const isSafeToChange =
+        (possSide === side &&
+          (this.puck.x * attDir > -6.0 || minOppDistToPuck > 6.5)) ||
+        (!carrier && this.puck.x * attDir > 8.0 && this.puck.vx * attDir >= -1.5);
+
+      const lineAvgStamina =
+        list.reduce((acc, s) => acc + s.stamina, 0) / Math.max(1, list.length);
+      const isRareBadChange =
+        !isSafeToChange &&
+        this.shiftElapsedGameSec[side] > 78 &&
+        lineAvgStamina < 40 &&
+        Math.abs(this.puck.x) < 14 &&
+        Math.random() < 0.045;
+
+      // Check if it's time to initiate a new line shift
+      const needNewRotation =
+        this.shiftElapsedGameSec[side] >= shiftThreshold && currentlyChanging === 0;
+      const continueWave = unswappedNeedChange.length > 0 && this.shiftElapsedGameSec[side] < 24;
+
+      if (!needNewRotation && !continueWave) continue;
+      if (!isSafeToChange && !isRareBadChange) continue;
+      if (currentlyChanging >= 2) continue;
+
+      if (needNewRotation) {
+        // Rare bench minor penalty on sloppy tired change
+        if (
+          isRareBadChange &&
+          Math.random() < 0.14 &&
+          this.period <= 3 &&
+          this.activePenalties.length < 2 &&
+          !this.delayedPenalty
+        ) {
+          const team = side === 'HOME' ? this.homeTeam : this.awayTeam;
+          const server = list[0]?.slot ?? team.lines[0].lw;
+          const pIdx = Math.min(3, this.period - 1);
+          const offStats = side === 'HOME' ? this.homeStats : this.awayStats;
+          const oppStats = side === 'HOME' ? this.awayStats : this.homeStats;
+          this.activePenalties.push({
+            id: `pen2d-${this.penCounter++}`,
+            side,
+            player: server,
+            remainingSec: 120,
+            totalSec: 120,
+            isMajor: false,
+            isDoubleMinor: false,
+            isCoincidental: false,
+            reason: 'příliš mnoho hráčů na ledě',
+          });
+          offStats.penaltyMinutes += 2;
+          offStats.periodPIM[pIdx] += 2;
+          oppStats.powerPlays += 1;
+          this.ensureStatLine(server, side).pim += 2;
+          const txt = formatPenaltyText(
+            'BENCH',
+            team.name,
+            server.template.fullName,
+            'příliš mnoho hráčů na ledě'
+          );
+          this.pushEvent({
+            period: this.period,
+            timeStr: formatClockAsc(this.clockSec),
+            cumTimeStr: formatCumulativeClock(this.period, this.clockSec),
+            teamSide: side,
+            kind: 'PENALTY',
+            importance: 'PENALTY',
+            headline: txt.headline,
+            detail: txt.detail,
+          });
+          this.triggerWhistleStoppage(
+            this.puck.x > 0
+              ? this.puck.y < 0
+                ? 'NEU_AWAY_TOP'
+                : 'NEU_AWAY_BOT'
+              : this.puck.y < 0
+              ? 'NEU_HOME_TOP'
+              : 'NEU_HOME_BOT',
+            'VYLOUČENÍ (LAVICE)'
+          );
+          return;
+        }
+
+        const nextLine = this.pickNextRotationLine(side);
+        if (side === 'HOME') this.activeHomeLineNum = nextLine;
+        else this.activeAwayLineNum = nextLine;
+        this.shiftElapsedGameSec[side] = 0;
+      }
+
+      const activeLineNow = side === 'HOME' ? this.activeHomeLineNum : this.activeAwayLineNum;
+      const nextSlots = this.selectDesiredUnitSlots(side, activeLineNow, list.length);
+      const maxToSend = 2 - currentlyChanging;
+      let sent = 0;
+      let defsChanging = list.filter(
+        (s) => s.changingToSlot && (s.roleOnIce === 'LD' || s.roleOnIce === 'RD')
+      ).length;
+      const deepOffZone = this.puck.x * attDir > 12;
+
+      // Prioritize tired Forwards before Defensemen
+      const candidates = list
+        .filter(
+          (s) =>
+            !s.changingToSlot &&
+            s.id !== this.puck.carrierId &&
+            !nextSlots.some((ns) => ns.template.id === s.slot.template.id)
+        )
+        .sort((a, b) => {
+          const aIsD = a.roleOnIce === 'LD' || a.roleOnIce === 'RD' ? 1 : 0;
+          const bIsD = b.roleOnIce === 'LD' || b.roleOnIce === 'RD' ? 1 : 0;
+          if (aIsD !== bIsD) return aIsD - bIsD;
+          return a.stamina - b.stamina;
+        });
+
+      for (const sk of candidates) {
+        if (sent >= maxToSend) break;
+        const isDef = sk.roleOnIce === 'LD' || sk.roleOnIce === 'RD';
+        if (isDef && defsChanging >= 1 && !deepOffZone) continue;
+
         const replacement = nextSlots.find(
           (ns) =>
             !list.some(
@@ -2074,44 +2536,96 @@ export class Continuous2DMatchEngine {
         );
         if (replacement && replacement.template.id !== sk.slot.template.id) {
           sk.changingToSlot = replacement;
+          sent += 1;
+          if (isDef) defsChanging += 1;
         }
       }
     }
   }
 
   /**
-   * Computes authentic 5-man / 4-man / 3-man hockey formation targets for every skater on ice
-   * based on puck zone, possession side, forecheck pressure, and bench changes.
+   * Computes authentic 5-man / 4-man / 3-man / PP 1-3-1 hockey formation targets for every
+   * skater on ice based on puck zone, possession side, man advantage, and bench changes.
    */
   private updateTacticalTargets(): void {
     const carrier = this.findSkaterById(this.puck.carrierId);
     const possSide = carrier ? carrier.side : this.puck.lastTouchSide;
     const px = this.puck.x;
     const py = this.puck.y;
+    const activeHomeCount = this.homeSkaters.filter((s) => !s.changingToSlot).length;
+    const activeAwayCount = this.awaySkaters.filter((s) => !s.changingToSlot).length;
 
-    for (const [side, list] of [
-      ['HOME', this.homeSkaters],
-      ['AWAY', this.awaySkaters],
+    for (const [side, list, oppList] of [
+      ['HOME', this.homeSkaters, this.awaySkaters],
+      ['AWAY', this.awaySkaters, this.homeSkaters],
     ] as const) {
       const attDir = side === 'HOME' ? 1 : -1; // HOME attacks +X, AWAY attacks -X
       const hasPoss = possSide === side;
       const relPuckX = px * attDir; // > 8.8 means puck is in this side's offensive zone!
+      const sideHasAdvantage =
+        side === 'HOME'
+          ? activeHomeCount > activeAwayCount
+          : activeAwayCount > activeHomeCount;
 
-      // Nearest non-changing skater to a loose puck chases it!
+      // Nearest non-changing skater to a loose puck chases it (respecting pickupCooldownSec)!
       let chaserId: string | null = null;
+      let secondChaserId: string | null = null;
       if (!carrier) {
-        let bestD = 999;
-        for (const s of list) {
-          if (s.changingToSlot || s.recoverySec > 0) continue;
-          const d = dist2D(s.x, s.y, px, py);
-          if (d < bestD) {
-            bestD = d;
-            chaserId = s.id;
+        const sortedLoose = list
+          .filter((s) => !s.changingToSlot && s.recoverySec <= 0)
+          .sort((a, b) => {
+            const aReady = a.pickupCooldownSec <= 0 ? 0 : 1;
+            const bReady = b.pickupCooldownSec <= 0 ? 0 : 1;
+            if (aReady !== bReady) return aReady - bReady;
+            const apx = px + this.puck.vx * 0.22;
+            const apy = py + this.puck.vy * 0.22;
+            return dist2D(a.x, a.y, apx, apy) - dist2D(b.x, b.y, apx, apy);
+          });
+
+        if (sortedLoose.length > 0) {
+          chaserId = sortedLoose[0].id;
+          if (sideHasAdvantage && relPuckX > BLUE_LINE_X - 1.5 && sortedLoose.length > 1) {
+            secondChaserId = sortedLoose[1].id;
+          }
+        } else {
+          // Emergency fallback: abort nearest changing skater so somebody ALWAYS pursues loose puck
+          const nearestChanger = [...list].sort(
+            (a, b) => dist2D(a.x, a.y, px, py) - dist2D(b.x, b.y, px, py)
+          )[0];
+          if (nearestChanger) {
+            nearestChanger.changingToSlot = null;
+            chaserId = nearestChanger.id;
           }
         }
       }
 
-      for (const sk of list) {
+      // Strong-side defending presser for natural box/gap defense
+      let primaryDefPresserId: string | null = null;
+      if (!hasPoss && relPuckX < -BLUE_LINE_X) {
+        const defCands = list.filter(
+          (s) =>
+            !s.changingToSlot &&
+            s.recoverySec <= 0 &&
+            (s.roleOnIce === 'C' || s.roleOnIce === 'LD' || s.roleOnIce === 'RD')
+        );
+        if (defCands.length > 0) {
+          defCands.sort((a, b) => dist2D(a.x, a.y, px, py) - dist2D(b.x, b.y, px, py));
+          primaryDefPresserId = defCands[0].id;
+        }
+      }
+
+      // Adaptive AI opponent pressure shifts dynamically by score & period
+      const awayScoreLead = this.awayStats.goals - this.homeStats.goals;
+      const awayAdaptivePressure =
+        this.aiStyle.pressure +
+        (this.period === 3 && awayScoreLead < 0
+          ? 2.8
+          : this.period === 3 && awayScoreLead > 0
+          ? -2.2
+          : 0);
+
+      for (let idx = 0; idx < list.length; idx++) {
+        const sk = list[idx];
         if (sk.changingToSlot) {
           const door = BENCH_DOORS[side];
           sk.targetX = door.x;
@@ -2119,44 +2633,102 @@ export class Continuous2DMatchEngine {
           continue;
         }
 
-        if (chaserId === sk.id) {
-          sk.targetX = px;
-          sk.targetY = py;
+        if (chaserId === sk.id || secondChaserId === sk.id) {
+          const predX = clamp(px + this.puck.vx * 0.22, -28.2, 28.2);
+          const predY = clamp(py + this.puck.vy * 0.22, -13.6, 13.6);
+          sk.targetX = predX;
+          sk.targetY = predY;
           continue;
         }
 
         if (carrier && carrier.id === sk.id) {
-          // Puck carrier skates up-ice into attacking lane or curls in offensive zone
-          if (relPuckX < 14.5) {
+          const defsInFront = oppList.filter(
+            (d) =>
+              !d.changingToSlot &&
+              d.recoverySec <= 0 &&
+              d.x * attDir > sk.x * attDir + 0.5 &&
+              Math.abs(d.y - sk.y) < 5.5
+          );
+          if (relPuckX > BLUE_LINE_X - 1.0 && defsInFront.length === 0) {
+            // Open lane / breakaway: drive directly into prime slot (ALL roles!)
+            sk.targetX = attDir * 22.8;
+            sk.targetY = clamp(
+              sk.y * 0.35 + Math.sin(this.clockSec * 1.7) * 1.2,
+              -2.5,
+              2.5
+            );
+          } else if (relPuckX >= GOAL_LINE_X - 0.55) {
+            // Behind goal line: curl smoothly out around the post instead of hitting net mesh
+            sk.targetX = attDir * 23.6;
+            sk.targetY = (sk.y >= 0 ? 1 : -1) * 3.8;
+          } else if (relPuckX < 14.5) {
             const laneY =
               sk.roleOnIce === 'LW'
                 ? -6.2
                 : sk.roleOnIce === 'RW'
                 ? 6.2
-                : clamp(sk.y, -5.5, 5.5);
+                : clamp(sk.y + Math.sin(this.clockSec * 1.3 + idx) * 1.4, -5.8, 5.8);
             sk.targetX = clamp((relPuckX + 9.5) * attDir, -23.5, 23.5);
             sk.targetY = laneY;
+          } else if (
+            (sk.roleOnIce === 'LD' || sk.roleOnIce === 'RD') &&
+            relPuckX < 16.5
+          ) {
+            // Walk the blue line to open shooting/passing lanes
+            sk.targetX = attDir * 11.4;
+            sk.targetY = clamp(
+              sk.roleOnIce === 'LD'
+                ? -4.8 + Math.sin(this.clockSec * 1.1) * 2.2
+                : 4.8 + Math.cos(this.clockSec * 1.1) * 2.2,
+              -10,
+              10
+            );
           } else {
-            // In offensive zone: defensemen work the blue line; forwards drive circle/slot
-            if (sk.roleOnIce === 'LD' || sk.roleOnIce === 'RD') {
-              sk.targetX = attDir * 12.2;
-              sk.targetY = sk.roleOnIce === 'LD' ? -6.4 : 6.4;
-            } else {
-              sk.targetX = attDir * 20.5;
-              sk.targetY = clamp(sk.y * 0.7, -6.5, 6.5);
-            }
+            // Active offensive circle / high-slot weave (never stops at a static point!)
+            sk.targetX = attDir * (18.5 + Math.sin(this.clockSec * 1.4 + idx) * 2.8);
+            sk.targetY = clamp(
+              (sk.y >= 0 ? 4.2 : -4.2) * Math.cos(this.clockSec * 0.9 + idx),
+              -8.5,
+              8.5
+            );
           }
           continue;
         }
 
         if (hasPoss) {
-          // OFFENSIVE SUPPORT FORMATIONS (Breakout -> Rush -> Zone Umbrella/Cycle)
           const leadX = clamp(relPuckX, -22, 21);
-          if (relPuckX > BLUE_LINE_X) {
-            // Established in Offensive Zone!
+          if (relPuckX > BLUE_LINE_X && sideHasAdvantage) {
+            // AUTHENTIC POWER-PLAY / 6v5 1-3-1 UMBRELLA PRESSURE
+            switch (sk.roleOnIce) {
+              case 'LD':
+                sk.targetX = attDir * 11.0;
+                sk.targetY = clamp(py * 0.35, -3.6, 3.6);
+                break;
+              case 'LW':
+                sk.targetX = attDir * 17.8;
+                sk.targetY = -6.3;
+                break;
+              case 'RW':
+                sk.targetX = attDir * 17.8;
+                sk.targetY = 6.3;
+                break;
+              case 'RD':
+                sk.targetX = attDir * 17.2;
+                sk.targetY = clamp(-py * 0.18, -1.8, 1.8);
+                break;
+              case 'C':
+                sk.targetX = attDir * 23.1;
+                sk.targetY = clamp(-py * 0.2, -1.6, 1.6);
+                break;
+              case 'EXTRA':
+                sk.targetX = attDir * 21.6;
+                sk.targetY = py >= 0 ? -3.4 : 3.4;
+                break;
+            }
+          } else if (relPuckX > BLUE_LINE_X) {
+            // Even-Strength Offensive Zone Cycle / Support
             switch (sk.roleOnIce) {
               case 'C':
-                // Net-front screen / high-slot bumper!
                 sk.targetX = attDir * 22.6;
                 sk.targetY = clamp(-py * 0.25, -2.4, 2.4);
                 break;
@@ -2182,64 +2754,75 @@ export class Continuous2DMatchEngine {
                 break;
             }
           } else {
-            // Breakout & Neutral Zone Rush (respecting blue line offside!)
-            const offsideCap = Math.max(BLUE_LINE_X - 0.6, leadX + 4.5);
+            // Neutral Zone Breakout & Rush respecting Blue-Line Offside!
+            const skVyb = getEffectiveSkaterSubAttributes(sk.slot.template, sk.slot.instance, {
+              energy: sk.stamina,
+            }).vyb;
+            const allowTinyOvershoot =
+              relPuckX > BLUE_LINE_X - 3.6 && skVyb < 76 ? 1.1 : -0.45;
+            const offsideCap = BLUE_LINE_X + allowTinyOvershoot;
+            const rushCap = Math.min(offsideCap, Math.max(BLUE_LINE_X - 0.45, leadX + 4.5));
             switch (sk.roleOnIce) {
               case 'C':
-                sk.targetX = attDir * Math.min(offsideCap, leadX + 4.2);
+                sk.targetX = attDir * Math.min(rushCap, leadX + 4.2);
                 sk.targetY = 0;
                 break;
               case 'LW':
-                sk.targetX = attDir * Math.min(offsideCap, leadX + 5.6);
+                sk.targetX = attDir * Math.min(rushCap, leadX + 5.6);
                 sk.targetY = -7.4;
                 break;
               case 'RW':
-                sk.targetX = attDir * Math.min(offsideCap, leadX + 5.6);
+                sk.targetX = attDir * Math.min(rushCap, leadX + 5.6);
                 sk.targetY = 7.4;
                 break;
               case 'LD':
-                sk.targetX = attDir * clamp(leadX - 5.5, -23, 10.5);
+                sk.targetX = attDir * clamp(leadX - 5.5, -23, 10.2);
                 sk.targetY = -4.8;
                 break;
               case 'RD':
-                sk.targetX = attDir * clamp(leadX - 5.5, -23, 10.5);
+                sk.targetX = attDir * clamp(leadX - 5.5, -23, 10.2);
                 sk.targetY = 4.8;
                 break;
               case 'EXTRA':
-                sk.targetX = attDir * Math.min(offsideCap, leadX + 2.5);
+                sk.targetX = attDir * Math.min(rushCap, leadX + 2.5);
                 sk.targetY = 2.2;
                 break;
             }
           }
         } else {
-          // DEFENSIVE COVERAGE (Forecheck -> Neutral Trap -> Defensive Box / Crease Clear)
+          // DEFENSIVE COVERAGE (Forecheck -> Neutral Trap -> Strong-Side Angling + Slot Protection)
           const pressureShift =
-            side === 'HOME' && this.tactics.risk === 'HIGH_PRESSURE'
-              ? 3.2
-              : side === 'HOME' && this.tactics.risk === 'CAUTIOUS'
-              ? -2.8
-              : 0;
+            side === 'HOME'
+              ? this.tactics.risk === 'HIGH_PRESSURE'
+                ? 3.2
+                : this.tactics.risk === 'CAUTIOUS'
+                ? -2.8
+                : 0
+              : awayAdaptivePressure;
 
           if (relPuckX < -BLUE_LINE_X) {
-            // Defending in our own zone!
+            if (primaryDefPresserId === sk.id) {
+              // Strong-side defender angles carrier goal-side!
+              sk.targetX = clamp(px - attDir * 0.9, -24.5, 24.5);
+              sk.targetY = clamp(py * 0.95, -13.0, 13.0);
+              continue;
+            }
             const is4ManPK = list.length <= 4 && this.period <= 3;
             if (is4ManPK) {
-              // Tight 4-man PK Diamond/Box
               const boxSpots = [
                 { x: -attDir * 16.5, y: -3.2 },
                 { x: -attDir * 16.5, y: 3.2 },
-                { x: -attDir * 22.4, y: -2.5 },
-                { x: -attDir * 22.4, y: 2.5 },
+                { x: -attDir * 22.6, y: clamp(py * 0.3, -2.4, 2.4) },
+                { x: -attDir * 21.8, y: clamp(-py * 0.25, -3.2, 3.2) },
               ];
-              const idx = list.indexOf(sk) % 4;
-              sk.targetX = boxSpots[idx].x;
-              sk.targetY = boxSpots[idx].y + clamp(py * 0.22, -2.0, 2.0);
+              const bi = idx % 4;
+              sk.targetX = boxSpots[bi].x;
+              sk.targetY = boxSpots[bi].y + clamp(py * 0.16, -1.6, 1.6);
             } else {
               switch (sk.roleOnIce) {
                 case 'C':
-                  // Low-slot support / pressure carrier
-                  sk.targetX = clamp(px + -attDir * 2.2, -24, 24);
-                  sk.targetY = clamp(py * 0.75, -7.5, 7.5);
+                  sk.targetX = -attDir * 16.8;
+                  sk.targetY = clamp(-py * 0.25, -3.5, 3.5);
                   break;
                 case 'LW':
                   sk.targetX = -attDir * 13.5;
@@ -2250,12 +2833,12 @@ export class Continuous2DMatchEngine {
                   sk.targetY = clamp(5.2 + py * 0.2, 1.5, 9);
                   break;
                 case 'LD':
-                  sk.targetX = -attDir * 22.5;
-                  sk.targetY = py < -2 ? clamp(py * 0.7, -8.5, -1.8) : -2.2;
+                  sk.targetX = -attDir * 22.8;
+                  sk.targetY = py < -2 ? clamp(py * 0.55, -7.2, -1.6) : -2.2;
                   break;
                 case 'RD':
-                  sk.targetX = -attDir * 22.5;
-                  sk.targetY = py > 2 ? clamp(py * 0.7, 1.8, 8.5) : 2.2;
+                  sk.targetX = -attDir * 22.8;
+                  sk.targetY = py > 2 ? clamp(py * 0.55, 1.6, 7.2) : 2.2;
                   break;
                 default:
                   sk.targetX = -attDir * 18.5;
@@ -2264,7 +2847,6 @@ export class Continuous2DMatchEngine {
               }
             }
           } else {
-            // Forecheck & Backcheck gap control in neutral / opponent zone (strictly symmetric via relPuckX!)
             switch (sk.roleOnIce) {
               case 'C':
                 sk.targetX = attDir * clamp(relPuckX - (3.8 - pressureShift), -22, 20);
@@ -2318,13 +2900,63 @@ export class Continuous2DMatchEngine {
   }
 
   private stepPuckAndDecisions(dt: number): void {
+    const prevX = this.prevPuckX;
     const carrier = this.findSkaterById(this.puck.carrierId);
+    const activeHomeCount = this.homeSkaters.filter((s) => !s.changingToSlot).length;
+    const activeAwayCount = this.awaySkaters.filter((s) => !s.changingToSlot).length;
+
+    // Spatial Blue-Line Offside Check on live entries
+    if (
+      this.puck.flightKind !== 'CLEAR' &&
+      this.puck.flightKind !== 'DUMP'
+    ) {
+      const attSide = carrier ? carrier.side : this.puck.lastTouchSide;
+      const attDir = attSide === 'HOME' ? 1 : -1;
+      if (
+        prevX * attDir <= BLUE_LINE_X &&
+        this.puck.x * attDir > BLUE_LINE_X &&
+        (carrier || this.puck.flightKind === 'PASS')
+      ) {
+        const mates = attSide === 'HOME' ? this.homeSkaters : this.awaySkaters;
+        const offsidePlayer = mates.find(
+          (tm) =>
+            tm.id !== carrier?.id &&
+            !tm.changingToSlot &&
+            tm.x * attDir > BLUE_LINE_X + 0.72
+        );
+        if (offsidePlayer) {
+          this.prevPuckX = this.puck.x;
+          const team = attSide === 'HOME' ? this.homeTeam : this.awayTeam;
+          const txt = formatStoppageText('OFFSIDE', team.name);
+          this.pushEvent({
+            period: this.period,
+            timeStr: formatClockAsc(this.clockSec),
+            cumTimeStr: formatCumulativeClock(this.period, this.clockSec),
+            teamSide: attSide,
+            kind: 'STOPPAGE',
+            importance: 'DETAIL',
+            headline: txt.headline,
+            detail: txt.detail,
+          });
+          const spot: FaceoffSpotId =
+            attSide === 'HOME'
+              ? this.puck.y < 0
+                ? 'NEU_AWAY_TOP'
+                : 'NEU_AWAY_BOT'
+              : this.puck.y < 0
+              ? 'NEU_HOME_TOP'
+              : 'NEU_HOME_BOT';
+          this.triggerWhistleStoppage(spot, 'OFSAJD');
+          return;
+        }
+      }
+    }
 
     // A) FREE / IN-FLIGHT PUCK
     if (!carrier) {
       this.puck.carrierId = null;
       this.puck.flightElapsedSec += dt;
-      const prevX = this.puck.x;
+      const flightPrevX = this.puck.x;
       this.puck.x += this.puck.vx * dt;
       this.puck.y += this.puck.vy * dt;
 
@@ -2333,6 +2965,82 @@ export class Continuous2DMatchEngine {
       this.puck.vx *= Math.pow(drag, dt);
       this.puck.vy *= Math.pow(drag, dt);
       this.updatePuckTrail(dt);
+
+      // Power-Play / 6v5 blue-line keep-in by point men against clears!
+      if (
+        (this.puck.flightKind === 'CLEAR' || this.puck.flightKind === 'LOOSE') &&
+        Math.abs(this.puck.x) >= BLUE_LINE_X - 1.2 &&
+        Math.abs(this.puck.x) <= BLUE_LINE_X + 1.2
+      ) {
+        const ppSide: 'HOME' | 'AWAY' | null =
+          activeHomeCount > activeAwayCount && this.puck.x > 0
+            ? 'HOME'
+            : activeAwayCount > activeHomeCount && this.puck.x < 0
+            ? 'AWAY'
+            : null;
+        if (ppSide && this.puck.lastTouchSide !== ppSide) {
+          const ppTeam = ppSide === 'HOME' ? this.homeSkaters : this.awaySkaters;
+          const keeper = ppTeam.find(
+            (s) =>
+              !s.changingToSlot &&
+              s.recoverySec <= 0 &&
+              dist2D(s.x, s.y, this.puck.x, this.puck.y) < 2.15
+          );
+          if (keeper) {
+            const eff = getEffectiveSkaterSubAttributes(keeper.slot.template, keeper.slot.instance, {
+              energy: keeper.stamina,
+            });
+            if (Math.random() < 0.46 + (eff.poz + eff.roz - 100) / 220) {
+              this.givePuckToSkater(keeper, null);
+              this.prevPuckX = this.puck.x;
+              this.liveTickerText = `${keeper.slot.template.lastName} udržel pásmo na modré čáře!`;
+              return;
+            }
+          }
+        }
+      }
+
+      // Loose crease puck goalie freeze under pressure
+      if (
+        this.puck.flightElapsedSec > 0.22 &&
+        Math.hypot(this.puck.vx, this.puck.vy) < 6.0
+      ) {
+        for (const gSide of ['HOME', 'AWAY'] as const) {
+          const gEnt = gSide === 'HOME' ? this.homeGoalie : this.awayGoalie;
+          if (gEnt.isOffIce) continue;
+          if (dist2D(gEnt.x, gEnt.y, this.puck.x, this.puck.y) < 1.85) {
+            const opps = gSide === 'HOME' ? this.awaySkaters : this.homeSkaters;
+            const nearOpps = opps.filter(
+              (o) => !o.changingToSlot && dist2D(o.x, o.y, gEnt.x, gEnt.y) < 4.8
+            ).length;
+            if (nearOpps >= 1) {
+              const gTeam = gSide === 'HOME' ? this.homeTeam : this.awayTeam;
+              const txt = formatStoppageText('GOALIE_FREEZE', gTeam.name, gEnt.slot.template.lastName);
+              this.pushEvent({
+                period: this.period,
+                timeStr: formatClockAsc(this.clockSec),
+                cumTimeStr: formatCumulativeClock(this.period, this.clockSec),
+                teamSide: gSide,
+                kind: 'STOPPAGE',
+                importance: 'DETAIL',
+                headline: txt.headline,
+                detail: txt.detail,
+              });
+              const spot: FaceoffSpotId =
+                gSide === 'AWAY'
+                  ? this.puck.y < 0
+                    ? 'AWAY_TOP'
+                    : 'AWAY_BOT'
+                  : this.puck.y < 0
+                  ? 'HOME_TOP'
+                  : 'HOME_BOT';
+              this.prevPuckX = this.puck.x;
+              this.triggerWhistleStoppage(spot, 'BRANKÁŘ DRŽÍ PUK');
+              return;
+            }
+          }
+        }
+      }
 
       // Routine background SHOT reaching goal plane (NEVER scores randomly — produces live Save / Block / Wide!)
       if (this.puck.flightKind === 'SHOT' && this.puck.intendedGoalSide) {
@@ -2344,6 +3052,7 @@ export class Continuous2DMatchEngine {
           (gSide === 'HOME' && this.puck.x <= netX + 0.85);
 
         if (reachedGoal) {
+          this.prevPuckX = this.puck.x;
           this.resolveRoutineShotAtNet(gSide, gEnt);
           return;
         }
@@ -2352,8 +3061,8 @@ export class Continuous2DMatchEngine {
       // Check ICING on long clearing passes across both red & goal line
       if (
         (this.puck.flightKind === 'CLEAR' || this.puck.flightKind === 'DUMP') &&
-        ((this.puck.lastTouchSide === 'HOME' && prevX < GOAL_LINE_X && this.puck.x >= GOAL_LINE_X) ||
-          (this.puck.lastTouchSide === 'AWAY' && prevX > -GOAL_LINE_X && this.puck.x <= -GOAL_LINE_X))
+        ((this.puck.lastTouchSide === 'HOME' && flightPrevX < GOAL_LINE_X && this.puck.x >= GOAL_LINE_X) ||
+          (this.puck.lastTouchSide === 'AWAY' && flightPrevX > -GOAL_LINE_X && this.puck.x <= -GOAL_LINE_X))
       ) {
         const attSide = this.puck.lastTouchSide;
         const counts = this.getSkaterCounts(this.period === 4);
@@ -2380,14 +3089,14 @@ export class Continuous2DMatchEngine {
               : this.puck.y < 0
               ? 'AWAY_TOP'
               : 'AWAY_BOT';
-          this.triggerWhistleStoppage(spot);
+          this.prevPuckX = this.puck.x;
+          this.triggerWhistleStoppage(spot, 'ZAKÁZANÉ UVOLNĚNÍ');
           return;
         }
       }
 
       const hitWall = confineToRoundedRink(this.puck, 0.25, 0.68);
       if (hitWall && Math.hypot(this.puck.vx, this.puck.vy) > 12 && Math.random() < 0.08) {
-        // Rare puck out of play into netting!
         const team = this.puck.lastTouchSide === 'HOME' ? this.homeTeam : this.awayTeam;
         const txt = formatStoppageText('NETTING', team.name);
         this.pushEvent({
@@ -2410,7 +3119,8 @@ export class Continuous2DMatchEngine {
               ? 'HOME_TOP'
               : 'HOME_BOT'
             : 'CENTER';
-        this.triggerWhistleStoppage(spot);
+        this.prevPuckX = this.puck.x;
+        this.triggerWhistleStoppage(spot, 'PUK V OCHRANNÉ SÍTI');
         return;
       }
       resolveExteriorGoalCageCollision(this.puck);
@@ -2426,7 +3136,6 @@ export class Continuous2DMatchEngine {
         if (d > reach) continue;
 
         if (isBlockingShot) {
-          // Live routine shot block!
           const eff = getEffectiveSkaterSubAttributes(sk.slot.template, sk.slot.instance, {
             energy: sk.stamina,
           });
@@ -2438,10 +3147,42 @@ export class Continuous2DMatchEngine {
             this.ensureStatLine(sk.slot, sk.side).blocks += 1;
             sk.recoverySec = 0.65;
             this.emitAudio({ type: 'HIT', heavy: false });
+
+            if (this.maybeTriggerInjuryStoppage(sk, 'Zásah zblokovanou střelou', 0.003)) {
+              this.prevPuckX = this.puck.x;
+              return;
+            }
+            if (Math.random() < 0.24) {
+              const defTeam = sk.side === 'HOME' ? this.homeTeam : this.awayTeam;
+              const txt = formatStoppageText('BLOCKED_NETTING', defTeam.name);
+              this.pushEvent({
+                period: this.period,
+                timeStr: formatClockAsc(this.clockSec),
+                cumTimeStr: formatCumulativeClock(this.period, this.clockSec),
+                teamSide: sk.side,
+                kind: 'STOPPAGE',
+                importance: 'DETAIL',
+                headline: txt.headline,
+                detail: txt.detail,
+              });
+              const spot: FaceoffSpotId =
+                sk.side === 'AWAY'
+                  ? this.puck.y < 0
+                    ? 'AWAY_TOP'
+                    : 'AWAY_BOT'
+                  : this.puck.y < 0
+                  ? 'HOME_TOP'
+                  : 'HOME_BOT';
+              this.prevPuckX = this.puck.x;
+              this.triggerWhistleStoppage(spot, 'PUK V HLEDIŠTI');
+              return;
+            }
+
             this.puck.flightKind = 'LOOSE';
             this.puck.vx = -this.puck.vx * 0.35;
             this.puck.vy = (Math.random() - 0.5) * 7;
             this.liveTickerText = `${sk.slot.template.lastName} zblokoval střelu!`;
+            this.prevPuckX = this.puck.x;
             return;
           }
           continue;
@@ -2459,20 +3200,27 @@ export class Continuous2DMatchEngine {
           sk,
           sk.side === this.puck.lastTouchSide ? this.puck.lastTouchSlot : null
         );
-        this.actionDecisionTimerSec = 0.48 + Math.random() * 0.35;
+        this.actionDecisionTimerSec = 0.42 + Math.random() * 0.32;
+        this.prevPuckX = this.puck.x;
         return;
       }
+      this.prevPuckX = this.puck.x;
       return;
     }
 
     // B) SKATER IS CARRYING THE PUCK
     this.syncCarriedPuck();
     this.puck.trail = [];
+    this.prevPuckX = this.puck.x;
 
     const opponents = carrier.side === 'HOME' ? this.awaySkaters : this.homeSkaters;
     const teammates = carrier.side === 'HOME' ? this.homeSkaters : this.awaySkaters;
     const attDir = carrier.side === 'HOME' ? 1 : -1;
     const relX = carrier.x * attDir;
+    const carrierHasAdvantage =
+      carrier.side === 'HOME'
+        ? activeHomeCount > activeAwayCount
+        : activeAwayCount > activeHomeCount;
 
     // 1. Check live bodycheck / stick battle when defender closes within 1.45 m!
     for (const def of opponents) {
@@ -2500,7 +3248,6 @@ export class Continuous2DMatchEngine {
         if (this.period <= 3 && this.activePenalties.length < 3 && !this.delayedPenalty && Math.random() < foulRate) {
           const reasons = ['hákování', 'podražení', 'držení', 'krosček', 'seknutí'];
           const reason = reasons[Math.floor(Math.random() * reasons.length)];
-          // Authentic Delayed Penalty! Ref raises arm, goalie of non-offending team skates to bench for 6th attacker!
           this.delayedPenalty = {
             offendingSide: def.side,
             offender: def.slot,
@@ -2517,10 +3264,17 @@ export class Continuous2DMatchEngine {
         const goForHit =
           Math.abs(carrier.y) > 4.8 ||
           dSub.hit > dSub.vyp + 3 ||
-          (def.side === 'HOME' && this.tactics.physical === 'HEAVY_HITS');
+          (def.side === 'HOME' && this.tactics.physical === 'HEAVY_HITS') ||
+          (def.side === 'AWAY' && this.aiStyle.physicalBias > 0.06);
 
         if (goForHit) {
-          const hitDuel = resolveLogisticDuel(dSub.hit * 0.65 + dSub.sil * 0.35, cSub.rov * 0.6 + cSub.agi * 0.4, 0.06, -0.25, dSub.kon);
+          const hitDuel = resolveLogisticDuel(
+            dSub.hit * 0.65 + dSub.sil * 0.35,
+            cSub.rov * 0.6 + cSub.agi * 0.4,
+            0.06,
+            -0.25,
+            dSub.kon
+          );
           if (hitDuel.success) {
             const pIdx = Math.min(3, this.period - 1);
             const defStats = def.side === 'HOME' ? this.homeStats : this.awayStats;
@@ -2535,32 +3289,26 @@ export class Continuous2DMatchEngine {
             this.givePuckToSkater(def, null);
             this.liveTickerText = `${def.slot.template.lastName} odstavil ${carrier.slot.template.lastName} tvrdým hitem!`;
 
-            // Rare injury knock from heavy check when fatigued
-            if (carrier.stamina < 46 && Math.random() < 0.014) {
-              const cSt = this.ensureStatLine(carrier.slot, carrier.side);
-              const isOut = Math.random() < 0.32;
-              cSt.injuryOccurred = {
-                status: isOut ? 'INJURED' : 'SHAKEN',
-                games: isOut ? 1 + Math.floor(Math.random() * 2) : 1,
-                note: isOut ? 'Zranění po tvrdém hitu u mantinelu' : 'Otřesen po souboji',
-              };
-              this.pushEvent({
-                period: this.period,
-                timeStr: formatClockAsc(this.clockSec),
-                cumTimeStr: formatCumulativeClock(this.period, this.clockSec),
-                teamSide: carrier.side,
-                kind: 'INJURY',
-                importance: 'IMPORTANT',
-                headline: isOut
-                  ? `Zranění! ${carrier.slot.template.fullName} odchází do kabin`
-                  : `Otřesený ${carrier.slot.template.fullName} po tvrdém střetu`,
-                detail: `Tvrdý zákrok od ${def.slot.template.lastName} si vyžádal ošetření.`,
-              });
+            const boardHit = Math.abs(carrier.y) > 8.5 ? 1.45 : 1.0;
+            if (
+              this.maybeTriggerInjuryStoppage(
+                carrier,
+                `Tvrdý zákrok od ${def.slot.template.lastName}`,
+                0.0045 * boardHit
+              )
+            ) {
+              return;
             }
             return;
           }
         } else {
-          const pokeDuel = resolveLogisticDuel(dSub.vyp * 0.65 + dSub.poz * 0.35, cSub.kli * 0.65 + cSub.rov * 0.35, 0.06, -0.35, dSub.kon);
+          const pokeDuel = resolveLogisticDuel(
+            dSub.vyp * 0.65 + dSub.poz * 0.35,
+            cSub.kli * 0.65 + cSub.rov * 0.35,
+            0.06,
+            -0.35,
+            dSub.kon
+          );
           if (pokeDuel.success) {
             carrier.pickupCooldownSec = 1.0;
             this.givePuckToSkater(def, null);
@@ -2571,8 +3319,36 @@ export class Continuous2DMatchEngine {
       }
     }
 
-    // 2. Check ORGANIC INTERACTIVE SITUATION TRIGGERS from real 2D geometry!
-    if (this.canTriggerInteractiveSituation() && relX > BLUE_LINE_X + 0.8) {
+    // 2. Deterministic Alone-in-Front Check + Organic Interactive Situation Triggers!
+    const defsBetween = opponents.filter(
+      (d) =>
+        !d.changingToSlot &&
+        d.recoverySec <= 0 &&
+        d.x * attDir > carrier.x * attDir + 0.4 &&
+        Math.abs(d.y) < 6.5
+    );
+    const isAloneInFront =
+      relX > 15.0 &&
+      relX < GOAL_LINE_X - 0.5 &&
+      Math.abs(carrier.y) < 6.0 &&
+      defsBetween.length === 0;
+
+    if (isAloneInFront) {
+      if (carrier.side === 'HOME' && !this.awayGoalie.isOffIce && this.canTriggerInteractiveSituation(true)) {
+        this.openInteractiveSituation(relX < 19.5 ? 'BREAKAWAY_1V0' : 'SLOT_RELEASE', carrier.id);
+        return;
+      }
+      if (carrier.side === 'AWAY' && !this.homeGoalie.isOffIce && this.canTriggerInteractiveSituation(true)) {
+        this.openInteractiveSituation('GOALIE_CRISIS_SAVE', this.homeGoalie.id, {
+          opponentActorEntityId: carrier.id,
+        });
+        return;
+      }
+      // During brief cooldown after a recent prompt, act decisively immediately!
+      this.actionDecisionTimerSec = Math.min(this.actionDecisionTimerSec, 0.16);
+    }
+
+    if (this.canTriggerInteractiveSituation(false) && relX > BLUE_LINE_X + 0.8) {
       if (carrier.side === 'HOME') {
         const defsAhead = this.awaySkaters.filter(
           (d) => !d.changingToSlot && d.recoverySec <= 0 && d.x > carrier.x + 0.6
@@ -2581,11 +3357,11 @@ export class Continuous2DMatchEngine {
           (h) => h.id !== carrier.id && !h.changingToSlot && h.x > BLUE_LINE_X
         );
 
-        if (defsAhead.length === 0 && carrier.x > 13.5 && !this.awayGoalie.isOffIce && Math.random() < dt * 3.8) {
+        if (defsAhead.length === 0 && carrier.x > 13.5 && !this.awayGoalie.isOffIce && Math.random() < dt * 4.2) {
           this.openInteractiveSituation('BREAKAWAY_1V0', carrier.id);
           return;
         }
-        if (defsAhead.length === 1 && homeSupportAhead.length >= 1 && carrier.x > 12.0 && carrier.x < 20.5 && Math.random() < dt * 3.2) {
+        if (defsAhead.length === 1 && homeSupportAhead.length >= 1 && carrier.x > 12.0 && carrier.x < 20.5 && Math.random() < dt * 3.4) {
           this.openInteractiveSituation('ODD_MAN_RUSH_2V1', carrier.id);
           return;
         }
@@ -2594,17 +3370,16 @@ export class Continuous2DMatchEngine {
           carrier.x >= 9.6 &&
           carrier.x <= 16.5 &&
           homeSupportAhead.length >= 2 &&
-          Math.random() < dt * 2.8
+          Math.random() < dt * (carrierHasAdvantage ? 3.8 : 2.8)
         ) {
           this.openInteractiveSituation('BLUE_LINE_DECISION', carrier.id);
           return;
         }
-        if (carrier.x > 16.8 && Math.abs(carrier.y) < 7.5 && Math.random() < dt * 2.4) {
+        if (carrier.x > 16.8 && Math.abs(carrier.y) < 7.5 && Math.random() < dt * (carrierHasAdvantage ? 3.4 : 2.4)) {
           this.openInteractiveSituation('SLOT_RELEASE', carrier.id);
           return;
         }
       } else {
-        // AWAY is attacking HOME net (-26)! Trigger interactive defensive / goalie situation!
         const homeDefsBack = this.homeSkaters.filter(
           (d) => !d.changingToSlot && d.recoverySec <= 0 && d.x < carrier.x - 0.6
         );
@@ -2615,12 +3390,11 @@ export class Continuous2DMatchEngine {
           .filter((d) => !d.changingToSlot)
           .sort((a, b) => dist2D(a.x, a.y, carrier.x, carrier.y) - dist2D(b.x, b.y, carrier.x, carrier.y))[0];
 
-        const counts = this.getSkaterCounts(this.period === 4);
         if (
-          (counts.awayHasPP || carrier.x < -19.5) &&
+          (carrierHasAdvantage || carrier.x < -19.5) &&
           carrier.x < -16.5 &&
           !this.homeGoalie.isOffIce &&
-          Math.random() < dt * (counts.awayHasPP ? 2.8 : 1.35)
+          Math.random() < dt * (carrierHasAdvantage ? 3.4 : 1.45)
         ) {
           this.openInteractiveSituation('GOALIE_CRISIS_SAVE', this.homeGoalie.id, {
             opponentActorEntityId: carrier.id,
@@ -2648,39 +3422,97 @@ export class Continuous2DMatchEngine {
       }
     }
 
-    // 3. Autonomous AI Passing / PK Clearing / Routine Perimeter Shots during LIVE_PLAY
+    // 3. Autonomous AI Passing / PK Clearing / Routine Shots (ZERO fallthrough stall!)
     this.actionDecisionTimerSec -= dt;
     if (this.actionDecisionTimerSec > 0) return;
-    this.actionDecisionTimerSec = 0.46 + Math.random() * 0.38;
+    this.actionDecisionTimerSec = carrierHasAdvantage
+      ? 0.30 + Math.random() * 0.22
+      : 0.42 + Math.random() * 0.32;
 
     const counts = this.getSkaterCounts(this.period === 4);
     const carrierIsPK =
       carrier.side === 'HOME' ? counts.awayHasPP : counts.homeHasPP;
 
-    // PK Clear down the ice when shorthanded in own zone!
-    if (carrierIsPK && relX < -BLUE_LINE_X && Math.random() < 0.65) {
+    // 100% immediate high-danger wrist shot when completely alone in front of the goalie!
+    if (isAloneInFront) {
+      const targetNetSide: 'HOME' | 'AWAY' = carrier.side === 'HOME' ? 'AWAY' : 'HOME';
+      const netX = targetNetSide === 'HOME' ? -GOAL_LINE_X : GOAL_LINE_X;
+      const dx = netX - carrier.x;
+      const dy = (Math.random() - 0.5) * 1.15 - carrier.y;
+      const d = Math.max(0.6, Math.hypot(dx, dy));
+      this.puck.carrierId = null;
+      this.puck.flightKind = 'SHOT';
+      this.puck.intendedGoalSide = targetNetSide;
+      this.puck.flightElapsedSec = 0;
+      this.puck.vx = (dx / d) * 26.0;
+      this.puck.vy = (dy / d) * 26.0;
+      carrier.pickupCooldownSec = 0.4;
+      this.emitAudio({ type: 'SLAP', power: 'wrist' });
+      this.liveTickerText = `${carrier.slot.template.lastName} zakončuje sám před brankářem!`;
+      return;
+    }
+
+    // Shorthanded conservative PK clearing / dump-and-change!
+    if (carrierIsPK && relX < -BLUE_LINE_X && Math.random() < 0.72) {
       this.puck.carrierId = null;
       this.puck.flightKind = 'CLEAR';
-      this.puck.vx = attDir * 21.5;
+      this.puck.vx = attDir * 22.0;
       this.puck.vy = (Math.random() - 0.5) * 7.5;
+      carrier.pickupCooldownSec = 0.5;
       this.emitAudio({ type: 'SLAP', power: 'slap' });
       const team = carrier.side === 'HOME' ? this.homeTeam : this.awayTeam;
       this.liveTickerText = formatStoppageText('PK_CLEAR', team.name).headline;
       return;
     }
+    if (carrierIsPK && relX >= -BLUE_LINE_X && defsBetween.length >= 1 && Math.random() < 0.7) {
+      this.puck.carrierId = null;
+      this.puck.flightKind = 'DUMP';
+      this.puck.vx = attDir * 19.0;
+      this.puck.vy = (carrier.y >= 0 ? -1 : 1) * 5.2;
+      carrier.pickupCooldownSec = 0.5;
+      this.liveTickerText = `${carrier.slot.template.lastName} nahazuje kotouč do hloubky, aby oslabení mohlo vystřídat.`;
+      return;
+    }
 
-    // Routine shot when deep in offensive zone (keeps SOG realistic ~26-34 per team!)
-    const shootCadence =
+    // Evaluate Shot Geometry & Open Pass Corridors
+    const targetNetSide: 'HOME' | 'AWAY' = carrier.side === 'HOME' ? 'AWAY' : 'HOME';
+    const targetGoalie = targetNetSide === 'HOME' ? this.homeGoalie : this.awayGoalie;
+    const canShoot = relX > 10.8 && relX < GOAL_LINE_X - 0.55;
+    const shotGeo = canShoot
+      ? evaluateShotGeometry(carrier, targetNetSide, teammates, opponents, targetGoalie, carrier.id)
+      : null;
+
+    const shootBias =
       carrier.side === 'AWAY'
-        ? 0.62
+        ? 0.56 + this.aiStyle.shootBias + (carrierHasAdvantage ? 0.14 : 0)
         : this.tactics.shooting === 'SHOOT_OFTEN'
-        ? 0.62
+        ? 0.64 + (carrierHasAdvantage ? 0.12 : 0)
         : this.tactics.shooting === 'PATIENT_COMBO'
-        ? 0.38
-        : 0.5;
+        ? 0.36 + (carrierHasAdvantage ? 0.1 : 0)
+        : 0.50 + (carrierHasAdvantage ? 0.12 : 0);
 
-    if (relX > 12.5 && Math.random() < shootCadence) {
-      const targetNetSide: 'HOME' | 'AWAY' = carrier.side === 'HOME' ? 'AWAY' : 'HOME';
+    const openTeammates = teammates.filter(
+      (tm) =>
+        tm.id !== carrier.id &&
+        !tm.changingToSlot &&
+        tm.recoverySec <= 0 &&
+        (relX > BLUE_LINE_X + 2
+          ? tm.x * attDir > BLUE_LINE_X + 0.5
+          : tm.x * attDir >= carrier.x * attDir - 4.5)
+    );
+
+    const scoredPasses = openTeammates
+      .map((tm) => {
+        const corr = evaluatePassCorridor(carrier, tm, opponents);
+        const advanceBonus = tm.x * attDir > carrier.x * attDir ? 0.16 : 0;
+        const pointCycleBonus =
+          relX > 17.5 && (tm.roleOnIce === 'LD' || tm.roleOnIce === 'RD') ? 0.18 : 0;
+        const utility = (1 - corr.laneRisk01) + advanceBonus + pointCycleBonus;
+        return { tm, corr, utility };
+      })
+      .sort((a, b) => b.utility - a.utility);
+
+    if (shotGeo && (shotGeo.geometryBonus >= 2 || Math.random() < shootBias)) {
       const netX = targetNetSide === 'HOME' ? -GOAL_LINE_X : GOAL_LINE_X;
       const dx = netX - carrier.x;
       const dy = (Math.random() - 0.5) * 1.3 - carrier.y;
@@ -2691,78 +3523,40 @@ export class Continuous2DMatchEngine {
       this.puck.flightElapsedSec = 0;
       this.puck.vx = (dx / d) * 24.5;
       this.puck.vy = (dy / d) * 24.5;
+      carrier.pickupCooldownSec = 0.4;
       this.emitAudio({ type: 'SLAP', power: relX < 16 ? 'slap' : 'wrist' });
       this.liveTickerText = `${carrier.slot.template.lastName} pálí na branku!`;
       return;
     }
 
-    // Pass to an open advancing/cycling teammate (including cycling back to blue-line D-men!)
-    const openTeammates = teammates.filter(
-      (tm) =>
-        tm.id !== carrier.id &&
-        !tm.changingToSlot &&
-        tm.recoverySec <= 0 &&
-        (relX > BLUE_LINE_X + 2
-          ? tm.x * attDir > BLUE_LINE_X + 0.5
-          : tm.x * attDir >= carrier.x * attDir - 4.5)
-    );
-    if (openTeammates.length > 0 && Math.random() < 0.78) {
-      const cycleToPoint =
-        relX > 17.0 &&
-        Math.random() < 0.42 &&
-        openTeammates.some((tm) => tm.roleOnIce === 'LD' || tm.roleOnIce === 'RD');
-      const target = cycleToPoint
-        ? openTeammates.filter((tm) => tm.roleOnIce === 'LD' || tm.roleOnIce === 'RD')[
-            Math.floor(
-              Math.random() *
-                openTeammates.filter((tm) => tm.roleOnIce === 'LD' || tm.roleOnIce === 'RD').length
-            )
-          ]
-        : openTeammates.sort(
-            (a, b) => b.x * attDir - a.x * attDir + (Math.random() - 0.5) * 6
-          )[0];
-
-      // Occasional offside check when passing across offensive blue line!
-      if (
-        relX < BLUE_LINE_X &&
-        target.x * attDir > BLUE_LINE_X + 0.9 &&
-        Math.random() < 0.14
-      ) {
-        const team = carrier.side === 'HOME' ? this.homeTeam : this.awayTeam;
-        const txt = formatStoppageText('OFFSIDE', team.name);
-        this.pushEvent({
-          period: this.period,
-          timeStr: formatClockAsc(this.clockSec),
-          cumTimeStr: formatCumulativeClock(this.period, this.clockSec),
-          teamSide: carrier.side,
-          kind: 'STOPPAGE',
-          importance: 'DETAIL',
-          headline: txt.headline,
-          detail: txt.detail,
-        });
-        const spot: FaceoffSpotId =
-          carrier.side === 'HOME'
-            ? target.y < 0
-              ? 'NEU_AWAY_TOP'
-              : 'NEU_AWAY_BOT'
-            : target.y < 0
-            ? 'NEU_HOME_TOP'
-            : 'NEU_HOME_BOT';
-        this.triggerWhistleStoppage(spot);
-        return;
-      }
-
-      const dx = target.x + target.vx * 0.24 - carrier.x;
-      const dy = target.y + target.vy * 0.24 - carrier.y;
+    if (scoredPasses.length > 0 && scoredPasses[0].corr.laneRisk01 < 0.72) {
+      const best = scoredPasses[0].tm;
+      const dx = best.x + best.vx * 0.24 - carrier.x;
+      const dy = best.y + best.vy * 0.24 - carrier.y;
       const d = Math.max(0.8, Math.hypot(dx, dy));
       this.puck.carrierId = null;
       this.puck.flightKind = 'PASS';
-      this.puck.passTargetId = target.id;
+      this.puck.passTargetId = best.id;
       this.puck.flightElapsedSec = 0;
-      this.puck.vx = (dx / d) * 17.5;
-      this.puck.vy = (dy / d) * 17.5;
+      this.puck.vx = (dx / d) * 18.0;
+      this.puck.vy = (dy / d) * 18.0;
       carrier.pickupCooldownSec = 0.45;
-      this.liveTickerText = `${carrier.slot.template.lastName} kombinuje s ${target.slot.template.lastName}.`;
+      this.liveTickerText = `${carrier.slot.template.lastName} kombinuje s ${best.slot.template.lastName}.`;
+      return;
+    }
+
+    // Fallback chip/dump or corner cycle when pressured with no pass/shot lane (prevents stalling!)
+    const nearestOppDist = opponents.reduce(
+      (best, o) => (!o.changingToSlot ? Math.min(best, dist2D(o.x, o.y, carrier.x, carrier.y)) : best),
+      999
+    );
+    if (nearestOppDist < 2.2 || relX >= GOAL_LINE_X - 0.55) {
+      this.puck.carrierId = null;
+      this.puck.flightKind = 'DUMP';
+      this.puck.vx = relX >= GOAL_LINE_X - 0.55 ? -attDir * 10.5 : attDir * 14.5;
+      this.puck.vy = (carrier.y >= 0 ? -1 : 1) * 8.2;
+      carrier.pickupCooldownSec = 0.55;
+      this.liveTickerText = `${carrier.slot.template.lastName} nahazuje puk po mantinelu do prostoru.`;
     }
   }
 
@@ -2812,11 +3606,58 @@ export class Continuous2DMatchEngine {
     const gSub = getEffectiveGoalieSubAttributes(goalie.slot.template, goalie.slot.instance, {
       energy: goalie.stamina,
     });
-    const freezeProb = 0.34 + ((gSub.tlu - 50) / 49) * 0.24;
+
+    // High shot deflection off mask/shoulder into protective netting
+    if (Math.random() < 0.09) {
+      const gTeam = goalSide === 'HOME' ? this.homeTeam : this.awayTeam;
+      const txt = formatStoppageText('NETTING', gTeam.name);
+      this.pushEvent({
+        period: this.period,
+        timeStr: formatClockAsc(this.clockSec),
+        cumTimeStr: formatCumulativeClock(this.period, this.clockSec),
+        teamSide: goalSide,
+        kind: 'STOPPAGE',
+        importance: 'DETAIL',
+        headline: txt.headline,
+        detail: txt.detail,
+      });
+      const spot: FaceoffSpotId =
+        goalSide === 'AWAY'
+          ? this.puck.y < 0
+            ? 'AWAY_TOP'
+            : 'AWAY_BOT'
+          : this.puck.y < 0
+          ? 'HOME_TOP'
+          : 'HOME_BOT';
+      this.triggerWhistleStoppage(spot, 'PUK V OCHRANNÉ SÍTI');
+      return;
+    }
+
+    // Traffic-aware goalie freeze probability
+    const opps = goalSide === 'HOME' ? this.awaySkaters : this.homeSkaters;
+    const mates = goalSide === 'HOME' ? this.homeSkaters : this.awaySkaters;
+    const counts = this.getSkaterCounts(this.period === 4);
+    const goalieSideIsPK = goalSide === 'HOME' ? counts.awayHasPP : counts.homeHasPP;
+    const nearOpps = opps.filter(
+      (o) => !o.changingToSlot && dist2D(o.x, o.y, goalie.x, goalie.y) < 5.5
+    ).length;
+    const crashOpps = opps.filter(
+      (o) => !o.changingToSlot && dist2D(o.x, o.y, goalie.x, goalie.y) < 3.2
+    ).length;
+
+    let freezeProb = 0.09;
+    if (nearOpps >= 2 || crashOpps >= 1 || goalieSideIsPK) {
+      freezeProb = 0.72 + ((gSub.tlu - 50) / 49) * 0.18;
+    } else if (nearOpps === 1) {
+      freezeProb = 0.30 + ((gSub.tlu - 50) / 49) * 0.14;
+    }
 
     if (Math.random() < freezeProb) {
-      const txt = formatShotSaveText(shooter.template.lastName, goalie.slot.template.lastName, true);
-      if (Math.random() < 0.45) {
+      const txt =
+        nearOpps >= 2 || crashOpps >= 1
+          ? formatStoppageText('GOALIE_FREEZE', '', goalie.slot.template.lastName)
+          : formatShotSaveText(shooter.template.lastName, goalie.slot.template.lastName, true);
+      if (nearOpps >= 2 || crashOpps >= 1 || Math.random() < 0.55) {
         this.pushEvent({
           period: this.period,
           timeStr: formatClockAsc(this.clockSec),
@@ -2838,7 +3679,38 @@ export class Continuous2DMatchEngine {
           : this.puck.y < 0
           ? 'HOME_TOP'
           : 'HOME_BOT';
-      this.triggerWhistleStoppage(spot);
+      this.triggerWhistleStoppage(spot, 'BRANKÁŘ DRŽÍ PUK');
+    } else if (nearOpps === 0 && !goalieSideIsPK) {
+      // Unpressured goalie moves puck cleanly to nearby D-man to keep flow alive!
+      const openDef = mates
+        .filter(
+          (m) =>
+            !m.changingToSlot &&
+            m.recoverySec <= 0 &&
+            (m.roleOnIce === 'LD' || m.roleOnIce === 'RD') &&
+            dist2D(m.x, m.y, goalie.x, goalie.y) < 9.0
+        )
+        .sort((a, b) => dist2D(a.x, a.y, goalie.x, goalie.y) - dist2D(b.x, b.y, goalie.x, goalie.y))[0];
+      if (openDef) {
+        const dx = openDef.x - goalie.x;
+        const dy = openDef.y - goalie.y;
+        const d = Math.max(0.6, Math.hypot(dx, dy));
+        this.puck.carrierId = null;
+        this.puck.flightKind = 'PASS';
+        this.puck.passTargetId = openDef.id;
+        this.puck.flightElapsedSec = 0;
+        this.puck.lastTouchSide = goalSide;
+        this.puck.lastTouchSlot = goalie.slot;
+        this.puck.vx = (dx / d) * 14.5;
+        this.puck.vy = (dy / d) * 14.5;
+        this.liveTickerText = `${goalie.slot.template.lastName} rychle rozehrává na ${openDef.slot.template.lastName}.`;
+      } else {
+        this.puck.flightKind = 'REBOUND';
+        this.puck.x = goalie.x + (goalSide === 'AWAY' ? -0.9 : 0.9);
+        this.puck.vx = (goalSide === 'AWAY' ? -1 : 1) * (4.5 + Math.random() * 3.5);
+        this.puck.vy = (Math.random() < 0.5 ? 1 : -1) * (6.5 + Math.random() * 3.0);
+        this.liveTickerText = `${goalie.slot.template.lastName} vyrazil střelu ${shooter.template.lastName} do rohu.`;
+      }
     } else {
       // Rebound steered into corner!
       this.puck.flightKind = 'REBOUND';
@@ -2916,6 +3788,31 @@ export class Continuous2DMatchEngine {
     this.impactRings = [];
     this.interactiveMomentsThisPeriod = 0;
     this.interactiveCooldownGameSec = 28;
+
+    // Return any players whose locker-room treatment completes at start of next period
+    const nextCumSec = (this.period < 3 ? this.period : 3) * 1200;
+    if (this.tempInjuries.length > 0) {
+      const returned: typeof this.tempInjuries = [];
+      this.tempInjuries = this.tempInjuries.filter((ti) => {
+        if (nextCumSec >= ti.returnAtCumSec) {
+          returned.push(ti);
+          return false;
+        }
+        return true;
+      });
+      for (const r of returned) {
+        this.pushEvent({
+          period: this.period < 3 ? ((this.period + 1) as 2 | 3) : 4,
+          timeStr: '00:00',
+          cumTimeStr: formatCumulativeClock(this.period < 3 ? ((this.period + 1) as 2 | 3) : 4, 0),
+          teamSide: r.side,
+          kind: 'INJURY',
+          importance: 'IMPORTANT',
+          headline: `#${r.slot.template.number} ${r.slot.template.fullName} se po přestávce vrací do zápasu!`,
+          detail: 'Po ošetření v kabině je připraven naskočit do hry.',
+        });
+      }
+    }
 
     if (this.period < 3) {
       this.period = (this.period + 1) as 2 | 3;
@@ -3335,7 +4232,7 @@ export class Continuous2DMatchEngine {
     while (
       this.phase !== 'MATCH_FINISHED' &&
       this.phase !== 'SHOOTOUT_READY' &&
-      safety < 12000
+      safety < 25000
     ) {
       safety += 1;
       if (this.phase === 'PERIOD_ENDED') {
@@ -3348,6 +4245,8 @@ export class Continuous2DMatchEngine {
     if (this.phase === 'SHOOTOUT_READY' || this.homeStats.goals === this.awayStats.goals) {
       this.autoResolveShootout();
     }
+    this.activeStoppageBanner = null;
+    this.situationLeadInSec = 0;
     this.phase = 'MATCH_FINISHED';
     return this.buildFinalResult();
   }

@@ -382,7 +382,7 @@ export function buildContextualSituation(input: RinkSituationInput): ActiveConte
 
   if (kind === 'BREAKAWAY_1V0') {
     title = `Samostatný únik! #${userSkater.slot.template.number} ${userSkater.slot.template.lastName}`;
-    cameraFocus = { x: clamp((userSkater.x + GOAL_LINE_X) * 0.5, 12, 22), y: userSkater.y * 0.4, zoom: 1.72 };
+    cameraFocus = { x: clamp((userSkater.x + GOAL_LINE_X) * 0.52, 14, 22.8), y: userSkater.y * 0.45, zoom: 2.38 };
     insightOppSlot = awayGoalie.slot;
     insightOppSta = awayGoalie.stamina;
 
@@ -499,7 +499,7 @@ export function buildContextualSituation(input: RinkSituationInput): ActiveConte
     );
   } else if (kind === 'BLUE_LINE_DECISION') {
     title = `Rozhodnutí na modré: #${userSkater.slot.template.number} ${userSkater.slot.template.lastName}`;
-    cameraFocus = { x: 18.2, y: 0, zoom: 1.48 };
+    cameraFocus = { x: 18.0, y: userSkater.y * 0.25, zoom: 1.92 };
     const shotGeo = evaluateShotGeometry(
       userSkater,
       'AWAY',
@@ -566,7 +566,7 @@ export function buildContextualSituation(input: RinkSituationInput): ActiveConte
         leadsToPhase2: true,
         riskWarning:
           passCorr.laneRisk01 > 0.58
-            ? `Riziko vypíchnutí (${Math.round(passCorr.laneRisk01 * 100)} %) a brejku!`
+            ? 'Vysoké riziko vypíchnutí v koridoru a brejku!'
             : undefined,
         corridor: {
           optionId: 'OPT_CROSS_PASS',
@@ -672,7 +672,7 @@ export function buildContextualSituation(input: RinkSituationInput): ActiveConte
     const shotGeo = evaluateShotGeometry(userSkater, 'AWAY', activeHomeSkaters, activeAwaySkaters, awayGoalie, userSkater.id);
 
     title = `Přečíslení 2 na 1! ${userSkater.slot.template.lastName} & ${partner.slot.template.lastName}`;
-    cameraFocus = { x: clamp((userSkater.x + GOAL_LINE_X) * 0.5, 11, 20), y: 0, zoom: 1.56 };
+    cameraFocus = { x: clamp((userSkater.x + GOAL_LINE_X) * 0.52, 13, 21.5), y: 0, zoom: 2.10 };
     insightOppSlot = loneDef.slot;
     insightOppSta = loneDef.stamina;
 
@@ -784,7 +784,7 @@ export function buildContextualSituation(input: RinkSituationInput): ActiveConte
     const posBonus = input.chainedPositionBonus ?? 5;
     title = `2. FÁZE — Zakončení! #${userSkater.slot.template.number} ${userSkater.slot.template.lastName}`;
     subtitle = `Křížný pas od ${passerName} prošel! ${awayGoalie.slot.template.lastName} se nestíhá přesunout!`;
-    cameraFocus = { x: 21.5, y: userSkater.y * 0.45, zoom: 1.78 };
+    cameraFocus = { x: 21.8, y: userSkater.y * 0.45, zoom: 2.35 };
     insightOppSlot = awayGoalie.slot;
     insightOppSta = awayGoalie.stamina;
 
@@ -890,7 +890,7 @@ export function buildContextualSituation(input: RinkSituationInput): ActiveConte
     const posBonus = input.chainedPositionBonus ?? 4;
     title = `2. FÁZE — Dorážka v brankovišti! #${userSkater.slot.template.number} ${userSkater.slot.template.lastName}`;
     subtitle = `Vyražený kotouč leží volný před betonem ${awayGoalie.slot.template.lastName}!`;
-    cameraFocus = { x: 23.2, y: 0, zoom: 1.84 };
+    cameraFocus = { x: 23.4, y: 0, zoom: 2.52 };
     insightOppSlot = awayGoalie.slot;
     insightOppSta = awayGoalie.stamina;
 
@@ -967,7 +967,7 @@ export function buildContextualSituation(input: RinkSituationInput): ActiveConte
     title = isFo
       ? `Signál po buly! #${userSkater.slot.template.number} ${userSkater.slot.template.lastName}`
       : `Šance mezi kruhy! #${userSkater.slot.template.number} ${userSkater.slot.template.lastName}`;
-    cameraFocus = { x: 19.8, y: userSkater.y * 0.35, zoom: 1.62 };
+    cameraFocus = { x: 20.4, y: userSkater.y * 0.35, zoom: 2.18 };
     const shotGeo = evaluateShotGeometry(userSkater, 'AWAY', activeHomeSkaters, activeAwaySkaters, awayGoalie, userSkater.id);
     const backdoor = findBestPassTarget(userSkater, false);
     const partner = backdoor?.target ?? activeHomeSkaters.find((s) => s.id !== userSkater.id) ?? userSkater;
@@ -1092,7 +1092,7 @@ export function buildContextualSituation(input: RinkSituationInput): ActiveConte
     title = is2v1
       ? `Obrana přečíslení 2 na 1! Brání #${userSkater.slot.template.number} ${userSkater.slot.template.lastName}`
       : `Obrana průniku 1 na 1! Brání #${userSkater.slot.template.number} ${userSkater.slot.template.lastName}`;
-    cameraFocus = { x: clamp((oppAttackingSkater.x - GOAL_LINE_X) * 0.5, -21, -11), y: oppAttackingSkater.y * 0.35, zoom: 1.58 };
+    cameraFocus = { x: clamp((oppAttackingSkater.x - GOAL_LINE_X) * 0.52, -21.5, -13), y: oppAttackingSkater.y * 0.38, zoom: 2.10 };
     insightOppSlot = oppAttackingSkater.slot;
     insightOppSta = oppAttackingSkater.stamina;
 
@@ -1244,7 +1244,7 @@ export function buildContextualSituation(input: RinkSituationInput): ActiveConte
       phase === 2
         ? `2. FÁZE — Zákrok brankáře! #${homeGoalie.slot.template.number} ${homeGoalie.slot.template.lastName}`
         : `Brankář v ohni! #${homeGoalie.slot.template.number} ${homeGoalie.slot.template.lastName}`;
-    cameraFocus = { x: -21.8, y: oppAttackingSkater.y * 0.35, zoom: 1.76 };
+    cameraFocus = { x: -22.2, y: oppAttackingSkater.y * 0.35, zoom: 2.42 };
     insightOppSlot = oppAttackingSkater.slot;
     insightOppSta = oppAttackingSkater.stamina;
 
@@ -1425,6 +1425,21 @@ export function buildContextualSituation(input: RinkSituationInput): ActiveConte
       abilityName = d.actorSlot.template.ability.name;
     }
 
+    const manAdvBonus =
+      roleMode === 'USER_ATTACK'
+        ? strengthBadge === '5/3' || strengthBadge === '6/4'
+          ? 3
+          : isPowerPlay || strengthBadge === '6/5'
+          ? 2
+          : isShortHanded
+          ? -1
+          : 0
+        : isShortHanded
+        ? -2
+        : isPowerPlay
+        ? 1
+        : 0;
+
     const combinedReadAndGeo = clamp(d.asymmetryBonus + d.geometryBonus, -6, 6);
     const finalUserScoreNoBoost =
       baseUserScore +
@@ -1433,6 +1448,7 @@ export function buildContextualSituation(input: RinkSituationInput): ActiveConte
       chemistryBonus +
       tacticalBonus +
       momentumBonus +
+      manAdvBonus +
       mismatchPenalty;
 
     const finalOppScore = baseOppScore;
@@ -1583,7 +1599,7 @@ export function resolveContextualOption(
   const duel = resolveLogisticDuel(finalUserScore, finalOppScore, k, beta0, userKon);
   const succeeded = duel.success;
 
-  const duelBadge = `${opt.userStats[0].code} ${finalUserScore} vs ${opt.oppStats[0].code} ${finalOppScore} (${effectiveProbPct} %)`;
+  const duelBadge = `${opt.userStats[0].code} ${finalUserScore} vs ${opt.oppStats[0].code} ${finalOppScore}`;
 
   // 1. OFFENSIVE SITUATIONS
   if (situation.roleMode === 'USER_ATTACK') {

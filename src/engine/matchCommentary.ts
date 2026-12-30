@@ -103,6 +103,9 @@ export type StoppageKind =
   | 'WAIVED_ICING'
   | 'OFFSIDE'
   | 'NETTING'
+  | 'BLOCKED_NETTING'
+  | 'GOALIE_FREEZE'
+  | 'INJURY_STOP'
   | 'HAND_PASS'
   | 'HIGH_STICK'
   | 'COMMERCIAL'
@@ -138,6 +141,27 @@ export function formatStoppageText(
       return {
         headline: 'Kotouč v ochranné síti',
         detail: 'Po teči zamířil puk mimo hrací plochu — krátké přerušení a vhazování.',
+      };
+    case 'BLOCKED_NETTING':
+      return {
+        headline: pick([
+          'Zblokovaná střela letí do hlediště',
+          'Tečovaný puk v ochranné síti',
+        ]),
+        detail:
+          'Po obětavém bloku byl kotouč přizvednut mimo ledovou plochu — vhazuje se v pásmu.',
+      };
+    case 'GOALIE_FREEZE':
+      return {
+        headline: `${playerLast ?? 'Brankář'} přikryl kotouč před dotírajícími hráči`,
+        detail:
+          'V hustém provozu kolem brankoviště raději podržel puk do přerušení hry.',
+      };
+    case 'INJURY_STOP':
+      return {
+        headline: `Přerušení hry kvůli zranění (${playerLast ?? teamName})`,
+        detail:
+          'Rozhodčí okamžitě píská, otřesený hráč potřebuje ošetření na ledě.',
       };
     case 'HAND_PASS':
       return {

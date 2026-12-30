@@ -157,6 +157,8 @@ export const FullRink2DCanvas: React.FC<FullRink2DCanvasProps> = ({
           engine.phase === 'GOAL_CELEBRATION' ||
           engine.phase === 'SHOOTOUT_SKATING'
             ? 1.0
+            : engine.phase === 'STOPPAGE_WHISTLE' || engine.phase === 'FACEOFF_SETUP'
+            ? Math.min(1.35, props.speedMultiplier)
             : props.speedMultiplier;
         engine.step(rawDt * simMult, props.aiAutoLocked);
       }
@@ -167,13 +169,15 @@ export const FullRink2DCanvas: React.FC<FullRink2DCanvasProps> = ({
         playAudioCue(cue, props.userGoalHornId);
       }
 
-      // 3. Sync React HUD on phase transitions, new events, or 6 Hz clock/stamina refresh
+      // 3. Sync React HUD on phase transitions, lead-in completion, new events, or 6 Hz clock/stamina refresh
       uiSyncAccumSec += rawDt;
       const sitId = engine.activeSituation?.id ?? null;
+      const leadInDone = engine.phase === 'SITUATION_SLOWMO' && engine.situationLeadInSec <= 0;
       if (
         engine.phase !== prevPhase ||
         sitId !== prevSitId ||
         engine.events.length !== prevEventCount ||
+        (leadInDone && uiSyncAccumSec >= 0.04) ||
         uiSyncAccumSec >= 0.16
       ) {
         prevPhase = engine.phase;
@@ -208,29 +212,36 @@ export const FullRink2DCanvas: React.FC<FullRink2DCanvasProps> = ({
         targetCamX = engine.activeSituation.cameraFocus.x;
         targetCamY = engine.activeSituation.cameraFocus.y;
         targetZoom = isVertical
-          ? engine.activeSituation.cameraFocus.zoom * 0.94
+          ? engine.activeSituation.cameraFocus.zoom * 0.92
           : engine.activeSituation.cameraFocus.zoom;
-        // Shift action focal point into upper 34% of screen so bottom card HUD NEVER covers the play!
-        targetFocusYRatio = isVertical ? 0.31 : 0.35;
+        targetFocusYRatio = 0.5;
       } else if (engine.phase === 'SITUATION_EXECUTION') {
-        targetCamX = clamp(engine.puck.x * 0.78, -21, 21);
-        targetCamY = clamp(engine.puck.y * 0.5, -8, 8);
-        targetZoom = 1.42;
-        targetFocusYRatio = 0.46;
+        targetCamX = clamp(engine.puck.x * 0.86, -22.5, 22.5);
+        targetCamY = clamp(engine.puck.y * 0.55, -8.5, 8.5);
+        targetZoom = 1.95;
+        targetFocusYRatio = 0.5;
       } else if (engine.phase === 'GOAL_CELEBRATION') {
         targetCamX = clamp(engine.puck.x * 0.65, -20, 20);
         targetCamY = -2.5;
-        targetZoom = 1.32;
+        targetZoom = 1.68;
+      } else if (engine.phase === 'STOPPAGE_WHISTLE' || engine.phase === 'FACEOFF_SETUP') {
+        const sp = FACEOFF_SPOTS[engine.activeFaceoffSpot];
+        targetCamX = clamp(sp.x * 0.58, -16, 16);
+        targetCamY = clamp(sp.y * 0.42, -5.5, 5.5);
+        targetZoom = 1.20;
       } else if (engine.phase === 'SHOOTOUT_SKATING' || engine.phase === 'SHOOTOUT_READY') {
         targetCamX = clamp(engine.puck.x * 0.72, -19, 19);
         targetCamY = clamp(engine.puck.y * 0.45, -5, 5);
-        targetZoom = engine.phase === 'SHOOTOUT_SKATING' ? 1.38 : 1.04;
+        targetZoom = engine.phase === 'SHOOTOUT_SKATING' ? 1.52 : 1.08;
         targetFocusYRatio = engine.phase === 'SHOOTOUT_READY' ? 0.36 : 0.46;
       } else if (Math.abs(engine.puck.x) > BLUE_LINE_X + 2) {
         targetZoom = isVertical ? 1.15 : 1.14;
       }
 
-      const camLerp = 1 - Math.pow(0.0018, rawDt);
+      const camLerp =
+        engine.phase === 'SITUATION_SLOWMO'
+          ? 1 - Math.pow(0.0003, rawDt)
+          : 1 - Math.pow(0.0018, rawDt);
       cam.x += (targetCamX - cam.x) * camLerp;
       cam.y += (targetCamY - cam.y) * camLerp;
       cam.zoom += (targetZoom - cam.zoom) * camLerp;
@@ -492,6 +503,27 @@ export const FullRink2DCanvas: React.FC<FullRink2DCanvasProps> = ({
           ctx.arc(gx + sign * 0.6, 0, 6.8, 0, Math.PI * 2);
           ctx.fill();
         }
+      }
+
+      // Active Faceoff Spot Broadcast Highlight Ring
+      if (engine.phase === 'FACEOFF_SETUP' || engine.faceoffDropAnimSec > 0) {
+        const sp = FACEOFF_SPOTS[engine.activeFaceoffSpot];
+        const pulse = 0.55 + Math.abs(Math.sin(now * 0.008)) * 0.45;
+        const alpha = engine.phase === 'FACEOFF_SETUP' ? pulse : clamp(engine.faceoffDropAnimSec / 0.42, 0, 1);
+        ctx.save();
+        ctx.strokeStyle = `rgba(251, 191, 36, ${alpha * 0.9})`;
+        ctx.lineWidth = 0.16;
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, 1.45 + (engine.phase === 'FACEOFF_SETUP' ? (1 - pulse) * 0.35 : 0.8), 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.strokeStyle = `rgba(56, 189, 248, ${alpha * 0.5})`;
+        ctx.lineWidth = 0.12;
+        ctx.setLineDash([0.55, 0.35]);
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, 4.5, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
       }
 
       // C. TACTICAL BULLET-TIME CORRIDORS ON ICE (during SITUATION_SLOWMO)

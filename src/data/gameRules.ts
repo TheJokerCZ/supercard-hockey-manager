@@ -355,7 +355,7 @@ export const FATIGUE_PENALTY_RULES: RuleEntry[] = [
     bullets: [
       'HEALTHY — plně fit, bez omezení.',
       'SHAKEN (Šrám) — hráč může nastoupit, ale startuje s energií 88 % a postihem −2 do soubojů. Po odehrání 1 zápasu bez dalšího střetu se uzdraví.',
-      'INJURED (Zranění) — mimo sestavu na 1–2 zápasy.',
+      'INJURED (Zranění) — mimo sestavu na 1–5 zápasů (u lehčího otřesení možnost návratu po ošetření ještě v témže utkání).',
       'SUSPENDED (Stopka) — mimo sestavu na 1 zápas (po 5+DKU).',
       'Automatický náhradník: pokud máš v sestavě zraněného/potrestaného hráče, engine za něj do zápasu automaticky nasadí nejlepší dostupnou rezervu stejné pozice.',
       'Karty, které zápas vynechají (sedí mimo sestavu), se po každém utkání zotaví o 1 zápas.',

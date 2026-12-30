@@ -216,9 +216,10 @@ export const FullRink2DCanvas: React.FC<FullRink2DCanvasProps> = ({
           : engine.activeSituation.cameraFocus.zoom;
         targetFocusYRatio = 0.5;
       } else if (engine.phase === 'SITUATION_EXECUTION') {
-        targetCamX = clamp(engine.puck.x * 0.86, -22.5, 22.5);
-        targetCamY = clamp(engine.puck.y * 0.55, -8.5, 8.5);
-        targetZoom = 1.95;
+        const netX = engine.puck.x >= 0 ? GOAL_LINE_X : -GOAL_LINE_X;
+        targetCamX = clamp((engine.puck.x + netX) * 0.48, -21.5, 21.5);
+        targetCamY = clamp(engine.puck.y * 0.45, -6.5, 6.5);
+        targetZoom = isVertical ? 1.68 : 1.78;
         targetFocusYRatio = 0.5;
       } else if (engine.phase === 'GOAL_CELEBRATION') {
         targetCamX = clamp(engine.puck.x * 0.65, -20, 20);
@@ -652,18 +653,36 @@ export const FullRink2DCanvas: React.FC<FullRink2DCanvasProps> = ({
       }
       ctx.globalAlpha = 1;
 
-      // E. Puck Motion Trail
+      // E. Puck Motion Trail (high-contrast comet streak during SHOT!)
       if (engine.puck.trail.length > 1) {
+        const isShotTrail = engine.puck.flightKind === 'SHOT';
         for (let i = 1; i < engine.puck.trail.length; i++) {
           const prev = engine.puck.trail[i - 1];
           const cur = engine.puck.trail[i];
-          const alpha = clamp(1 - cur.ageSec / 0.28, 0, 1) * 0.55;
-          ctx.strokeStyle = `rgba(14, 165, 233, ${alpha})`;
-          ctx.lineWidth = 0.22 * (i / engine.puck.trail.length);
-          ctx.beginPath();
-          ctx.moveTo(prev.x, prev.y);
-          ctx.lineTo(cur.x, cur.y);
-          ctx.stroke();
+          const frac = i / engine.puck.trail.length;
+          const alpha = clamp(1 - cur.ageSec / 0.28, 0, 1);
+          if (isShotTrail) {
+            ctx.strokeStyle = `rgba(14, 165, 233, ${alpha * 0.55})`;
+            ctx.lineWidth = 0.44 * frac;
+            ctx.beginPath();
+            ctx.moveTo(prev.x, prev.y);
+            ctx.lineTo(cur.x, cur.y);
+            ctx.stroke();
+
+            ctx.strokeStyle = `rgba(254, 249, 195, ${alpha * 0.92})`;
+            ctx.lineWidth = 0.22 * frac;
+            ctx.beginPath();
+            ctx.moveTo(prev.x, prev.y);
+            ctx.lineTo(cur.x, cur.y);
+            ctx.stroke();
+          } else {
+            ctx.strokeStyle = `rgba(14, 165, 233, ${alpha * 0.55})`;
+            ctx.lineWidth = 0.22 * frac;
+            ctx.beginPath();
+            ctx.moveTo(prev.x, prev.y);
+            ctx.lineTo(cur.x, cur.y);
+            ctx.stroke();
+          }
         }
       }
 
@@ -821,12 +840,29 @@ export const FullRink2DCanvas: React.FC<FullRink2DCanvasProps> = ({
       for (const sk of engine.homeSkaters) drawWorldSkater(sk, homeKit);
 
       // H. Puck
+      if (engine.puck.flightKind === 'SHOT') {
+        const pGlow = ctx.createRadialGradient(
+          engine.puck.x,
+          engine.puck.y,
+          0.12,
+          engine.puck.x,
+          engine.puck.y,
+          0.95
+        );
+        pGlow.addColorStop(0, 'rgba(254, 240, 138, 0.95)');
+        pGlow.addColorStop(0.5, 'rgba(56, 189, 248, 0.45)');
+        pGlow.addColorStop(1, 'rgba(56, 189, 248, 0)');
+        ctx.fillStyle = pGlow;
+        ctx.beginPath();
+        ctx.arc(engine.puck.x, engine.puck.y, 0.95, 0, Math.PI * 2);
+        ctx.fill();
+      }
       ctx.fillStyle = '#020617';
       ctx.beginPath();
-      ctx.arc(engine.puck.x, engine.puck.y, 0.26, 0, Math.PI * 2);
+      ctx.arc(engine.puck.x, engine.puck.y, engine.puck.flightKind === 'SHOT' ? 0.34 : 0.26, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 0.07;
+      ctx.strokeStyle = engine.puck.flightKind === 'SHOT' ? '#fef08a' : '#ffffff';
+      ctx.lineWidth = engine.puck.flightKind === 'SHOT' ? 0.12 : 0.07;
       ctx.stroke();
 
       ctx.restore(); // End ice clip

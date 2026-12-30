@@ -1024,6 +1024,13 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
                 </div>
               )}
 
+            {engine.delayedOffsideSide && (
+              <div className="rounded-full border border-orange-400/80 bg-orange-950/90 backdrop-blur-md px-3 py-0.5 font-mono-num text-[9.5px] font-extrabold text-orange-200 inline-flex items-center gap-1.5 shadow-lg">
+                <Flag className="w-3 h-3 text-orange-300" />
+                SIGNALIZOVANÝ OFSAJD ({engine.delayedOffsideSide === 'HOME' ? userSetup.shortCode : opponentPreview.shortCode}) — vyklizení pásma!
+              </div>
+            )}
+
             {engine.delayedPenalty && (
               <div className="rounded-full border border-amber-400 bg-amber-500/25 backdrop-blur-md px-3 py-1 font-mono-num text-[10px] font-extrabold text-amber-200 inline-flex items-center gap-1.5 shadow-lg animate-pulse">
                 <Flag className="w-3 h-3 text-amber-300" />
@@ -1067,9 +1074,9 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
           {engine.phase !== 'SITUATION_SLOWMO' &&
             engine.phase !== 'SHOOTOUT_READY' &&
             engine.phase !== 'PERIOD_ENDED' && (
-              <div className="absolute bottom-2.5 left-2.5 right-2.5 z-20 flex flex-wrap items-end justify-between gap-2 pointer-events-none">
+              <div className="absolute bottom-2 left-2 right-2 z-20 flex items-center justify-between gap-1.5 pointer-events-none">
                 {/* 4 Lines Live Stamina Strip */}
-                <div className="pointer-events-auto inline-flex items-center gap-1 rounded-xl bg-slate-950/82 backdrop-blur-md border border-white/12 p-1">
+                <div className="pointer-events-auto inline-flex items-center gap-0.5 sm:gap-1 rounded-xl bg-slate-950/82 backdrop-blur-md border border-white/12 p-1 shrink min-w-0 overflow-x-auto">
                   {engine.homeTeam.lines.map((ln) => {
                     const onIce = ln.lineNumber === engine.activeHomeLineNum;
                     const eColor =
@@ -1077,7 +1084,7 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
                     return (
                       <div
                         key={ln.lineNumber}
-                        className={`px-2 py-0.5 rounded-lg font-mono-num text-[9px] transition ${
+                        className={`px-1.5 sm:px-2 py-0.5 rounded-lg font-mono-num text-[8.5px] sm:text-[9px] shrink-0 transition ${
                           onIce
                             ? 'bg-sky-500/22 border border-sky-400/60 text-white font-extrabold'
                             : 'text-slate-400'
@@ -1093,188 +1100,199 @@ export const ExhibitionMatchModal: React.FC<ExhibitionMatchModalProps> = ({
                 </div>
 
                 {/* Coach Tactical Controls Button */}
-                <div className="pointer-events-auto relative">
-                  {coachDrawerOpen && (
-                    <div className="absolute bottom-10 right-0 w-[296px] rounded-2xl border border-white/15 bg-slate-950/95 backdrop-blur-md p-3 shadow-2xl space-y-2.5 mb-1 animate-subtle-pop">
-                      <div className="flex items-center justify-between">
-                        <span className="font-heading text-xs font-extrabold text-white inline-flex items-center gap-1">
-                          <SlidersHorizontal className="w-3.5 h-3.5 text-sky-400" />
-                          Trenérská taktika naživo
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setCoachDrawerOpen(false)}
-                          className="text-slate-400 hover:text-white"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
+                <button
+                  type="button"
+                  onClick={() => setCoachDrawerOpen((v) => !v)}
+                  className="pointer-events-auto shrink-0 px-2.5 sm:px-3 py-1.5 rounded-xl bg-slate-950/85 backdrop-blur-md border border-white/20 hover:border-sky-400/60 text-[11px] sm:text-xs font-bold text-white inline-flex items-center gap-1.5 shadow-lg transition"
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                  <span>
+                    Taktika <span className="hidden min-[380px]:inline">&amp; Střídačka</span>
+                  </span>
+                  {engine.homeTeam.isGoaliePulled && (
+                    <span className="rounded bg-amber-400 text-slate-950 px-1 py-[1px] font-mono-num text-[8.5px] font-black">
+                      6v5
+                    </span>
+                  )}
+                </button>
+              </div>
+            )}
 
-                      <div className="space-y-1.5 text-[9.5px]">
-                        <div>
-                          <span className="text-slate-400 block mb-0.5">Napadání & Riziko</span>
-                          <div className="grid grid-cols-3 gap-1">
-                            {(
-                              [
-                                ['CAUTIOUS', 'Opatrně'],
-                                ['BALANCED', 'Vyváženě'],
-                                ['HIGH_PRESSURE', 'Presink'],
-                              ] as Array<[TacticalRiskMode, string]>
-                            ).map(([id, lbl]) => (
-                              <button
-                                key={id}
-                                type="button"
-                                onClick={() => handleSetTactic({ risk: id })}
-                                className={`py-1 rounded-lg font-bold border ${
-                                  engine.tactics.risk === id
-                                    ? 'border-sky-400 bg-sky-500/25 text-sky-200'
-                                    : 'border-white/10 bg-slate-900 text-slate-400'
-                                }`}
-                              >
-                                {lbl}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
+          {/* Responsive Viewport-Safe Coach Tactics & Bench Drawer */}
+          {coachDrawerOpen &&
+            engine.phase !== 'SITUATION_SLOWMO' &&
+            engine.phase !== 'SHOOTOUT_READY' &&
+            engine.phase !== 'PERIOD_ENDED' && (
+              <>
+                <div
+                  className="fixed inset-0 z-30 bg-black/35 sm:bg-transparent"
+                  onClick={() => setCoachDrawerOpen(false)}
+                />
+                <div className="absolute z-40 left-2 right-2 bottom-12 sm:left-auto sm:right-3 sm:w-[336px] max-md:landscape:left-auto max-md:landscape:right-3 max-md:landscape:w-[500px] max-h-[calc(100%-3.5rem)] rounded-2xl border border-sky-400/35 bg-slate-950/96 backdrop-blur-md shadow-2xl flex flex-col overflow-hidden animate-subtle-pop">
+                  <div className="shrink-0 px-3 py-2 border-b border-white/10 flex items-center justify-between">
+                    <span className="font-heading text-xs font-extrabold text-white inline-flex items-center gap-1.5">
+                      <SlidersHorizontal className="w-3.5 h-3.5 text-sky-400" />
+                      Trenérská taktika naživo
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setCoachDrawerOpen(false)}
+                      className="w-6 h-6 rounded-lg hover:bg-white/10 flex items-center justify-center text-slate-300 hover:text-white"
+                      aria-label="Zavřít taktiku"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
 
-                        <div>
-                          <span className="text-slate-400 block mb-0.5">Styl v útočném pásmu</span>
-                          <div className="grid grid-cols-3 gap-1">
-                            {(
-                              [
-                                ['SHOOT_OFTEN', 'Pálit hned'],
-                                ['MIXED', 'Mix'],
-                                ['PATIENT_COMBO', 'Kombinace'],
-                              ] as Array<[TacticalShootingMode, string]>
-                            ).map(([id, lbl]) => (
-                              <button
-                                key={id}
-                                type="button"
-                                onClick={() => handleSetTactic({ shooting: id })}
-                                className={`py-1 rounded-lg font-bold border ${
-                                  engine.tactics.shooting === id
-                                    ? 'border-sky-400 bg-sky-500/25 text-sky-200'
-                                    : 'border-white/10 bg-slate-900 text-slate-400'
-                                }`}
-                              >
-                                {lbl}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-
-                        <div>
-                          <span className="text-slate-400 block mb-0.5">Důraz & Fyzická hra</span>
-                          <div className="grid grid-cols-3 gap-1">
-                            {(
-                              [
-                                ['DISCIPLINED', 'Čistě'],
-                                ['NORMAL', 'Normální'],
-                                ['HEAVY_HITS', 'Tvrdé hity'],
-                              ] as Array<[TacticalPhysicalMode, string]>
-                            ).map(([id, lbl]) => (
-                              <button
-                                key={id}
-                                type="button"
-                                onClick={() => handleSetTactic({ physical: id })}
-                                className={`py-1 rounded-lg font-bold border ${
-                                  engine.tactics.physical === id
-                                    ? 'border-sky-400 bg-sky-500/25 text-sky-200'
-                                    : 'border-white/10 bg-slate-900 text-slate-400'
-                                }`}
-                              >
-                                {lbl}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-
-                        <div>
-                          <span className="text-slate-400 block mb-0.5">Rotace 4 formací</span>
-                          <div className="grid grid-cols-3 gap-1">
-                            {(
-                              [
-                                ['STARS_HEAVY', 'Hvězdy'],
-                                ['BALANCED_LINES', 'Standard'],
-                                ['FOUR_LINES_FRESH', ' Všechny 4'],
-                              ] as Array<[TacticalRotationMode, string]>
-                            ).map(([id, lbl]) => (
-                              <button
-                                key={id}
-                                type="button"
-                                onClick={() => handleSetTactic({ rotation: id })}
-                                className={`py-1 rounded-lg font-bold border ${
-                                  engine.tactics.rotation === id
-                                    ? 'border-sky-400 bg-sky-500/25 text-sky-200'
-                                    : 'border-white/10 bg-slate-900 text-slate-400'
-                                }`}
-                              >
-                                {lbl}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="pt-1.5 border-t border-white/10 grid grid-cols-3 gap-1.5 text-[9.5px] font-bold">
-                        <button
-                          type="button"
-                          disabled={!engine.homeTimeoutLeft}
-                          onClick={() => {
-                            engine.useCoachTimeout('HOME');
-                            setSyncTick((v) => v + 1);
-                          }}
-                          className="py-1.5 px-1 rounded-lg border border-sky-400/45 bg-sky-500/15 text-sky-200 disabled:opacity-35"
-                        >
-                          Oddech. čas
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            engine.togglePullGoalie('HOME');
-                            setSyncTick((v) => v + 1);
-                          }}
-                          className={`py-1.5 px-1 rounded-lg border ${
-                            engine.homeTeam.isGoaliePulled
-                              ? 'border-amber-400 bg-amber-400 text-slate-950'
-                              : 'border-amber-400/45 bg-amber-500/15 text-amber-200'
-                          }`}
-                        >
-                          {engine.homeTeam.isGoaliePulled ? 'Vrátit G' : 'Odvolat G'}
-                        </button>
-                        <button
-                          type="button"
-                          disabled={
-                            engine.homeTeam.starterGoalie.template.id ===
-                            engine.homeTeam.backupGoalie.template.id
-                          }
-                          onClick={() => {
-                            engine.swapActiveGoalie('HOME');
-                            setSyncTick((v) => v + 1);
-                          }}
-                          className="py-1.5 px-1 rounded-lg border border-white/15 bg-slate-900 text-slate-200 disabled:opacity-35"
-                        >
-                          Střídat G
-                        </button>
+                  <div className="flex-1 min-h-0 overflow-y-auto p-2.5 sm:p-3 grid grid-cols-1 max-md:landscape:grid-cols-2 gap-2 text-[9.5px]">
+                    <div>
+                      <span className="text-slate-400 block mb-0.5">Napadání & Riziko</span>
+                      <div className="grid grid-cols-3 gap-1">
+                        {(
+                          [
+                            ['CAUTIOUS', 'Opatrně'],
+                            ['BALANCED', 'Vyváženě'],
+                            ['HIGH_PRESSURE', 'Presink'],
+                          ] as Array<[TacticalRiskMode, string]>
+                        ).map(([id, lbl]) => (
+                          <button
+                            key={id}
+                            type="button"
+                            onClick={() => handleSetTactic({ risk: id })}
+                            className={`py-1.5 rounded-lg font-bold border ${
+                              engine.tactics.risk === id
+                                ? 'border-sky-400 bg-sky-500/25 text-sky-200'
+                                : 'border-white/10 bg-slate-900 text-slate-400'
+                            }`}
+                          >
+                            {lbl}
+                          </button>
+                        ))}
                       </div>
                     </div>
-                  )}
 
-                  <button
-                    type="button"
-                    onClick={() => setCoachDrawerOpen((v) => !v)}
-                    className="px-3 py-1.5 rounded-xl bg-slate-950/85 backdrop-blur-md border border-white/20 hover:border-sky-400/60 text-xs font-bold text-white inline-flex items-center gap-1.5 shadow-lg transition"
-                  >
-                    <SlidersHorizontal className="w-3.5 h-3.5 text-sky-400" />
-                    Taktika & Střídačka
-                    {engine.homeTeam.isGoaliePulled && (
-                      <span className="rounded bg-amber-400 text-slate-950 px-1 py-[1px] font-mono-num text-[8.5px] font-black">
-                        6v5
-                      </span>
-                    )}
-                  </button>
+                    <div>
+                      <span className="text-slate-400 block mb-0.5">Styl v útočném pásmu</span>
+                      <div className="grid grid-cols-3 gap-1">
+                        {(
+                          [
+                            ['SHOOT_OFTEN', 'Pálit hned'],
+                            ['MIXED', 'Mix'],
+                            ['PATIENT_COMBO', 'Kombinace'],
+                          ] as Array<[TacticalShootingMode, string]>
+                        ).map(([id, lbl]) => (
+                          <button
+                            key={id}
+                            type="button"
+                            onClick={() => handleSetTactic({ shooting: id })}
+                            className={`py-1.5 rounded-lg font-bold border ${
+                              engine.tactics.shooting === id
+                                ? 'border-sky-400 bg-sky-500/25 text-sky-200'
+                                : 'border-white/10 bg-slate-900 text-slate-400'
+                            }`}
+                          >
+                            {lbl}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div>
+                      <span className="text-slate-400 block mb-0.5">Důraz & Fyzická hra</span>
+                      <div className="grid grid-cols-3 gap-1">
+                        {(
+                          [
+                            ['DISCIPLINED', 'Čistě'],
+                            ['NORMAL', 'Normální'],
+                            ['HEAVY_HITS', 'Tvrdé hity'],
+                          ] as Array<[TacticalPhysicalMode, string]>
+                        ).map(([id, lbl]) => (
+                          <button
+                            key={id}
+                            type="button"
+                            onClick={() => handleSetTactic({ physical: id })}
+                            className={`py-1.5 rounded-lg font-bold border ${
+                              engine.tactics.physical === id
+                                ? 'border-sky-400 bg-sky-500/25 text-sky-200'
+                                : 'border-white/10 bg-slate-900 text-slate-400'
+                            }`}
+                          >
+                            {lbl}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div>
+                      <span className="text-slate-400 block mb-0.5">Rotace 4 formací</span>
+                      <div className="grid grid-cols-3 gap-1">
+                        {(
+                          [
+                            ['STARS_HEAVY', 'Hvězdy'],
+                            ['BALANCED_LINES', 'Standard'],
+                            ['FOUR_LINES_FRESH', 'Všechny 4'],
+                          ] as Array<[TacticalRotationMode, string]>
+                        ).map(([id, lbl]) => (
+                          <button
+                            key={id}
+                            type="button"
+                            onClick={() => handleSetTactic({ rotation: id })}
+                            className={`py-1.5 rounded-lg font-bold border ${
+                              engine.tactics.rotation === id
+                                ? 'border-sky-400 bg-sky-500/25 text-sky-200'
+                                : 'border-white/10 bg-slate-900 text-slate-400'
+                            }`}
+                          >
+                            {lbl}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="shrink-0 px-2.5 sm:px-3 py-2 border-t border-white/10 grid grid-cols-3 gap-1.5 text-[9.5px] font-bold">
+                    <button
+                      type="button"
+                      disabled={!engine.homeTimeoutLeft}
+                      onClick={() => {
+                        engine.useCoachTimeout('HOME');
+                        setSyncTick((v) => v + 1);
+                      }}
+                      className="py-1.5 px-1 rounded-lg border border-sky-400/45 bg-sky-500/15 text-sky-200 disabled:opacity-35"
+                    >
+                      Oddech. čas
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        engine.togglePullGoalie('HOME');
+                        setSyncTick((v) => v + 1);
+                      }}
+                      className={`py-1.5 px-1 rounded-lg border ${
+                        engine.homeTeam.isGoaliePulled
+                          ? 'border-amber-400 bg-amber-400 text-slate-950'
+                          : 'border-amber-400/45 bg-amber-500/15 text-amber-200'
+                      }`}
+                    >
+                      {engine.homeTeam.isGoaliePulled ? 'Vrátit G' : 'Odvolat G'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={
+                        engine.homeTeam.starterGoalie.template.id ===
+                        engine.homeTeam.backupGoalie.template.id
+                      }
+                      onClick={() => {
+                        engine.swapActiveGoalie('HOME');
+                        setSyncTick((v) => v + 1);
+                      }}
+                      className="py-1.5 px-1 rounded-lg border border-white/15 bg-slate-900 text-slate-200 disabled:opacity-35"
+                    >
+                      Střídat G
+                    </button>
+                  </div>
                 </div>
-              </div>
+              </>
             )}
 
           {/* CONTEXTUAL BULLET-TIME DECISION OVERLAY (full-area responsive no-scroll modal after slow-mo lead-in) */}

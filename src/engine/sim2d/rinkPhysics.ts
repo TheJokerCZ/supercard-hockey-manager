@@ -122,6 +122,8 @@ export interface SimPuckState {
   passTargetId: string | null;
   intendedGoalSide: 'HOME' | 'AWAY' | null;
   flightElapsedSec: number;
+  shotOriginX: number;
+  shotOriginY: number;
   lastTouchSide: 'HOME' | 'AWAY';
   lastTouchSlot: MatchRosterSlot | null;
   prevAssistSlot: MatchRosterSlot | null;
@@ -369,7 +371,8 @@ export function stepSkaterKinematics(
   sk: SimSkaterEntity,
   dt: number,
   isClutch: boolean,
-  hasPuck: boolean
+  hasPuck: boolean,
+  attDirForBlueLineHold: 1 | -1 | null = null
 ): { sharpStopSpray: boolean } {
   if (sk.celebrateSec > 0) sk.celebrateSec = Math.max(0, sk.celebrateSec - dt);
   if (sk.pickupCooldownSec > 0) sk.pickupCooldownSec = Math.max(0, sk.pickupCooldownSec - dt);
@@ -410,6 +413,22 @@ export function stepSkaterKinematics(
     desiredVy = (dy / d) * topSpeed * arriveScale;
   }
 
+  // Authentic blue-line straddling / braking so off-puck skaters don't slide offside by inertia
+  if (attDirForBlueLineHold !== null) {
+    const relX = sk.x * attDirForBlueLineHold;
+    const relVx = sk.vx * attDirForBlueLineHold;
+    if (relX > BLUE_LINE_X - 1.35 && relVx > 0) {
+      const margin = Math.max(0, BLUE_LINE_X - 0.22 - relX);
+      const maxForwardSpd = margin < 0.12 ? 0 : Math.min(topSpeed, margin * 4.5);
+      if (desiredVx * attDirForBlueLineHold > maxForwardSpd) {
+        desiredVx = attDirForBlueLineHold * maxForwardSpd;
+      }
+      if (relX > BLUE_LINE_X - 0.95 && relVx > maxForwardSpd) {
+        sk.vx = attDirForBlueLineHold * maxForwardSpd;
+      }
+    }
+  }
+
   const dvx = desiredVx - sk.vx;
   const dvy = desiredVy - sk.vy;
   const dvMag = Math.hypot(dvx, dvy);
@@ -426,6 +445,12 @@ export function stepSkaterKinematics(
 
   sk.x += sk.vx * dt;
   sk.y += sk.vy * dt;
+
+  // Hard clamp at blue line edge if skater started outside while holding the line
+  if (attDirForBlueLineHold !== null && sk.x * attDirForBlueLineHold > BLUE_LINE_X - 0.15) {
+    sk.x = attDirForBlueLineHold * (BLUE_LINE_X - 0.15);
+    if (sk.vx * attDirForBlueLineHold > 0) sk.vx = 0;
+  }
 
   confineToRoundedRink(sk, 0.65, 0.3);
   resolveExteriorGoalCageCollision(sk);
